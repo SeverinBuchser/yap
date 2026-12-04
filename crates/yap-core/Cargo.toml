@@ -1,0 +1,15 @@
+[package]
+name = "yap-core"
+description = "yap's terminal sessions and plugin host, free of any UI dependency (ADR 0001)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+portable-pty.workspace = true
+thiserror.workspace = true

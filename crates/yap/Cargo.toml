@@ -1,0 +1,19 @@
+[package]
+name = "yap"
+description = "A terminal for running Claude Code, with plugins"
+readme = "../../README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+yap-core.workspace = true
+tauri.workspace = true

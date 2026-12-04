@@ -1,0 +1,140 @@
+//! Seam A: a Session in-process, running real Programs in a real PTY.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use yap_core::{Program, Session, Size};
+
+const SIZE: Size = Size { rows: 24, cols: 80 };
+
+/// How long a test waits for a Program before it fails.
+const TIMEOUT: Duration = Duration::from_secs(10);
+
+/// A started Session with everything it reported so far.
+struct Running {
+    session: Session,
+    output: Arc<Mutex<Vec<u8>>>,
+    exit: Arc<Mutex<Option<Option<u32>>>>,
+}
+
+impl Running {
+    fn start(program: &Program) -> Self {
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let exit = Arc::new(Mutex::new(None));
+        let (out, ended) = (Arc::clone(&output), Arc::clone(&exit));
+        let session = Session::start(
+            program,
+            SIZE,
+            move |bytes| out.lock().unwrap().extend_from_slice(bytes),
+            move |code| *ended.lock().unwrap() = Some(code),
+        )
+        .unwrap();
+        Self { session, output, exit }
+    }
+
+    fn output(&self) -> String {
+        String::from_utf8_lossy(&self.output.lock().unwrap()).into_owned()
+    }
+
+    fn wait_for_output(&self, text: &str) {
+        wait_until(|| self.output().contains(text), &format!("output never contained {text:?}: {:?}", self.output()));
+    }
+
+    fn wait_for_exit(&self) -> Option<u32> {
+        wait_until(|| self.exit.lock().unwrap().is_some(), "the Program never reported its exit");
+        self.exit.lock().unwrap().unwrap()
+    }
+}
+
+fn wait_until(mut condition: impl FnMut() -> bool, failure: &str) {
+    let start = Instant::now();
+    while !condition() {
+        assert!(start.elapsed() < TIMEOUT, "{failure}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn sh(script: &str) -> Program {
+    Program::new("/bin/sh").arg("-c").arg(script)
+}
+
+#[test]
+fn what_the_program_prints_reaches_the_output() {
+    let running = Running::start(&sh("echo hello from the pty"));
+
+    running.wait_for_output("hello from the pty");
+}
+
+#[test]
+fn input_reaches_the_program() {
+    let running = Running::start(&sh("read line; echo \"got:$line\""));
+
+    running.session.write(b"ping\n").unwrap();
+
+    running.wait_for_output("got:ping");
+}
+
+#[test]
+fn the_program_sees_the_new_size_after_a_resize() {
+    let running = Running::start(&sh("read _; stty size"));
+
+    running.session.resize(Size { rows: 40, cols: 120 }).unwrap();
+    running.session.write(b"\n").unwrap();
+
+    running.wait_for_output("40 120");
+}
+
+#[test]
+fn the_program_runs_as_a_truecolor_xterm() {
+    let running = Running::start(&sh("echo \"$TERM $COLORTERM $TERM_PROGRAM\""));
+
+    running.wait_for_output("xterm-256color truecolor yap");
+}
+
+#[test]
+fn the_program_runs_in_its_working_directory() {
+    let dir = std::env::temp_dir().canonicalize().unwrap();
+
+    let running = Running::start(&sh("pwd -P").cwd(&dir));
+
+    running.wait_for_output(dir.to_str().unwrap());
+}
+
+#[test]
+fn the_exit_code_is_reported_when_the_program_exits() {
+    let running = Running::start(&sh("exit 3"));
+
+    let code = running.wait_for_exit();
+
+    assert_eq!(code, Some(3), "the exit code got lost");
+}
+
+#[test]
+fn starting_a_program_that_doesnt_exist_fails() {
+    let result = Session::start(&Program::new("/no/such/program"), SIZE, |_| {}, |_| {});
+
+    assert!(result.is_err(), "a missing Program started");
+}
+
+#[test]
+fn dropping_the_session_ends_the_program() {
+    let running = Running::start(&sh("sleep 600"));
+    let exit = Arc::clone(&running.exit);
+
+    drop(running.session);
+
+    wait_until(|| exit.lock().unwrap().is_some(), "the Program outlived its Session");
+}
+
+#[test]
+fn input_written_in_many_pieces_arrives_in_order() {
+    let running = Running::start(&sh("read line; echo \"got:$line\""));
+    let typed = "the quick brown fox jumps over the lazy dog";
+
+    for c in typed.bytes() {
+        running.session.write(&[c]).unwrap();
+    }
+    running.session.write(b"\n").unwrap();
+
+    running.wait_for_output(&format!("got:{typed}"));
+}
