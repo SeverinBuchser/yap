@@ -50,14 +50,16 @@ impl Program {
         Self { program: program.into(), args: Vec::new(), cwd: None }
     }
 
-    /// The user's login shell (`SHELL`, else zsh) in their home directory. It runs as a login shell
-    /// because yap opened from Finder inherits almost no `PATH`, and the login profile is where
-    /// `claude` and the user's tools get onto it.
+    /// The user's login shell (`SHELL`, else zsh), in the folder yap was started from, or in their
+    /// home directory when yap was opened from Finder or the Dock (which start it in `/`). It runs
+    /// as a login shell because yap opened from Finder inherits almost no `PATH`, and the login
+    /// profile is where `claude` and the user's tools get onto it.
     pub fn login_shell() -> Self {
         let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| FALLBACK_SHELL.to_owned());
         let program = Self::new(shell).arg("-l");
-        match std::env::var_os("HOME") {
-            Some(home) => program.cwd(home),
+        let started_in = std::env::current_dir().ok().filter(|dir| dir.parent().is_some());
+        match started_in.or_else(|| std::env::var_os("HOME").map(PathBuf::from)) {
+            Some(dir) => program.cwd(dir),
             None => program,
         }
     }
