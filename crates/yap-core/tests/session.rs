@@ -138,3 +138,14 @@ fn input_written_in_many_pieces_arrives_in_order() {
 
     running.wait_for_output(&format!("got:{typed}"));
 }
+
+#[test]
+fn the_working_directory_follows_cd_in_the_program() {
+    let dir = std::env::temp_dir().canonicalize().unwrap();
+    let running = Running::start(&sh(&format!("cd '{}' && echo moved; read _", dir.display())));
+    running.wait_for_output("moved");
+
+    let session = &running.session;
+
+    wait_until(|| session.working_dir().as_deref() == Some(dir.as_path()), "the Working directory never followed cd");
+}

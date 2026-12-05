@@ -2,7 +2,7 @@
 //! and Size changes come back through the Session.
 
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::mpsc::{self, Sender};
 
@@ -113,6 +113,9 @@ pub struct Session {
     master: Mutex<Box<dyn MasterPty + Send>>,
     input: Sender<Vec<u8>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    /// The Program's process id, to ask the OS for its Working directory. `None` when the PTY
+    /// library couldn't say.
+    pid: Option<u32>,
 }
 
 impl Session {
@@ -138,6 +141,7 @@ impl Session {
         // The reader thread owns the child to wait on it; the Session keeps only a way to kill it,
         // so dropping the Session never waits behind that thread.
         let killer = child.clone_killer();
+        let pid = child.process_id();
 
         std::thread::spawn(move || {
             let mut buffer = vec![0; READ_CHUNK];
@@ -162,7 +166,7 @@ impl Session {
             }
         });
 
-        Ok(Self { master: Mutex::new(pair.master), input, killer: Mutex::new(killer) })
+        Ok(Self { master: Mutex::new(pair.master), input, killer: Mutex::new(killer), pid })
     }
 
     /// Sends `bytes` to the Program as if typed, after any input sent before. Never blocks: the
@@ -176,6 +180,38 @@ impl Session {
         let master = self.master.lock().unwrap_or_else(|e| e.into_inner());
         master.resize(size.to_pty()).map_err(|e| SessionError::Resize(e.to_string()))
     }
+
+    /// The Program's Working directory right now, as the OS reports it, so it follows `cd` in a
+    /// shell. `None` once the Program has exited, or when the OS won't say.
+    pub fn working_dir(&self) -> Option<PathBuf> {
+        working_dir_of(self.pid?)
+    }
+}
+
+/// Where `lsof` is on every macOS install. A full path, because yap opened from Finder has almost
+/// no `PATH`.
+#[cfg(target_os = "macos")]
+const LSOF: &str = "/usr/sbin/lsof";
+
+/// The Working directory of process `pid`. macOS has no `/proc`, and reading it directly needs
+/// `unsafe` FFI (`proc_pidinfo`), so this asks `lsof`. It takes a few milliseconds, which is fine
+/// for something asked when the user opens a file.
+#[cfg(target_os = "macos")]
+fn working_dir_of(pid: u32) -> Option<PathBuf> {
+    let output =
+        std::process::Command::new(LSOF).args(["-a", "-p", &pid.to_string(), "-d", "cwd", "-Fn"]).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    // `-Fn` prints one field per line; the one starting with `n` is the name.
+    let stdout = String::from_utf8(output.stdout).ok()?;
+    stdout.lines().find_map(|line| line.strip_prefix('n')).map(|dir| Path::new(dir).to_path_buf())
+}
+
+/// The Working directory of process `pid`, from `/proc`.
+#[cfg(not(target_os = "macos"))]
+fn working_dir_of(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(Path::new("/proc").join(pid.to_string()).join("cwd")).ok()
 }
 
 impl Drop for Session {

@@ -21,6 +21,10 @@ tauri-build = { version = "2", features = [] }
 # The PTY a Session runs in, from the wezterm project: blocking, no async runtime.
 portable-pty = "0.9"
 thiserror = "2"
+# Watches the files open in Viewers (FSEvents on macOS), so they reload when Claude Code writes them.
+notify = "9"
+# The Tauri commands' arguments and results; Tauri depends on it already.
+serde = { version = "1", features = ["derive"] }
 
 
 # CODING_STANDARDS.md, "Enforced by tooling". CI denies every warning.
