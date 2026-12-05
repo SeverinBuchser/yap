@@ -50,6 +50,9 @@ pub enum ProjectError {
     /// The file is larger than yap shows.
     #[error("{path} is too large to show ({size} bytes, and the limit is {MAX_FILE})")]
     TooLarge { path: String, size: u64 },
+    /// What should name a commit isn't a commit hash.
+    #[error("{0} isn't a commit")]
+    NotACommit(String),
     /// git failed to run, or failed on a repository it found itself.
     #[error("can't ask git about the Project: {0}")]
     Git(String),
@@ -83,6 +86,11 @@ impl Project {
     /// The Project's folder, with every link resolved.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Whether the Project is a git repository (and git is installed).
+    pub fn in_git(&self) -> bool {
+        self.git
     }
 
     /// Every file in the Project, sorted by path. In git: the files git tracks or would track
@@ -175,7 +183,7 @@ impl Project {
     }
 
     /// The Changes git reports, for `paths` only when there are any.
-    fn changes(&self, paths: &[&str]) -> Result<Vec<(String, Change)>, ProjectError> {
+    pub(crate) fn changes(&self, paths: &[&str]) -> Result<Vec<(String, Change)>, ProjectError> {
         let mut args = vec!["status", "--porcelain=v1", "-z", "--untracked-files=all", "--"];
         args.extend_from_slice(paths);
         let status = git(&self.root, &args)?;
@@ -205,7 +213,7 @@ impl Project {
 
 /// `path` as a relative path that stays inside the folder it's joined to: no `..`, and not
 /// absolute.
-fn relative(path: &str) -> Result<&str, ProjectError> {
+pub(crate) fn relative(path: &str) -> Result<&str, ProjectError> {
     let stays_inside = !path.is_empty() && Path::new(path).components().all(|c| matches!(c, Component::Normal(_)));
     if stays_inside { Ok(path) } else { Err(ProjectError::Outside(path.to_owned())) }
 }
@@ -233,7 +241,7 @@ fn list_folder(folder: &Path, prefix: &str, files: &mut Vec<String>) {
 }
 
 /// Runs git in `dir` and returns what it printed, or what went wrong.
-fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, ProjectError> {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, ProjectError> {
     let output = Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -247,6 +255,6 @@ fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, ProjectError> {
 }
 
 /// The NUL-separated entries git prints with `-z`, as text.
-fn split_nul(bytes: &[u8]) -> impl Iterator<Item = &str> {
+pub(crate) fn split_nul(bytes: &[u8]) -> impl Iterator<Item = &str> {
     bytes.split(|b| *b == 0).filter(|entry| !entry.is_empty()).filter_map(|entry| std::str::from_utf8(entry).ok())
 }

@@ -1,66 +1,10 @@
 //! Seam A: a Project in-process, on real folders and real git repositories in the temp folder.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicU32, Ordering};
-
 use yap_core::{Change, Project, ProjectError, ProjectFile};
 
-/// A fresh folder in the temp folder, removed when dropped.
-struct Folder(PathBuf);
+mod common;
 
-impl Folder {
-    fn new() -> Self {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let name = format!("yap-project-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-        let path = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path.canonicalize().unwrap())
-    }
-
-    /// A folder that's a git repository with `files` committed.
-    fn repo(files: &[(&str, &str)]) -> Self {
-        let folder = Self::new();
-        folder.git(&["init", "-q"]);
-        for (path, content) in files {
-            folder.write(path, content);
-        }
-        folder.git(&["add", "-A"]);
-        folder.git(&[
-            "-c",
-            "user.name=yap",
-            "-c",
-            "user.email=yap@example.com",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "-qm",
-            "first",
-        ]);
-        folder
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-
-    fn write(&self, path: &str, content: &str) {
-        let full = self.0.join(path);
-        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
-        std::fs::write(full, content).unwrap();
-    }
-
-    fn git(&self, args: &[&str]) {
-        let status = Command::new("git").arg("-C").arg(&self.0).args(args).status().unwrap();
-        assert!(status.success(), "git {args:?} failed");
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use common::Folder;
 
 fn file(path: &str, change: Option<Change>) -> ProjectFile {
     ProjectFile { path: path.to_owned(), change }

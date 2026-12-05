@@ -3,10 +3,12 @@
 
 #![warn(clippy::unwrap_used)]
 
+mod history;
 mod project;
 mod session;
 mod watch;
 
+pub use history::{Commit, CommitFile, MAX_COMMITS};
 pub use project::{Change, Project, ProjectError, ProjectFile};
 pub use session::{Program, Session, SessionError, Size};
 pub use watch::{FileWatch, WatchError};
