@@ -16,4 +16,5 @@ tauri-build.workspace = true
 
 [dependencies]
 yap-core.workspace = true
+serde.workspace = true
 tauri.workspace = true
