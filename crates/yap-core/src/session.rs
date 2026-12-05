@@ -8,6 +8,11 @@ use std::sync::mpsc::{self, Sender};
 
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
+/// Held while a Session opens its PTY. macOS's `openpty` isn't thread-safe (it finds the terminal's
+/// name through `ptsname`, which shares one buffer between threads), so two Sessions opening at
+/// once, such as two Terminals starting together, can fail or get each other's terminal.
+static OPENING: Mutex<()> = Mutex::new(());
+
 /// How many bytes one read from the PTY takes at most: large enough that a burst of output (Claude
 /// Code redrawing the screen) goes to the page in few chunks.
 const READ_CHUNK: usize = 64 * 1024;
@@ -130,7 +135,11 @@ impl Session {
         mut on_output: impl FnMut(&[u8]) + Send + 'static,
         on_exit: impl FnOnce(Option<u32>) + Send + 'static,
     ) -> Result<Self, SessionError> {
-        let pair = native_pty_system().openpty(size.to_pty()).map_err(|e| SessionError::Open(e.to_string()))?;
+        let pair = {
+            // One at a time: see `OPENING`.
+            let _opening = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+            native_pty_system().openpty(size.to_pty()).map_err(|e| SessionError::Open(e.to_string()))?
+        };
         let mut child = pair
             .slave
             .spawn_command(program.to_command())
