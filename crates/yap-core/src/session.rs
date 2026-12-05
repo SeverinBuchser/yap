@@ -188,6 +188,43 @@ impl Session {
     pub fn working_dir(&self) -> Option<PathBuf> {
         working_dir_of(self.pid?)
     }
+
+    /// The name of what runs in the Session's foreground right now: the command a shell started
+    /// (`claude`, `vim`), or the shell itself while it waits at its prompt. It's the name the
+    /// command was started as, so Claude Code is `claude` even though node runs it. `None` once the
+    /// Program has exited, or when the OS won't say.
+    pub fn foreground_name(&self) -> Option<String> {
+        let leader = self.master.lock().unwrap_or_else(|e| e.into_inner()).process_group_leader()?;
+        let command = command_of(u32::try_from(leader).ok()?)?;
+        let first = command.split_whitespace().next()?;
+        // A login shell is started as `-zsh`; a path names the program by its last part.
+        let name = first.rsplit('/').next().unwrap_or(first).trim_start_matches('-');
+        (!name.is_empty()).then(|| name.to_owned())
+    }
+}
+
+/// Where `ps` is on every macOS install. A full path, because yap opened from Finder has almost
+/// no `PATH`.
+#[cfg(target_os = "macos")]
+const PS: &str = "/bin/ps";
+
+/// The command line process `pid` runs, as `ps` shows it: the arguments as the process set them
+/// (Claude Code renames itself `claude`). macOS has no `/proc`, and reading it directly needs
+/// `unsafe` FFI (`sysctl`), so this asks `ps`.
+#[cfg(target_os = "macos")]
+fn command_of(pid: u32) -> Option<String> {
+    let output = std::process::Command::new(PS).args(["-o", "args=", "-p", &pid.to_string()]).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// The command line process `pid` runs, from `/proc`, its arguments joined by spaces.
+#[cfg(not(target_os = "macos"))]
+fn command_of(pid: u32) -> Option<String> {
+    let bytes = std::fs::read(Path::new("/proc").join(pid.to_string()).join("cmdline")).ok()?;
+    Some(String::from_utf8_lossy(&bytes).replace('\0', " ").trim().to_owned())
 }
 
 /// Where `lsof` is on every macOS install. A full path, because yap opened from Finder has almost

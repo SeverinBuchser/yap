@@ -149,3 +149,21 @@ fn the_working_directory_follows_cd_in_the_program() {
 
     wait_until(|| session.working_dir().as_deref() == Some(dir.as_path()), "the Working directory never followed cd");
 }
+
+#[test]
+fn the_foreground_is_named_after_the_command_it_runs() {
+    let running = Running::start(&sh("exec sleep 600"));
+
+    let session = &running.session;
+
+    wait_until(|| session.foreground_name().as_deref() == Some("sleep"), "the foreground was never named sleep");
+}
+
+#[test]
+fn a_program_given_by_path_is_named_by_its_last_part() {
+    let running = Running::start(&sh("read _"));
+
+    let session = &running.session;
+
+    wait_until(|| session.foreground_name().as_deref() == Some("sh"), "/bin/sh was never named sh");
+}
