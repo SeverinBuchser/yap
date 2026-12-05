@@ -1,5 +1,5 @@
-//! The window: the Tauri commands the page calls to open a Session, send it input and resize it,
-//! and to read the files of its Project for Viewers. The Session's output streams to the page as
+//! The window: the Tauri commands the page calls to open Sessions, send them input and resize
+//! them, to read the files of their Project for Viewers, and its commits for the History. The Session's output streams to the page as
 //! raw bytes over a Tauri `Channel`, and so do the files.
 
 use std::collections::HashMap;
@@ -11,7 +11,7 @@ use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody, Response};
 use tauri::{AppHandle, State};
 
-use yap_core::{Change, FileWatch, Program, Project, Session, Size};
+use yap_core::{Change, Commit, CommitFile, FileWatch, Program, Project, Session, Size};
 
 /// The open Sessions, by the id the page knows them by.
 #[derive(Default)]
@@ -68,8 +68,11 @@ pub(crate) fn run() {
         .manage(Arc::new(Projects::default()))
         .invoke_handler(tauri::generate_handler![
             open_session,
+            close_session,
             write_session,
             resize_session,
+            session_name,
+            quit,
             session_project,
             locate_paths,
             project_files,
@@ -79,6 +82,12 @@ pub(crate) fn run() {
             watch_files,
             watch_file,
             unwatch_file,
+            project_log,
+            commit_files,
+            uncommitted_files,
+            read_at,
+            read_before,
+            project_branch,
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {
@@ -88,18 +97,25 @@ pub(crate) fn run() {
 }
 
 /// Opens a Session running the user's login shell in a grid of `rows` by `cols`, and returns its
-/// id. Output goes to `output` as raw bytes. yap has one window with one Session for now, so it
-/// quits when the shell exits, as closing the last tab would.
+/// id. With `near`, the shell starts in that Session's Working directory. Output goes to `output`
+/// as raw bytes, and `ended` gets the exit code (or `null`) once the Program exits; the page then
+/// closes its Terminal, and quits when it was the last.
 #[tauri::command]
 async fn open_session(
-    app: AppHandle,
     sessions: State<'_, Sessions>,
     rows: u16,
     cols: u16,
+    near: Option<u32>,
     output: Channel<InvokeResponseBody>,
+    ended: Channel<Option<u32>>,
 ) -> Result<u32, String> {
+    let mut program = Program::login_shell();
+    // Best effort: a Session that's gone, or whose folder can't be read, leaves the default.
+    if let Some(dir) = near.and_then(|id| sessions.get(id).ok()).and_then(|s| s.working_dir()) {
+        program = program.cwd(dir);
+    }
     let session = Session::start(
-        &Program::login_shell(),
+        &program,
         Size { rows, cols },
         // Raw bytes, not JSON: Claude Code redraws often, and xterm.js reassembles UTF-8 split
         // across chunks itself.
@@ -107,12 +123,35 @@ async fn open_session(
             // Best effort: the page is gone only while the app is quitting.
             let _ = output.send(InvokeResponseBody::Raw(bytes.to_vec()));
         },
-        move |_code| app.exit(0),
+        move |code| {
+            // Best effort: the page is gone only while the app is quitting.
+            let _ = ended.send(code);
+        },
     )
     .map_err(|e| e.to_string())?;
     let id = sessions.next_id.fetch_add(1, Ordering::Relaxed);
     sessions.open.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Arc::new(session));
     Ok(id)
+}
+
+/// Ends Session `id`, killing its Program. Closing one that already ended does nothing.
+#[tauri::command]
+fn close_session(sessions: State<'_, Sessions>, id: u32) {
+    // Dropping it kills the Program; its `ended` channel reports that as usual.
+    sessions.open.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+}
+
+/// The name of what runs in Session `id`'s foreground (`claude`, `zsh`), which names its Terminal.
+/// `null` when the OS won't say.
+#[tauri::command]
+async fn session_name(sessions: State<'_, Sessions>, id: u32) -> Result<Option<String>, String> {
+    Ok(sessions.get(id)?.foreground_name())
+}
+
+/// Quits yap. The page calls it when the last Terminal has closed.
+#[tauri::command]
+fn quit(app: AppHandle) {
+    app.exit(0);
 }
 
 /// Sends what the user typed or pasted to Session `id`. `binary` input (some mouse reports)
@@ -271,4 +310,108 @@ fn change_name(change: Change) -> &'static str {
         Change::Modified => "modified",
         Change::Deleted => "deleted",
     }
+}
+
+/// A commit, as the page sees it.
+#[derive(Serialize)]
+struct CommitInfo {
+    hash: String,
+    short: String,
+    author: String,
+    date: String,
+    subject: String,
+    body: String,
+    refs: Vec<String>,
+    root: bool,
+}
+
+impl From<Commit> for CommitInfo {
+    fn from(c: Commit) -> Self {
+        Self {
+            hash: c.hash,
+            short: c.short,
+            author: c.author,
+            date: c.date,
+            subject: c.subject,
+            body: c.body,
+            refs: c.refs,
+            root: c.root,
+        }
+    }
+}
+
+/// A file a commit touched, as the page sees it: `lines` is `[added, removed]`, or `null` for a
+/// binary file.
+#[derive(Serialize)]
+struct CommitFileInfo {
+    path: String,
+    change: &'static str,
+    lines: Option<(u32, u32)>,
+}
+
+impl From<CommitFile> for CommitFileInfo {
+    fn from(f: CommitFile) -> Self {
+        Self { path: f.path, change: change_name(f.change), lines: f.lines }
+    }
+}
+
+/// The commits of the Project at `root`, newest first; with `path`, only those that changed it.
+#[tauri::command]
+async fn project_log(
+    projects: State<'_, Arc<Projects>>,
+    root: String,
+    path: Option<String>,
+) -> Result<Vec<CommitInfo>, String> {
+    let log = projects.get(&root)?.log(path.as_deref()).map_err(|e| e.to_string())?;
+    Ok(log.into_iter().map(CommitInfo::from).collect())
+}
+
+/// The files commit `hash` of the Project at `root` changed.
+#[tauri::command]
+async fn commit_files(
+    projects: State<'_, Arc<Projects>>,
+    root: String,
+    hash: String,
+) -> Result<Vec<CommitFileInfo>, String> {
+    let files = projects.get(&root)?.commit_files(&hash).map_err(|e| e.to_string())?;
+    Ok(files.into_iter().map(CommitFileInfo::from).collect())
+}
+
+/// The uncommitted Changes of the Project at `root`, as files with their lines.
+#[tauri::command]
+async fn uncommitted_files(projects: State<'_, Arc<Projects>>, root: String) -> Result<Vec<CommitFileInfo>, String> {
+    let files = projects.get(&root)?.uncommitted().map_err(|e| e.to_string())?;
+    Ok(files.into_iter().map(CommitFileInfo::from).collect())
+}
+
+/// The bytes of the file at `path` as commit `hash` left it, as raw bytes: none when it wasn't in
+/// that commit.
+#[tauri::command]
+async fn read_at(
+    projects: State<'_, Arc<Projects>>,
+    root: String,
+    hash: String,
+    path: String,
+) -> Result<Response, String> {
+    let bytes = projects.get(&root)?.read_at(&hash, &path).map_err(|e| e.to_string())?;
+    Ok(Response::new(bytes.unwrap_or_default()))
+}
+
+/// The bytes of the file at `path` just before commit `hash`, as raw bytes: none when it wasn't
+/// there.
+#[tauri::command]
+async fn read_before(
+    projects: State<'_, Arc<Projects>>,
+    root: String,
+    hash: String,
+    path: String,
+) -> Result<Response, String> {
+    let bytes = projects.get(&root)?.read_before(&hash, &path).map_err(|e| e.to_string())?;
+    Ok(Response::new(bytes.unwrap_or_default()))
+}
+
+/// The branch checked out in the Project at `root`, or `null` outside git.
+#[tauri::command]
+async fn project_branch(projects: State<'_, Arc<Projects>>, root: String) -> Result<Option<String>, String> {
+    Ok(projects.get(&root)?.branch())
 }

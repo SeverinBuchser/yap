@@ -5,10 +5,12 @@ import { h, esc, base, dir, toast } from "./dom.js";
 import { readFile, watchFile } from "./backend.js";
 import { kindOf, icon, modesFor, defaultMode, visualView, codeView, diffView, changeStats, linkTarget, imageUrl } from "./render.js";
 import { addCard, closeCard, focusedViewer, nodeOfCard, touch, refresh } from "./layout.js";
+import { viewSwitch } from "./icons.js";
 
-/** What main.js provides: the split and search buttons for a Card's top bar, and the terminal to
- *  send prompts to. */
-export const hooks = { headButtons: () => [], terminal: null };
+/** What main.js provides: the buttons for a Card's top bar (`headButtons(card)`), the Terminal to
+ *  send prompts to (`terminal()`, the one used last), and `replaceWith(node, what)`, which puts a
+ *  new Card for `what` (`{ file }` or `{ view, root }`) in node's place. */
+export const hooks = { headButtons: () => [], terminal: () => null, replaceWith: () => {} };
 
 /** The mode chosen for each file, so it stays when the file comes back. */
 const chosenMode = new Map();
@@ -18,7 +20,7 @@ const fileKey = (file) => `${file.root}\n${file.path}`;
 const RELOAD_DELAY = 120;
 
 export class Viewer {
-  closable = true;
+  kind = "viewer";
 
   /** A Viewer of `file` (`{ root, path }`). */
   constructor(file) {
@@ -36,6 +38,23 @@ export class Viewer {
 
   get file() {
     return this.hist[this.hi];
+  }
+  closable() {
+    return true;
+  }
+  /** The root of the Project the file is in. */
+  root() {
+    return Promise.resolve(this.file.root);
+  }
+
+  /** The keys a Viewer takes while it's the Card used last: Esc closes it, Tab shows the next
+   *  mode, ← and → go through its history. Returns whether it took `e`. */
+  onKey(e) {
+    if (e.key === "Escape") closeCard(nodeOfCard(this));
+    else if (e.key === "Tab") this.nextMode();
+    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") this.nav(e.key === "ArrowLeft" ? -1 : 1);
+    else return false;
+    return true;
   }
   label() {
     return base(this.file.path);
@@ -141,7 +160,7 @@ export class Viewer {
       h("button", { class: "nav", title: "Back (←)", disabled: this.hi <= 0, onclick: () => this.nav(-1) }, "‹"),
       h("button", { class: "nav", title: "Forward (→)", disabled: this.hi >= this.hist.length - 1, onclick: () => this.nav(1) }, "›"),
       icon(kind), crumbs, stat, h("div", { class: "spacer" }),
-      modes.length > 1 ? h("div", { class: "seg" }, modes.map(([k, label]) => h("button", { class: k === mode ? "on" : "", onclick: () => this.setMode(k) }, label))) : "",
+      modes.length > 1 ? viewSwitch(modes, mode, (k) => this.setMode(k)) : "",
       ...hooks.headButtons(this),
       h("button", { class: "chip", title: "Close (Esc)", onclick: () => closeCard(nodeOfCard(this)) }, "✕"));
   }
@@ -215,13 +234,17 @@ function loadImages(view, viewer) {
 const references = [];
 const composers = new Set();
 
-function composer(viewer) {
+/** The prompt bar of a Card (`viewer`, any Card with an `el`): what's typed there goes to the
+ *  Terminal used last, after the references waiting. */
+export function composer(viewer) {
   const refs = h("span", { class: "refs" });
-  const input = h("input", { placeholder: "Message Claude without leaving the file  (select text to reference it)" });
+  const input = h("input", { placeholder: placeholderOf(viewer) });
   input.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || (!input.value.trim() && !references.length)) return;
+    const terminal = hooks.terminal();
+    if (!terminal) return;
     const text = [...references.map((r) => r.text), input.value.trim()].filter(Boolean).join(" ");
-    hooks.terminal.sendPrompt(text);
+    terminal.sendPrompt(text);
     references.length = 0;
     input.value = "";
     paintReferences();
@@ -232,11 +255,21 @@ function composer(viewer) {
   return el;
 }
 
+/** What a prompt bar says while it's empty. */
+const placeholderOf = (card) => (card.kind === "viewer" ? "Message Claude without leaving the file  (select text to reference it)" : "Message Claude  (Ask Claude references a commit)");
+
+/** Adds a reference for the next prompt: `chip` is what the prompt bars show, `text` what's sent. */
+export function addReference(chip, text) {
+  references.push({ chip, text });
+  paintReferences();
+  toast(`Added ${chip} to the prompt`);
+}
+
 function paintReferences() {
   for (const c of composers) {
     if (!c.viewer.el.isConnected) { composers.delete(c); continue; }
     c.refs.replaceChildren(...references.map((r, i) => h("span", { class: "ref" }, r.chip, h("button", { title: "Remove", onclick: () => { references.splice(i, 1); paintReferences(); } }, "×"))));
-    c.input.placeholder = references.length ? "What about it?  ⏎ sends to Claude" : "Message Claude without leaving the file  (select text to reference it)";
+    c.input.placeholder = references.length ? "What about it?  ⏎ sends to Claude" : placeholderOf(c.viewer);
   }
 }
 

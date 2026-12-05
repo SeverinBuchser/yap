@@ -3,7 +3,9 @@
 // into a Stack while its Cards don't fit. Resizing the window runs no script.
 //
 // A node is { id, type: "leaf", card } or { id, type: "row" | "col" | "stack", kids, sizes }.
-// A card is the terminal or a Viewer: { el, closable, label(), iconEl(), title(), dispose?() }.
+// A card is a Terminal, a Viewer, the History or a Search:
+// { kind, el, closable(), label(), iconEl(), title(), dispose?() }, kind being "terminal", "viewer",
+// "history" or "search".
 
 import { h } from "./dom.js";
 
@@ -23,7 +25,7 @@ const split = (type, kids, sizes) => ({ id: "n" + ++nextId, type, kids, sizes: s
 /** The Layout, and the Cards from most to least recently used. */
 export const L = { root: null, mru: [], termMin: { w: 520, h: 280 }, onChange: () => {}, newViewer: null };
 
-/** Starts the Layout with one Card (the terminal). Returns its node. */
+/** Starts the Layout with one Card (the first Terminal). Returns its node. */
 export function start(card) {
   L.root = leaf(card);
   L.mru = [L.root.id];
@@ -51,8 +53,10 @@ function replaceNode(old, neu) {
 export const nodeOfCard = (card) => leaves(L.root).find((l) => l.card === card);
 /** The Card used last. */
 export const focused = () => find(L.mru[0]);
+/** The Card of `kind` used last, if any. */
+export const lastUsed = (kind) => L.mru.map((id) => find(id)).find((n) => n && n.card.kind === kind);
 /** The Viewer used last, if any. */
-export const focusedViewer = () => L.mru.map((id) => find(id)).find((n) => n && n.card.closable);
+export const focusedViewer = () => lastUsed("viewer");
 /** What a Stack shows: the Card inside it you used last. */
 const activeOf = (n) => { const ids = leaves(n).map((l) => l.id); return L.mru.find((id) => ids.includes(id)) || ids[0]; };
 
@@ -124,7 +128,7 @@ export function addCard(card, { beside = null, zone = null } = {}) {
     const target = besideTarget(anchor);
     const r = anchor.card.el.getBoundingClientRect(), tall = r.height > r.width;
     const sides = tall ? ["bottom", "right", "top", "left"] : ["right", "bottom", "left", "top"];
-    place(n, target, sides.find((z) => wouldFit(null, target, z)) || "center");
+    place(n, target, sides.find((z) => wouldFit(null, target, z, card.kind)) || "center");
   }
   L.mru = [n.id, ...L.mru];
   card.el.classList.add("born");
@@ -133,9 +137,21 @@ export function addCard(card, { beside = null, zone = null } = {}) {
   return n;
 }
 
-/** Closes the Card of node `n`. The terminal can't be closed. */
+/** Puts `card` in the place of node `n`'s Card, which goes away: a Search turning into what was
+ *  picked in it. */
+export function replaceCard(n, card) {
+  n.card.dispose?.();
+  n.card = card;
+  attach(n);
+  L.mru = [n.id, ...L.mru.filter((x) => x !== n.id)];
+  card.el.classList.add("filled");
+  card.el.addEventListener("animationend", () => card.el.classList.remove("filled"), { once: true });
+  render();
+}
+
+/** Closes the Card of node `n`, unless it can't be closed (the last Terminal). */
 export function closeCard(n) {
-  if (!n.card.closable) return;
+  if (!n.card.closable()) return;
   remove(n);
   L.mru = L.mru.filter((x) => x !== n.id);
   n.card.dispose?.();
@@ -144,7 +160,7 @@ export function closeCard(n) {
 }
 
 // ---------- sizes: what fits where ----------
-const leafMin = (n) => (n.card.closable ? VIEWER_MIN : L.termMin);
+const leafMin = (n) => (n.card.kind === "terminal" ? L.termMin : VIEWER_MIN);
 /** The smallest a node gets: everything inside it folded into one Stack, plus its tab strip. */
 function stackedMin(n) {
   if (n.type === "leaf") return leafMin(n);
@@ -203,16 +219,16 @@ function foldsAt(n, w, h, out = new Set()) {
   n.kids.forEach((k, i) => foldsAt(k, row ? size[i] : w, row ? h : size[i], out));
   return out;
 }
-/** Whether putting `moving` (a node, or a new Viewer when null) on side `zone` of `target` keeps
- *  it out of a folded Split, without squeezing another Split into folding, at the window's size
- *  now. Tried on a copy of the Layout. */
-export function wouldFit(moving, target, zone) {
+/** Whether putting `moving` (a node, or a new Card of `kind` when null) on side `zone` of `target`
+ *  keeps it out of a folded Split, without squeezing another Split into folding, at the window's
+ *  size now. Tried on a copy of the Layout. */
+export function wouldFit(moving, target, zone, kind = "viewer") {
   const real = L.root, room = treeRoom();
   // A copy of the tree without the cards (which hold DOM elements), and their kind kept for sizes.
-  const copy = (n) => (n.type === "leaf" ? { ...n, card: { closable: n.card.closable } } : { ...n, kids: n.kids.map(copy), sizes: [...n.sizes] });
+  const copy = (n) => (n.type === "leaf" ? { ...n, card: { kind: n.card.kind } } : { ...n, kids: n.kids.map(copy), sizes: [...n.sizes] });
   L.root = copy(real);
   try {
-    let m = moving ? find(moving.id) : leaf({ closable: true }), t = find(target.id);
+    let m = moving ? find(moving.id) : leaf({ kind }), t = find(target.id);
     if (moving) {
       const keep = t.type !== "leaf" ? leaves(t).find((l) => l.id !== m.id) : null;
       remove(m);
@@ -262,7 +278,7 @@ function fillTabs(tabs, n) {
   const active = activeOf(n);
   tabs.replaceChildren(...leaves(n).map((l) => h("div", { class: "tab" + (l.id === active ? " on" : ""), title: l.card.title(), onclick: () => touch(l.id) },
     l.card.iconEl(), h("span", { class: "nm" }, l.card.label()),
-    l.card.closable ? h("button", { class: "x", title: "Close", onclick: (e) => { e.stopPropagation(); closeCard(l); } }, "✕") : "")));
+    l.card.closable() ? h("button", { class: "x", title: "Close", onclick: (e) => { e.stopPropagation(); closeCard(l); } }, "✕") : "")));
 }
 function gutter(n, i) {
   const g = h("div", { class: "gutter", title: "Drag to resize" });
@@ -293,6 +309,8 @@ function gutter(n, i) {
 function attach(n) {
   const el = n.card.el;
   el.dataset.l = n.id;
+  if (el.dataset.wired) return;
+  el.dataset.wired = "1";
   el.querySelector(".head")?.addEventListener("mousedown", (e) => {
     if (e.button === 0 && !e.target.closest("button, .seg, input")) startDrag(e, { node: n }, n.card.label());
   });

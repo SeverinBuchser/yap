@@ -5,6 +5,7 @@ import { h, base } from "./dom.js";
 import { readFile } from "./backend.js";
 import { kindOf, icon, modesFor, defaultMode, visualView, codeView, diffView } from "./render.js";
 import { openFile } from "./viewer.js";
+import { viewSwitch } from "./icons.js";
 
 const P = { el: null, file: null, pinned: false, timer: 0, hide: 0, urls: [] };
 /** How long the mouse rests on a path before the Peek shows, so passing over paths doesn't flash
@@ -76,7 +77,7 @@ export async function showPeek(file, at, pin) {
     P.urls = [];
     const modes = modesFor(data);
     bar.replaceChildren(icon(kindOf(file.path)), h("b", {}, base(file.path)), h("div", { class: "spacer" }),
-      modes.length > 1 ? h("div", { class: "seg" }, modes.map(([k, label]) => h("button", { class: k === mode ? "on" : "", onclick: () => { mode = k; paint(); } }, label))) : "",
+      modes.length > 1 ? viewSwitch(modes, mode, (k) => { mode = k; paint(); }) : "",
       h("button", { class: "chip", title: "Open as a Card (Space)", onclick: expandPeek }, "⤢"));
     body.replaceChildren(mode === "visual" ? visualView(data, P.urls) : mode === "diff" ? diffView(data) : codeView(data));
   };

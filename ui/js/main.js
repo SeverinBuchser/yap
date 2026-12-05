@@ -1,27 +1,89 @@
-// The window: the terminal Card, then Viewers around it in a Layout you arrange.
+// The window: a title bar with the search, and Cards in a Layout you arrange: Terminals, Viewers,
+// the History and Searches.
 
-import { h } from "./dom.js";
+import { h, base, toast } from "./dom.js";
 import { createTerminal } from "./terminal.js";
-import { L, start, render, focused, nodeOfCard, closeCard } from "./layout.js";
+import { L, start, render, refresh, focused, nodeOfCard, closeCard, addCard, replaceCard, leaves, lastUsed, touch } from "./layout.js";
 import { Viewer, openFile, hooks, wireReferences } from "./viewer.js";
+import { Search } from "./search.js";
+import { History } from "./history.js";
+import { splitButton, closeFan, fanOpen } from "./splitmenu.js";
 import { openPalette, closePalette, paletteOpen } from "./palette.js";
 import { showPeek, peekSoon, peekLeave, hidePeek, expandPeek, peekShown } from "./peek.js";
+import { HISTORY, search } from "./icons.js";
 
-const SPLIT_ICON = (down) => `<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="2" width="11" height="10" rx="2"/><path d="${down ? "M1.5 7h11" : "M7 2v10"}"/></svg>`;
+const { invoke } = window.__TAURI__.core;
 
-/** Split right and down: pick a file, and it opens in a new Card on that side of `card`. */
-const splitButtons = (card) => h("div", { class: "splits" },
-  h("button", { class: "chip ico", title: "Split right: open a file beside this Card (⌘D)", html: SPLIT_ICON(false), onclick: () => openPalette(nodeOfCard(card), "right") }),
-  h("button", { class: "chip ico", title: "Split down: open a file under this Card (⌘⇧D)", html: SPLIT_ICON(true), onclick: () => openPalette(nodeOfCard(card), "bottom") }));
+const terminals = () => leaves(L.root).filter((l) => l.card.kind === "terminal");
+/** The Terminal used last: prompts go there, and new Terminals start in its folder. */
+const lastTerminal = () => lastUsed("terminal")?.card ?? null;
 
-hooks.headButtons = (viewer) => [
-  splitButtons(viewer),
-  h("button", { class: "chip searchbtn", title: "Open another file here (⌘P)", onclick: () => openPalette(nodeOfCard(viewer)) },
-    "⌕", h("span", { class: "lbl" }, "Search files"), h("span", { class: "kbd" }, "⌘P")),
+// ---------- Cards ----------
+/** Adds a Search on side `zone` of `card`: what's picked in it takes its place. */
+function addSearch(card, zone) {
+  hidePeek();
+  const searching = new Search(card.root(), zone);
+  addCard(searching, { beside: nodeOfCard(card), zone });
+  // At once, so what's typed right after picking a side lands in it.
+  searching.focus();
+}
+
+/** Shows the History of the Project at `root`, narrowed to `filter` (a path) when given: in the
+ *  History Card of that Project if there is one, else in a new Card. */
+function openHistory(root, { filter = null } = {}) {
+  const shown = leaves(L.root).find((l) => l.card.kind === "history" && l.card.rootPath === root);
+  if (shown) {
+    shown.card.show(filter);
+    touch(shown.id);
+    return;
+  }
+  addCard(new History(root, { filter }));
+}
+
+/** A new Terminal, its shell starting in the folder of the Terminal used last. Not started yet:
+ *  `startTerminal` once it's on screen. */
+const newTerminal = () => createTerminal(terminalHooks, (card) => hooks.headButtons(card), { near: lastTerminal()?.id ?? null });
+
+/** Starts `card`'s Session. Without one, the first Terminal shows why instead of the window. */
+function startTerminal(card, first = false) {
+  return card.start((e) => {
+    if (first) {
+      document.getElementById("stage").style.display = "none";
+      const error = document.getElementById("error");
+      error.style.display = "block";
+      error.textContent = `yap: ${e}`;
+    } else {
+      toast(`Can't start a Terminal: ${e}`);
+      closeCard(nodeOfCard(card));
+    }
+  });
+}
+
+/** Opens a view picked in ⌘P's search in a new Card. */
+function openView(view, root) {
+  if (view === "history") openHistory(root);
+  else { const card = newTerminal(); addCard(card); startTerminal(card); }
+}
+
+hooks.headButtons = (card) => [
+  card.kind === "viewer" || card.kind === "terminal" ? h("button", {
+    class: "chip ico", html: HISTORY,
+    title: card.kind === "viewer" ? `The History of ${base(card.file.path)}` : "The History",
+    onclick: () => card.root().then((root) => openHistory(root, { filter: card.kind === "viewer" ? card.file.path : null })),
+  }) : "",
+  splitButton(card, addSearch),
 ];
+hooks.terminal = lastTerminal;
+hooks.replaceWith = (node, what) => {
+  if (what.file) { replaceCard(node, new Viewer(what.file)); return; }
+  if (what.view === "history") { replaceCard(node, new History(what.root)); return; }
+  const card = newTerminal();
+  replaceCard(node, card);
+  startTerminal(card);
+};
 L.newViewer = (file) => new Viewer(file);
 
-const terminal = createTerminal({
+const terminalHooks = {
   // Hovering a path peeks at it while no Viewer is open; with one, a click opens it there.
   hover: (file, event) => { if (!hasViewer()) peekSoon(file, event); },
   leave: () => peekLeave(),
@@ -32,47 +94,74 @@ const terminal = createTerminal({
     else showPeek(file, { x: event.clientX, y: event.clientY }, true);
   },
   dragStart: () => hidePeek(),
-}, (card) => [
-  splitButtons(card),
-  h("button", { class: "chip openbtn", title: "Open a file (⌘P)", onclick: () => openPalette(nodeOfCard(card)) }, h("span", { class: "kbd" }, "⌘P"), " Open file"),
-]);
-hooks.terminal = terminal;
+  // A Terminal whose Program exited closes; yap quits with the last one.
+  ended: (card) => {
+    const n = nodeOfCard(card);
+    if (!n) return;
+    if (terminals().length <= 1) invoke("quit");
+    else closeCard(n);
+  },
+  canClose: () => terminals().length > 1,
+  renamed: () => refresh(),
+};
 
 function hasViewer() {
   return document.querySelector("#tree .card.viewer") !== null;
 }
 
-start(terminal);
+// ---------- the title bar ----------
+let shownTitle = null;
+/** Keeps the title (the bar's, and the window's in the Dock and the window list) on the Terminal
+ *  used last, and ✕ off the last Terminal. */
+L.onChange = () => {
+  for (const t of terminals()) t.card.paintClose();
+  const title = lastTerminal()?.windowTitle() || "yap";
+  if (title === shownTitle) return;
+  shownTitle = title;
+  document.getElementById("wintitle").textContent = title;
+  window.__TAURI__.window.getCurrentWindow().setTitle(title).catch(() => {});
+};
+
+/** Opens ⌘P's search over the Project of the Card used last. */
+function openSearch() {
+  hidePeek();
+  closeFan(true);
+  const card = focused()?.card ?? lastTerminal();
+  openPalette(card.root(), openView);
+}
+document.querySelector("#titlebar .barsearch").innerHTML = search(15);
+document.querySelector("#titlebar .barsearch").addEventListener("click", openSearch);
+
+// ---------- start ----------
+const first = newTerminal();
+start(first);
 render();
 wireReferences();
-terminal.start((e) => {
-  document.getElementById("stage").style.display = "none";
-  const error = document.getElementById("error");
-  error.style.display = "block";
-  error.textContent = `yap: ${e}`;
-}).then(() => {
-  // The terminal's minimum depends on its font, so it's measured once it's drawn.
-  const min = terminal.minimum();
+startTerminal(first, true).then(() => {
+  // A Terminal's minimum depends on its font, so it's measured once one is drawn.
+  const min = first.minimum();
   if (min) { L.termMin = min; render(); }
 });
 
-// Keys the window takes before the terminal sees them: ⌘ shortcuts, which a terminal on macOS
-// never gets, and, outside the terminal, the Viewer's keys.
+// Keys the window takes before a Terminal sees them: ⌘ shortcuts, which a terminal on macOS never
+// gets, and, outside the Terminals, the keys of the Card used last.
 addEventListener("keydown", (e) => {
   const inTerminal = e.target.closest?.(".termcard");
   const typing = e.target.closest?.("input, textarea") && !inTerminal;
   const cmd = e.metaKey && !e.ctrlKey && !e.altKey;
   const take = () => { e.preventDefault(); e.stopPropagation(); };
-  if (cmd && e.key.toLowerCase() === "p") { take(); hidePeek(); openPalette(focused()); return; }
-  if (cmd && e.key.toLowerCase() === "d") { take(); hidePeek(); openPalette(focused(), e.shiftKey ? "bottom" : "right"); return; }
+  if (cmd && e.key.toLowerCase() === "p") { take(); openSearch(); return; }
+  if (cmd && e.key.toLowerCase() === "d") {
+    take();
+    const n = focused();
+    if (n) { closePalette(); closeFan(true); addSearch(n.card, e.shiftKey ? "bottom" : "right"); }
+    return;
+  }
+  if (e.key === "Escape" && fanOpen()) { take(); closeFan(); return; }
   if (peekShown() && !typing && (e.key === " " || e.key === "Escape")) { take(); if (e.key === " ") expandPeek(); else hidePeek(); return; }
   if (inTerminal || typing || paletteOpen()) return;
-  const n = focused();
-  if (!n?.card.closable) return;
-  if (e.key === "Escape") { take(); closeCard(n); }
-  else if (e.key === "Tab") { take(); n.card.nextMode(); }
-  else if (e.key === "ArrowLeft" || e.key === "ArrowRight") { take(); n.card.nav(e.key === "ArrowLeft" ? -1 : 1); }
+  if (focused()?.card.onKey?.(e)) take();
 }, true);
 
-// Closing the file search with Esc from anywhere, the terminal included.
+// Closing the search with Esc from anywhere, a Terminal included.
 addEventListener("keydown", (e) => { if (e.key === "Escape" && paletteOpen()) closePalette(); }, true);

@@ -1,9 +1,10 @@
-// The terminal Card: xterm.js running the Session, with the file paths in its output as links to
-// the files of its Project.
+// A Terminal: a Card with xterm.js running one Session, named after what runs in its foreground,
+// with the file paths in its output as links to the files of its Project.
 
 import { h, base } from "./dom.js";
-import { locatePaths, useSession } from "./backend.js";
+import { locatePaths, sessionProject } from "./backend.js";
 import { startDrag } from "./layout.js";
+import { TERMINAL, iconOf } from "./icons.js";
 
 const { invoke, Channel } = window.__TAURI__.core;
 
@@ -24,16 +25,21 @@ const PATH = String.raw`(?:~\/|\/|\.{1,2}\/)?(?:[\w@+-][\w.@+-]*\/)*[\w@+-][\w.@
 /** How long the page trusts what the core said about a printed path: files come and go while
  *  Claude Code works. */
 const LINK_TTL = 5000;
+/** How often a Terminal asks what runs in its foreground, to rename itself. */
+const NAME_POLL_MS = 1000;
 
 /**
- * Creates the terminal Card. `hooks` get the links: `hover(link, event)`, `leave()`,
- * `click(link, event)` and `dragStart()`, where a link is `{ root, path }`. `headExtras(card)`
- * gives the buttons for the Card's top bar.
+ * Creates a Terminal. `hooks` get the links: `hover(link, event)`, `leave()`, `click(link, event)`
+ * and `dragStart()`, where a link is `{ root, path }`; `ended(card)` once its Program exits,
+ * `canClose(card)`, and `renamed(card)` when its name or title changes. `headExtras(card)` gives
+ * the buttons for the Card's top bar. With `near` (a Session id), its shell starts in that
+ * Session's Working directory.
  */
-export function createTerminal(hooks, headExtras) {
-  const title = h("span", { class: "title" }, "claude");
+export function createTerminal(hooks, headExtras, { near = null } = {}) {
+  const title = h("span", { class: "title", title: "What runs in this Terminal" }, "shell");
   const screen = h("div", { class: "terminal" });
-  const head = h("div", { class: "toolbar head" }, h("span", { class: "grip" }, "⠿"), h("b", { class: "p" }, "›"), title, h("div", { class: "spacer" }));
+  const close = h("button", { class: "chip", title: "Close: ends what runs in it", onclick: () => invoke("close_session", { id: card.id }) }, "✕");
+  const head = h("div", { class: "toolbar head" }, h("span", { class: "grip" }, "⠿"), iconOf(TERMINAL), title, h("div", { class: "spacer" }));
   const el = h("div", { class: "card termcard" }, head, h("div", { class: "frame" }, screen));
 
   const term = new Terminal({
@@ -52,13 +58,24 @@ export function createTerminal(hooks, headExtras) {
   term.loadAddon(new Unicode11Addon.Unicode11Addon());
   term.unicode.activeVersion = "11";
 
-  let send = () => {};
+  let send = () => {}, poll = 0, programTitle = "";
   const card = {
+    kind: "terminal",
     el,
-    closable: false,
+    /** The Session's id, once it started. */
+    id: null,
+    closable: () => hooks.canClose(card),
     label: () => title.textContent,
-    title: () => "The terminal",
-    iconEl: () => h("span", { class: "icon p" }, "›"),
+    title: () => programTitle || `A Terminal running ${title.textContent}`,
+    /** What the window's title shows while this is the Terminal used last. */
+    windowTitle: () => programTitle || title.textContent,
+    iconEl: () => iconOf(TERMINAL),
+    root: () => sessionProject(card.id).then((p) => p.root),
+    dispose() {
+      clearInterval(poll);
+      if (card.id !== null) invoke("close_session", { id: card.id }).catch(() => {});
+      term.dispose();
+    },
     /** Types `text` into Claude Code's prompt as one paste and sends it with Enter. */
     sendPrompt(text) {
       // As a bracketed paste when the Program asked for it, so its newlines don't send early.
@@ -89,18 +106,27 @@ export function createTerminal(hooks, headExtras) {
         console.warn("yap: no WebGL, drawing with the DOM renderer", e);
       }
       fit.fit();
-      linkPaths(term, screen, hooks);
+      linkPaths(term, screen, hooks, () => card.id);
 
       const output = new Channel();
       output.onmessage = (bytes) => term.write(new Uint8Array(bytes));
+      const ended = new Channel();
+      ended.onmessage = () => { clearInterval(poll); hooks.ended(card); };
       let id;
       try {
-        id = await invoke("open_session", { rows: term.rows, cols: term.cols, output });
+        id = await invoke("open_session", { rows: term.rows, cols: term.cols, near, output, ended });
       } catch (e) {
         onError(e);
         return;
       }
-      useSession(id);
+      card.id = id;
+      const rename = () => invoke("session_name", { id }).then((name) => {
+        if (!name || name === title.textContent) return;
+        title.textContent = name;
+        hooks.renamed(card);
+      }, () => {});
+      rename();
+      poll = setInterval(rename, NAME_POLL_MS);
       send = (data, binary = false) => invoke("write_session", { id, data, binary }).catch((e) => console.error("yap:", e));
       term.onData((data) => send(data));
       term.onBinary((data) => send(data, true));
@@ -126,19 +152,22 @@ export function createTerminal(hooks, headExtras) {
       new ResizeObserver(() => fit.fit()).observe(screen);
 
       term.onTitleChange((t) => {
-        title.textContent = t || "claude";
-        window.__TAURI__.window.getCurrentWindow().setTitle(t || "yap");
+        programTitle = t;
+        hooks.renamed(card);
       });
       term.focus();
     },
   };
-  head.append(...headExtras(card));
+  /** Shows ✕ only while the Terminal can be closed: the last one can't, yap quits when its Program
+   *  exits. */
+  card.paintClose = () => (close.hidden = !card.closable());
+  head.append(...headExtras(card), close);
   return card;
 }
 
 /** Makes the file paths in `term`'s output links. Clicks are taken on mousedown, before xterm.js
  *  starts a selection, so a path can also be dragged out as a new Viewer. */
-function linkPaths(term, screen, hooks) {
+function linkPaths(term, screen, hooks, sessionId) {
   const known = new Map();
   let hovered = null;
 
@@ -147,7 +176,7 @@ function linkPaths(term, screen, hooks) {
     const missing = [...new Set(printed)].filter((p) => !(known.get(p)?.at > now - LINK_TTL));
     if (missing.length) {
       try {
-        const { root, found } = await locatePaths(missing);
+        const { root, found } = await locatePaths(sessionId(), missing);
         missing.forEach((p, i) => known.set(p, { at: now, file: found[i] ? { root, path: found[i] } : null }));
       } catch {
         return printed.map(() => null);
