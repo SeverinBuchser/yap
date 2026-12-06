@@ -10,6 +10,14 @@ Terms are added here as they're settled (see `/domain-modeling`), before code na
 One Program running in its own PTY, whose output yap draws and whose input yap sends. It ends when the Program exits.
 _Avoid_: Process, shell (for the Session itself), pty (in identifiers above the PTY layer)
 
+**Agent**:
+A coding agent (Claude Code, Codex, Gemini CLI…) that you start in a Terminal.
+_Avoid_: assistant, bot
+
+**Agent state**:
+What an Agent is doing, in the words it reports: idle (free, waiting for a Prompt), working, blocked (it needs you: a permission, a question, a sign-in, or a Reply), done (its turn ended; idle once you've seen it), or error (its turn failed).
+_Avoid_: status, waiting, needs input
+
 **Program**:
 What a Session runs: the user's login shell by default, or any command with its arguments and working directory.
 _Avoid_: Command (clashes with Tauri commands), executable
@@ -25,7 +33,7 @@ _Avoid_: cwd (outside code that talks to the OS)
 ## Files
 
 **Project**:
-The folder yap opens files from: the git repository the Session's Working directory is in, or the Working directory itself when it isn't in one. Files are named by their path inside it, and yap reads nothing outside it.
+The folder a yap window works in: the git repository it was opened in, or that folder outside git. Its Cards open files from it, named by their path inside it, and new Terminals start in it. yap reads nothing outside it.
 _Avoid_: Workspace, repo (for the Project itself)
 
 **Change**:
@@ -47,7 +55,7 @@ A Card showing one Session, named after what runs in its foreground (`claude`, `
 _Avoid_: Shell (that's one Program a Terminal can run), console
 
 **Viewer**:
-A Card showing one file of a Project, with its modes (the rendered view, the source, and its Change), its own back and forward history, and a prompt bar for the Session.
+A Card showing one file of a Project, with its modes (the rendered view, the source, and its Change), its own back and forward history, and a prompt bar that sends Prompts to the Target.
 _Avoid_: Editor (Viewers don't save), preview
 
 **Search**:
@@ -65,6 +73,18 @@ _Avoid_: Tab group, deck
 **Layout**:
 The Splits and Stacks you arranged. A Split folding into a Stack never changes it, so it comes back when there's room.
 _Avoid_: Arrangement, tree (outside code)
+
+**Prompt**:
+What you send to an Agent from a prompt bar, with the references waiting in it. It goes to the Target, or waits in its queue.
+_Avoid_: message, query
+
+**Target**:
+The Terminal prompts go to: the one used last, or the one you picked in a prompt bar.
+_Avoid_: active terminal, current terminal
+
+**Reply**:
+What you send back to an Agent waiting on a Card: Done, or text with the references you added.
+_Avoid_: answer, response, feedback
 
 **Peek**:
 A small preview of a file, shown when you hover its path in the terminal, before it becomes a Card.
