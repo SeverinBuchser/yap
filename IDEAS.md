@@ -17,3 +17,15 @@ A Card showing the Docker containers on the machine, or the ones the Project's `
 - Each container with its status, image and ports; start, stop and restart it.
 - Open its logs, or a shell inside it (`docker exec`), as a Terminal.
 - Open questions: talk to the Docker socket directly or shell out to the `docker` CLI? Limit it to the Project's compose services, or show everything? What about Podman and OrbStack?
+
+## Claude Code's IDE connection
+
+yap as the IDE that Claude Code's `/ide` connects to, so Claude knows what you're looking at in yap.
+
+- An IDE runs an MCP server over a WebSocket on `127.0.0.1` and announces it in `~/.claude/ide/<port>.lock`, with a token. A Claude started in the IDE's own terminal finds it through `CLAUDE_CODE_SSE_PORT`.
+- Share the Viewer's selection (`selection_changed`), so you can select lines and ask about them in Claude's own input. Today, References only go through yap's prompt bar.
+- Insert a mention (`at_mentioned`): the Reference bubble puts `@path#L3-5` into Claude's input.
+- Later, review an edit before it's written (`openDiff`): this needs a view of the proposed edit, with accept and reject.
+- Leave out diagnostics and running notebook code: yap has no language server and no Jupyter kernel.
+- The protocol isn't a supported public API, so a Claude Code update could break it. [claudecode.nvim's notes](https://github.com/coder/claudecode.nvim/blob/main/PROTOCOL.md) are reverse-engineered, and untested with yap.
+- Open questions: does Claude still ask for edit approval in the terminal when the IDE doesn't offer `openDiff`? One port per Terminal, so only the Target gets the selection? Is a lock file in `~/.claude` fine, given that ADR 0006 leaves the Agent's configuration alone?
