@@ -13,10 +13,10 @@
 </head>
 <body>
 <!-- The title bar: macOS draws its buttons over the left end; dragging it moves the window. -->
-<header id="titlebar" data-tauri-drag-region><span id="wintitle">yap</span><button class="chip ico barsearch" title="Search files, the History, a Terminal (⌘P)"></button></header>
+<header id="titlebar" data-tauri-drag-region><span id="windot"></span><span id="wintitle">yap</span><button class="chip ico barsearch" title="Search files, the History, a Terminal (⌘P)"></button></header>
 <!-- The Layout: Cards in Splits and Stacks (js/layout.js). Its fold rules go into #folds. -->
 <div id="stage"><div id="tree"></div></div>
-<div id="ask"><button id="askBtn">Ask Claude about this</button><button id="refBtn">Add reference</button></div>
+<div id="ask"><button id="askBtn">Ask the agent about this</button><button id="refBtn">Add reference</button></div>
 <div id="toast"></div>
 <pre id="error"></pre>
 <style id="folds"></style>

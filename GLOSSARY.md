@@ -18,6 +18,10 @@ _Avoid_: assistant, bot
 What an Agent is doing, in the words it reports: idle (free, waiting for a Prompt), working, blocked (it needs you: a permission, a question, a sign-in, or a Reply), done (its turn ended; idle once you've seen it), or error (its turn failed).
 _Avoid_: status, waiting, needs input
 
+**Shell integration**:
+The scripts yap injects into zsh, bash and fish so a Session knows when its shell waits at its prompt and what command it runs, and so the shell can start an Agent with a Prompt (ADR 0003).
+_Avoid_: hooks (that's Claude Code's), shell plugin
+
 **Program**:
 What a Session runs: the user's login shell by default, or any command with its arguments and working directory.
 _Avoid_: Command (clashes with Tauri commands), executable
@@ -78,12 +82,20 @@ _Avoid_: Arrangement, tree (outside code)
 What you send to an Agent from a prompt bar, with the references waiting in it. It goes to the Target, or waits in its queue.
 _Avoid_: message, query
 
+**Queue**:
+The Prompts waiting for a Terminal while another Program runs there or its Agent is blocked. They go, in order, once it's free.
+_Avoid_: backlog, pending
+
+**Reference**:
+Something added to a Prompt or a Reply: lines of a file, text quoted from it, or a commit.
+_Avoid_: attachment, context, mention
+
 **Target**:
 The Terminal prompts go to: the one used last, or the one you picked in a prompt bar.
 _Avoid_: active terminal, current terminal
 
 **Reply**:
-What you send back to an Agent waiting on a Card: Done, or text with the references you added.
+What you send back to an Agent waiting on a Card (`yap … --wait`), from its prompt bar while it waits: Done, or text with the References you added.
 _Avoid_: answer, response, feedback
 
 **Peek**:

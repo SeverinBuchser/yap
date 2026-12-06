@@ -1,0 +1,245 @@
+//! The Terminals' Sessions: the Tauri commands that open them in the Project's root, send them
+//! input and Prompts, resize them, and report what runs in them and their Agent's state.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde::Serialize;
+use tauri::State;
+use tauri::ipc::{Channel, InvokeResponseBody};
+
+use yap_core::{DEFAULT_AGENT, Overview, Program, Running, Sent, Session, ShellIntegration, Size};
+
+use crate::app::Window;
+
+/// The open Sessions, by the id the page knows them by, which is also their Terminal's
+/// `YAP_TERMINAL` and its number in the reply bar ("Terminal 2"), so it counts from 1.
+pub(crate) struct Sessions {
+    next_id: AtomicU32,
+    open: Mutex<HashMap<u32, Arc<Session>>>,
+}
+
+impl Default for Sessions {
+    fn default() -> Self {
+        Self { next_id: AtomicU32::new(1), open: Mutex::default() }
+    }
+}
+
+impl Sessions {
+    /// Session `id`, taken out of the map so the lock is held only for the lookup.
+    pub(crate) fn get(&self, id: u32) -> Result<Arc<Session>, String> {
+        let open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        open.get(&id).cloned().ok_or_else(|| format!("there is no Session {id}"))
+    }
+}
+
+/// How each Session is started: in the Project's root, with the shell integration and yap's
+/// plugin when they're there.
+pub(crate) struct Launch {
+    pub(crate) integration: Option<ShellIntegration>,
+    pub(crate) plugin: Option<PathBuf>,
+}
+
+impl Launch {
+    /// The user's login shell in `root`, as Terminal `id`.
+    fn program(&self, root: &std::path::Path, id: u32) -> Program {
+        let mut program = Program::login_shell().cwd(root).env("YAP_TERMINAL", id.to_string());
+        if let Some(plugin) = &self.plugin {
+            program = program.with_plugin(plugin);
+        }
+        match &self.integration {
+            Some(integration) => program.with_integration(integration),
+            None => program,
+        }
+    }
+}
+
+/// A Session's overview, as the page shows it: the Agent's state (`idle`, `working`, `blocked`,
+/// `done`, `error`, or `null` without an Agent), what it's blocked on, its message, and how many
+/// Prompts wait.
+#[derive(Clone, Serialize)]
+pub(crate) struct OverviewInfo {
+    state: Option<&'static str>,
+    kind: Option<String>,
+    message: Option<String>,
+    queued: usize,
+}
+
+impl From<&Overview> for OverviewInfo {
+    fn from(overview: &Overview) -> Self {
+        let agent = overview.agent.as_ref();
+        Self {
+            state: agent.map(|a| a.state.name()),
+            kind: agent.and_then(|a| a.kind.clone()),
+            message: agent.and_then(|a| a.message.clone()),
+            queued: overview.queued,
+        }
+    }
+}
+
+/// Opens a Session running the user's login shell in the Project's root, in a grid of `rows` by
+/// `cols`, and returns its id. With `run`, the shell runs that command line at its first prompt;
+/// with `prompt`, it starts the default Agent with that Prompt. Output goes to `output` as raw
+/// bytes, each new overview to `overview`, and `ended` gets the exit code (or `null`) once the Program
+/// exits; the page then closes its Terminal, and quits when it was the last.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn open_session(
+    sessions: State<'_, Arc<Sessions>>,
+    window: State<'_, Window>,
+    rows: u16,
+    cols: u16,
+    run: Option<String>,
+    prompt: Option<String>,
+    output: Channel<InvokeResponseBody>,
+    overview: Channel<OverviewInfo>,
+    ended: Channel<Option<u32>>,
+) -> Result<u32, String> {
+    let id = sessions.next_id.fetch_add(1, Ordering::Relaxed);
+    let program = window.launch.program(window.project.root(), id);
+    let session = Session::start(
+        &program,
+        Size { rows, cols },
+        // Raw bytes, not JSON: Claude Code redraws often, and xterm.js reassembles UTF-8 split
+        // across chunks itself.
+        move |bytes| {
+            // Best effort: the page is gone only while the app is quitting.
+            let _ = output.send(InvokeResponseBody::Raw(bytes.to_vec()));
+        },
+        move |code| {
+            // Best effort: the page is gone only while the app is quitting.
+            let _ = ended.send(code);
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    session.on_overview(move |s| {
+        // Best effort: the page is gone only while the app is quitting.
+        let _ = overview.send(OverviewInfo::from(s));
+    });
+    if let Some(run) = run.filter(|r| !r.trim().is_empty()) {
+        session.run(&run);
+    }
+    if let Some(prompt) = prompt.filter(|p| !p.trim().is_empty()) {
+        session.start_agent(&prompt, DEFAULT_AGENT);
+    }
+    sessions.open.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Arc::new(session));
+    Ok(id)
+}
+
+/// Ends Session `id`, killing its Program. Closing one that already ended does nothing.
+#[tauri::command]
+pub(crate) fn close_session(sessions: State<'_, Arc<Sessions>>, id: u32) {
+    // Dropping it kills the Program; its `ended` channel reports that as usual.
+    sessions.open.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+}
+
+/// What runs in a Session, as the page names it: `kind` is `prompt` (a shell at its prompt, with
+/// integration), `shell` (one without), `agent` or `program`.
+#[derive(Serialize)]
+pub(crate) struct RunningInfo {
+    kind: &'static str,
+    name: String,
+}
+
+/// What runs in Session `id` right now, so the prompt bar can say what ⏎ does. `null` when the OS
+/// won't say.
+#[tauri::command]
+pub(crate) async fn session_running(
+    sessions: State<'_, Arc<Sessions>>,
+    id: u32,
+) -> Result<Option<RunningInfo>, String> {
+    let running = sessions.get(id)?.running();
+    Ok(running.map(|r| {
+        let kind = match &r {
+            Running::Prompt { .. } => "prompt",
+            Running::Shell { .. } => "shell",
+            Running::Agent { .. } => "agent",
+            Running::Program { .. } => "program",
+        };
+        RunningInfo { kind, name: r.name().to_owned() }
+    }))
+}
+
+/// What became of a Prompt, as the page names it: `kind` is `sent`, `started`, `typing`, `queued`
+/// or `no_integration`, and `name` the Agent, shell or Program it's about.
+#[derive(Serialize)]
+pub(crate) struct SentInfo {
+    kind: &'static str,
+    name: String,
+}
+
+/// Sends `text` as a Prompt to Session `id` (see `Session::send_prompt`).
+#[tauri::command]
+pub(crate) async fn send_prompt(sessions: State<'_, Arc<Sessions>>, id: u32, text: String) -> Result<SentInfo, String> {
+    let session = sessions.get(id)?;
+    // The shell may take a moment to answer the send key: off the main thread.
+    let sent = tauri::async_runtime::spawn_blocking(move || session.send_prompt(&text, DEFAULT_AGENT))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    let (kind, name) = match sent {
+        Sent::Typed { agent } => ("sent", agent),
+        Sent::Started { agent } => ("started", agent),
+        Sent::Typing { shell } => ("typing", shell),
+        Sent::Queued { behind } => ("queued", behind),
+        Sent::NoIntegration { shell } => ("no_integration", shell),
+    };
+    Ok(SentInfo { kind, name })
+}
+
+/// Drops the Prompts waiting in Session `id`'s queue.
+#[tauri::command]
+pub(crate) fn cancel_queue(sessions: State<'_, Arc<Sessions>>, id: u32) -> Result<(), String> {
+    sessions.get(id)?.cancel_queue();
+    Ok(())
+}
+
+/// Tells Session `id` you've seen its Terminal: a done Agent turns idle.
+#[tauri::command]
+pub(crate) fn seen_session(sessions: State<'_, Arc<Sessions>>, id: u32) -> Result<(), String> {
+    sessions.get(id)?.seen();
+    Ok(())
+}
+
+/// Sends what the user typed or pasted to Session `id`. `binary` input (some mouse reports)
+/// carries one byte per character, as xterm.js's `onBinary` gives it.
+///
+/// Sync, so commands run in the order the page sent them: async ones may overtake each other and
+/// scramble fast typing. It doesn't block, because `Session::write` only queues.
+#[tauri::command]
+pub(crate) fn write_session(
+    sessions: State<'_, Arc<Sessions>>,
+    id: u32,
+    data: String,
+    binary: bool,
+) -> Result<(), String> {
+    let bytes: Vec<u8> = if binary {
+        // Each char is one byte by xterm.js's contract; truncating is what it expects.
+        data.chars().map(|c| c as u8).collect()
+    } else {
+        data.into_bytes()
+    };
+    sessions.get(id)?.write(&bytes).map_err(|e| e.to_string())
+}
+
+/// Tells Session `id` the page now fits `rows` by `cols`.
+#[tauri::command]
+pub(crate) fn resize_session(sessions: State<'_, Arc<Sessions>>, id: u32, rows: u16, cols: u16) -> Result<(), String> {
+    sessions.get(id)?.resize(Size { rows, cols }).map_err(|e| e.to_string())
+}
+
+/// For each of `paths`, as Session `id` printed them, its path in the Project if it names a file
+/// there, else `None`. Relative paths resolve against the Session's own Working directory (ADR
+/// 0004). The page uses it to turn paths in the terminal into links.
+#[tauri::command]
+pub(crate) async fn locate_paths(
+    sessions: State<'_, Arc<Sessions>>,
+    window: State<'_, Window>,
+    id: u32,
+    paths: Vec<String>,
+) -> Result<Vec<Option<String>>, String> {
+    let dir = sessions.get(id)?.working_dir().ok_or("can't tell which folder the Session is in")?;
+    Ok(paths.iter().map(|printed| window.project.locate(printed, &dir)).collect())
+}

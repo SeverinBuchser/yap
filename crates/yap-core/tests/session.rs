@@ -167,3 +167,21 @@ fn a_program_given_by_path_is_named_by_its_last_part() {
 
     wait_until(|| session.foreground_name().as_deref() == Some("sh"), "/bin/sh was never named sh");
 }
+
+#[test]
+fn the_program_gets_yaps_plugin_after_the_plugin_folders_you_set() {
+    let program = sh("echo \"dirs:$CLAUDE_CODE_PLUGIN_DIRS\"").env("CLAUDE_CODE_PLUGIN_DIRS", "/yours");
+
+    let running = Running::start(&program.with_plugin(std::path::Path::new("/yap/plugin")));
+
+    running.wait_for_output("dirs:/yours:/yap/plugin");
+}
+
+#[test]
+fn the_program_gets_yaps_plugin_alone_when_you_set_none() {
+    let program = sh("echo \"dirs:$CLAUDE_CODE_PLUGIN_DIRS.\"").env("CLAUDE_CODE_PLUGIN_DIRS", "");
+
+    let running = Running::start(&program.with_plugin(std::path::Path::new("/yap/plugin")));
+
+    running.wait_for_output("dirs:/yap/plugin.");
+}

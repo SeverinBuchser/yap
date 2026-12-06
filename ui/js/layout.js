@@ -4,8 +4,9 @@
 //
 // A node is { id, type: "leaf", card } or { id, type: "row" | "col" | "stack", kids, sizes }.
 // A card is a Terminal, a Viewer, the History or a Search:
-// { kind, el, closable(), label(), iconEl(), title(), dispose?() }, kind being "terminal", "viewer",
-// "history" or "search".
+// { kind, el, closable(), label(), iconEl(), title(), badges?(), dispose?() }, kind being "terminal",
+// "viewer", "history" or "search"; `badges()` gives what its tab shows after the name (an Agent's
+// dot, a mark while an Agent waits on it).
 
 import { h } from "./dom.js";
 
@@ -277,7 +278,7 @@ function nodeEl(n) {
 function fillTabs(tabs, n) {
   const active = activeOf(n);
   tabs.replaceChildren(...leaves(n).map((l) => h("div", { class: "tab" + (l.id === active ? " on" : ""), title: l.card.title(), onclick: () => touch(l.id) },
-    l.card.iconEl(), h("span", { class: "nm" }, l.card.label()),
+    l.card.iconEl(), h("span", { class: "nm" }, l.card.label()), l.card.badges?.() ?? "",
     l.card.closable() ? h("button", { class: "x", title: "Close", onclick: (e) => { e.stopPropagation(); closeCard(l); } }, "✕") : "")));
 }
 function gutter(n, i) {

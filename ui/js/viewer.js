@@ -1,16 +1,17 @@
 // A Viewer: a Card showing one file of a Project, in its modes (rendered, source, Change), with
-// its own history, a prompt bar for the Session, and a reload whenever the file changes on disk.
+// its own history, a prompt bar, and a reload whenever the file changes on disk.
 
 import { h, esc, base, dir, toast } from "./dom.js";
 import { readFile, watchFile } from "./backend.js";
 import { kindOf, icon, modesFor, defaultMode, visualView, codeView, diffView, changeStats, linkTarget, imageUrl } from "./render.js";
 import { addCard, closeCard, focusedViewer, nodeOfCard, touch, refresh } from "./layout.js";
 import { viewSwitch } from "./icons.js";
+import { promptBar, offerReference, waitBadge, endWaits } from "./promptbar.js";
 
-/** What main.js provides: the buttons for a Card's top bar (`headButtons(card)`), the Terminal to
- *  send prompts to (`terminal()`, the one used last), and `replaceWith(node, what)`, which puts a
- *  new Card for `what` (`{ file }` or `{ view, root }`) in node's place. */
-export const hooks = { headButtons: () => [], terminal: () => null, replaceWith: () => {} };
+/** What main.js provides: the buttons for a Card's top bar (`headButtons(card)`), and
+ *  `replaceWith(node, what)`, which puts a new Card for `what` (`{ file }` or `{ view, root }`) in
+ *  node's place. */
+export const hooks = { headButtons: () => [], replaceWith: () => {} };
 
 /** The mode chosen for each file, so it stays when the file comes back. */
 const chosenMode = new Map();
@@ -29,7 +30,7 @@ export class Viewer {
     this.urls = [];
     this.head = h("div", { class: "toolbar head" });
     this.body = h("div", { class: "grow body" });
-    this.composer = composer(this);
+    this.composer = promptBar(this);
     this.el = h("div", { class: "card viewer" }, this.head, this.body, this.composer);
     this.body.addEventListener("mouseup", (e) => setTimeout(() => offerReference(e, this), 0));
     this.body.addEventListener("click", (e) => this.followLink(e));
@@ -64,6 +65,9 @@ export class Viewer {
   }
   iconEl() {
     return icon(kindOf(this.file.path));
+  }
+  badges() {
+    return waitBadge(this);
   }
 
   /** Shows `file` here, after the ones before it in the history. */
@@ -180,6 +184,7 @@ export class Viewer {
   }
 
   dispose() {
+    endWaits(this);
     this.unwatch?.();
     clearTimeout(this.reloadTimer);
     this.urls.forEach((u) => URL.revokeObjectURL(u));
@@ -227,91 +232,4 @@ function loadImages(view, viewer) {
       img.src = url;
     }).catch(() => img.replaceWith(h("span", { class: "img-alt" }, `[${img.alt || target.path}]`)));
   }
-}
-
-// ---------- the prompt bar, and references to what you select ----------
-/** References waiting to go to the Session with the next prompt: `{ chip, text }`. */
-const references = [];
-const composers = new Set();
-
-/** The prompt bar of a Card (`viewer`, any Card with an `el`): what's typed there goes to the
- *  Terminal used last, after the references waiting. */
-export function composer(viewer) {
-  const refs = h("span", { class: "refs" });
-  const input = h("input", { placeholder: placeholderOf(viewer) });
-  input.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" || (!input.value.trim() && !references.length)) return;
-    const terminal = hooks.terminal();
-    if (!terminal) return;
-    const text = [...references.map((r) => r.text), input.value.trim()].filter(Boolean).join(" ");
-    terminal.sendPrompt(text);
-    references.length = 0;
-    input.value = "";
-    paintReferences();
-    toast("Sent to Claude");
-  });
-  const el = h("div", { class: "composer" }, h("span", { class: "m" }, "›"), refs, input, h("span", { class: "kbd" }, "⏎"));
-  composers.add({ refs, input, viewer });
-  return el;
-}
-
-/** What a prompt bar says while it's empty. */
-const placeholderOf = (card) => (card.kind === "viewer" ? "Message Claude without leaving the file  (select text to reference it)" : "Message Claude  (Ask Claude references a commit)");
-
-/** Adds a reference for the next prompt: `chip` is what the prompt bars show, `text` what's sent. */
-export function addReference(chip, text) {
-  references.push({ chip, text });
-  paintReferences();
-  toast(`Added ${chip} to the prompt`);
-}
-
-function paintReferences() {
-  for (const c of composers) {
-    if (!c.viewer.el.isConnected) { composers.delete(c); continue; }
-    c.refs.replaceChildren(...references.map((r, i) => h("span", { class: "ref" }, r.chip, h("button", { title: "Remove", onclick: () => { references.splice(i, 1); paintReferences(); } }, "×"))));
-    c.input.placeholder = references.length ? "What about it?  ⏎ sends to Claude" : placeholderOf(c.viewer);
-  }
-}
-
-let pending = null;
-/** After a selection in a Viewer, offers to reference it: lines of the source as `@path#L3-5`,
- *  anything else as the path and the quoted text. */
-function offerReference(e, viewer) {
-  const ask = document.getElementById("ask");
-  const selection = getSelection();
-  const text = selection.toString().trim();
-  if (!text || !viewer.body.contains(selection.anchorNode)) return;
-  const path = viewer.file.path;
-  const source = selection.anchorNode.parentElement?.closest("pre.hl");
-  if (source) {
-    const lineOf = (node, offset) => { const r = document.createRange(); r.setStart(source, 0); r.setEnd(node, offset); return r.toString().split("\n").length; };
-    const [a, b] = [lineOf(selection.anchorNode, selection.anchorOffset), lineOf(selection.focusNode, selection.focusOffset)].sort((x, y) => x - y);
-    const lines = `L${a}${b > a ? `-${b}` : ""}`;
-    pending = { chip: `@${base(path)}#${lines}`, text: `@${path}#${lines}` };
-  } else {
-    const quote = text.replace(/\s+/g, " ");
-    pending = { chip: `@${base(path)} “${quote.length > 26 ? quote.slice(0, 26) + "…" : quote}”`, text: `@${path} ("${quote}")` };
-  }
-  pending.viewer = viewer;
-  ask.style.left = e.clientX + "px";
-  ask.style.top = e.clientY - 10 + "px";
-  ask.style.display = "flex";
-}
-
-/** Wires the bubble that offers a reference (in index.html). */
-export function wireReferences() {
-  const ask = document.getElementById("ask");
-  const add = (focus) => {
-    ask.style.display = "none";
-    if (!pending) return;
-    references.push({ chip: pending.chip, text: pending.text });
-    toast(`Added ${pending.chip.split(" ")[0]} to the prompt`);
-    const viewer = pending.viewer;
-    pending = null;
-    paintReferences();
-    if (focus) [...composers].find((c) => c.viewer === viewer)?.input.focus();
-  };
-  document.getElementById("askBtn").onclick = () => add(true);
-  document.getElementById("refBtn").onclick = () => add(false);
-  addEventListener("mousedown", (e) => { if (!e.target.closest?.("#ask")) ask.style.display = "none"; });
 }

@@ -1,0 +1,39 @@
+//! The CLI's side of the endpoint (ADR 0005): what `yap open`, `yap history` and `yap terminal`
+//! send to the app, and what they make of its answer.
+
+use std::io::{self, Read, Write};
+use std::net::TcpStream;
+
+/// Why a command got no answer from the app.
+#[derive(Debug, thiserror::Error)]
+pub enum ClientError {
+    /// The connection to the app broke, or never opened.
+    #[error("lost connection to the yap app: {0}")]
+    Lost(io::Error),
+    /// The connection closed with no answer, as when you quit yap while an Agent waited.
+    #[error("the yap app quit before it answered")]
+    AppQuit,
+    /// The app refused the command, saying why.
+    #[error("{0}")]
+    Refused(String),
+}
+
+/// Posts `body` (JSON) to `path` on the app listening on `port`, over `stream`, and returns what
+/// the command prints when it succeeds: nothing, or a Reply. Blocks for as long as the app holds
+/// the request, which is until you reply when the command waits.
+pub fn post(stream: &mut TcpStream, port: u16, path: &str, body: &str) -> Result<String, ClientError> {
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let mut response = String::new();
+    stream.write_all(request.as_bytes()).map_err(ClientError::Lost)?;
+    // The app had the request: a connection that breaks now went with the app.
+    stream.read_to_string(&mut response).map_err(|_| ClientError::AppQuit)?;
+    let (head, answer) = response.split_once("\r\n\r\n").unwrap_or((&response, ""));
+    match head.split(' ').nth(1).and_then(|s| s.parse::<u16>().ok()) {
+        Some(200) => Ok(answer.to_owned()),
+        Some(_) => Err(ClientError::Refused(answer.to_owned())),
+        None => Err(ClientError::AppQuit),
+    }
+}

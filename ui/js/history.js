@@ -6,7 +6,8 @@ import { h, esc, base, dir } from "./dom.js";
 import { projectLog, commitFiles, uncommittedFiles, projectBranch, readCommitFile, readFile } from "./backend.js";
 import { diffView } from "./render.js";
 import { closeCard, nodeOfCard, refresh } from "./layout.js";
-import { hooks, openFile, composer, addReference } from "./viewer.js";
+import { hooks, openFile } from "./viewer.js";
+import { promptBar, addReference, waitBadge, endWaits } from "./promptbar.js";
 import { HISTORY, iconOf, viewSwitch } from "./icons.js";
 
 const VIEWS = [["log", "Commits"], ["commit", "Changes"], ["both", "Both"]];
@@ -21,16 +22,17 @@ const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 export class History {
   kind = "history";
 
-  /** The History of the Project at `root`; with `filter` (a path), only that file's commits. */
-  constructor(root, { filter = null } = {}) {
-    Object.assign(this, { rootPath: root, filter, view: filter ? "commit" : "log", sel: null, open: null });
+  /** The History of the Project at `root`; with `filter` (a path), only that file's commits; with
+   *  `commit` (a full hash), that commit selected. */
+  constructor(root, { filter = null, commit = null } = {}) {
+    Object.assign(this, { rootPath: root, filter, view: filter || commit ? "commit" : "log", sel: null, open: null, want: commit });
     this.commits = null;
     this.working = [];
     this.files = new Map();
     this.diffs = new Map();
     this.head = h("div", { class: "toolbar head" });
     this.body = h("div", { class: "grow git" });
-    this.el = h("div", { class: "card history" }, this.head, this.body, composer(this));
+    this.el = h("div", { class: "card history" }, this.head, this.body, promptBar(this));
     this.load();
     this.timer = setInterval(() => { if (this.el.isConnected && document.hasFocus()) this.load(); }, POLL_MS);
   }
@@ -39,12 +41,14 @@ export class History {
   label() { return this.filter ? `History · ${base(this.filter)}` : "History"; }
   title() { return this.filter ? `The History of ${this.filter}` : "The History"; }
   iconEl() { return iconOf(HISTORY); }
+  badges() { return waitBadge(this); }
   root() { return Promise.resolve(this.rootPath); }
-  dispose() { clearInterval(this.timer); }
+  dispose() { clearInterval(this.timer); endWaits(this); }
 
-  /** Narrows the History to `filter` (a path, or null for every commit), from the newest. */
-  show(filter) {
-    Object.assign(this, { filter, view: filter ? "commit" : "log", sel: null, open: null });
+  /** Narrows the History to `filter` (a path, or null for every commit), from the newest, or from
+   *  `commit` (a full hash) when given. */
+  show(filter, commit = null) {
+    Object.assign(this, { filter, view: filter || commit ? "commit" : "log", sel: null, open: null, want: commit });
     this.commits = null;
     this.load();
   }
@@ -72,6 +76,12 @@ export class History {
       this.error = String(e);
     }
     const list = this.entries();
+    // A commit the CLI asked for is selected once it's listed.
+    if (this.want && this.commits) {
+      const want = this.want;
+      this.want = null;
+      if (list.some((c) => c.hash === want)) { this.select(want); return; }
+    }
     if (!list.some((c) => c.hash === this.sel)) this.select(list[0]?.hash ?? null);
     else this.paint();
   }
@@ -176,7 +186,7 @@ export class History {
         h("div", { class: "cd-meta" },
           cur.working ? h("span", {}, "Not committed yet") : [h("span", { class: "hash", title: cur.hash }, cur.short), h("span", {}, `${cur.author} · ${when(cur.date)}`)],
           h("div", { class: "spacer" }),
-          h("button", { class: "chip mini", title: "Reference this in the next prompt", onclick: () => addReference(`@${cur.working ? "uncommitted" : cur.short}`, cur.working ? "the uncommitted changes" : `commit ${cur.short} ("${cur.subject}")`) }, "Ask Claude"))),
+          h("button", { class: "chip mini", title: "Reference this in the next prompt", onclick: () => addReference(`@${cur.working ? "uncommitted" : cur.short}`, cur.working ? "the uncommitted changes" : `commit ${cur.short} ("${cur.subject}")`, { commit: cur.working ? "uncommitted" : cur.hash }) }, "Reference"))),
       files);
   }
 

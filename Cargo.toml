@@ -23,8 +23,15 @@ portable-pty = "0.9"
 thiserror = "2"
 # Watches the files open in Viewers (FSEvents on macOS), so they reload when Claude Code writes them.
 notify = "9"
-# The Tauri commands' arguments and results; Tauri depends on it already.
+# The Tauri commands' arguments and results, and the endpoint's JSON; Tauri depends on it already.
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The CLI's endpoint (ADR 0005): a small blocking HTTP server, one thread per request, as in wat.
+tiny_http = "0.12"
+# Tells you an Agent is done or blocked while you can't see its Terminal (#7), as in wat.
+tauri-plugin-notification = "2.8.1"
+# The CLI's error chains in the binary.
+anyhow = "1"
 
 
 # CODING_STANDARDS.md, "Enforced by tooling". CI denies every warning.

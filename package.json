@@ -7,7 +7,8 @@
     "dev": "tauri dev",
     "build": "tauri build",
     "test": "cargo test --workspace --locked",
-    "vendor": "scripts/vendor-xterm.sh"
+    "vendor": "scripts/vendor-xterm.sh",
+    "link": "cargo build -p yap && mkdir -p ~/.local/bin && ln -sf \"$PWD/target/debug/yap\" ~/.local/bin/yap"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.12.6",

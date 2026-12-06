@@ -1,0 +1,7 @@
+{
+  "name": "yap",
+  "description": "Drive yap, the terminal you run in: show the user files and commits, and wait for their Reply.",
+  "author": { "name": "Severin Buchser" },
+  "homepage": "https://github.com/SeverinBuchser/yap",
+  "license": "MIT"
+}

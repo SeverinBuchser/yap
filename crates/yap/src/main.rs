@@ -1,15 +1,27 @@
-//! yap: a terminal for running Claude Code, with plugins. This crate is a thin Tauri shell around
-//! `yap-core` (ADR 0001).
+//! yap: a terminal for running Claude Code, with plugins. One binary, two roles (ADR 0005): with no
+//! arguments it is the app, as Finder and the Dock start it; with arguments it is the CLI Agents
+//! drive the app with. This crate is a thin Tauri shell around `yap-core` (ADR 0001).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![warn(clippy::unwrap_used)]
 
 mod app;
+mod cli;
+mod remote;
+mod terminals;
+
+use std::path::PathBuf;
+
+/// How the CLI starts the app with a Project: `yap --project <folder>`.
+const PROJECT_FLAG: &str = "--project";
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("--version") {
-        println!("yap {}", yap_core::VERSION);
-        return;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.as_slice() {
+        [] => app::run(None),
+        [flag, folder] if flag == PROJECT_FLAG => app::run(Some(PathBuf::from(folder))),
+        // Older macOS adds a process serial number when Finder starts an app.
+        [psn] if psn.starts_with("-psn_") => app::run(None),
+        _ => std::process::exit(cli::run(&args)),
     }
-    app::run();
 }

@@ -99,6 +99,40 @@ body.resizing-y { cursor: row-resize; user-select: none; }
 .ref button { color: var(--bg); font-size: 13px; line-height: 1; }
 
 /* the bubble that offers a reference to what you selected, and the toast */
+/* The prompt bar's Target, the fan, and the reply bar while an Agent waits on the Card. */
+.composer .lead { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.composer .tail { display: inline-flex; align-items: center; gap: 6px; }
+.composer .target { display: inline-flex; align-items: center; gap: 5px; font: 11.5px var(--ui); color: var(--dim); padding: 2px 8px; border-radius: 999px; background: #ffffff0a; white-space: nowrap; }
+.composer .target:hover { color: var(--fg); background: #ffffff14; }
+.composer .target .d, .barmenu .d { color: var(--muted); }
+.composer .fanbtn { color: var(--dim); padding: 0 4px; border-radius: 4px; }
+.composer .fanbtn:hover { color: var(--fg); background: #ffffff14; }
+.composer.replying { border-color: var(--pink); background: #f694ff12; }
+.composer.replying > .m { color: var(--pink); }
+.composer .who { font: 600 11.5px var(--ui); color: var(--pink); white-space: nowrap; }
+.composer .who:hover { text-decoration: underline; }
+.composer .ask { font-size: 12px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch; }
+.composer .more { font-size: 11px; color: var(--dim); white-space: nowrap; }
+.barmenu { position: fixed; z-index: 2100; display: flex; flex-direction: column; min-width: 180px; padding: 4px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--line); box-shadow: 0 12px 32px #000a; }
+.barmenu .mi { display: flex; align-items: center; gap: 6px; text-align: left; padding: 6px 10px; border-radius: 6px; font-size: 12.5px; }
+.barmenu .mi:hover { background: #ffffff12; }
+.barmenu .mi.on { color: var(--purple); }
+
+/* An Agent's state, as a dot: on a Terminal's head and tab, the Target, and the title bar (#7). */
+.dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.dot.s-working { background: var(--blue); animation: pulse 1.4s ease-in-out infinite; }
+.dot.s-blocked { background: var(--orange); }
+.dot.s-done { background: var(--green); }
+.dot.s-error { background: var(--red); }
+@keyframes pulse { 50% { opacity: .45; } }
+.dotslot:empty { display: none; }
+#windot { flex: none; display: inline-flex; }
+.badge { font: 10.5px var(--ui); color: var(--bg); background: var(--dim); border-radius: 999px; padding: 0 6px; white-space: nowrap; }
+.badge.wait { background: var(--pink); }
+.head .queued, .badge.queued { font: 10.5px var(--ui); color: var(--bg); background: var(--orange); border-radius: 999px; padding: 0 7px; }
+.queued:hover { text-decoration: line-through; }
+.tab .dot, .tab .badge { margin-left: 2px; }
+
 #ask { position: fixed; z-index: 2000; display: none; gap: 2px; background: var(--fg); border-radius: 8px; padding: 3px; box-shadow: 0 10px 30px #000a; transform: translate(-50%, -100%); }
 #ask button { color: var(--bg); font: 600 12px var(--ui); padding: 5px 9px; border-radius: 6px; }
 #ask button:hover { background: #0001; }

@@ -3,14 +3,22 @@
 
 #![warn(clippy::unwrap_used)]
 
+mod agent;
+pub mod client;
 mod history;
 mod project;
+mod reply;
+pub mod server;
 mod session;
+mod shell;
 mod watch;
 
+pub use agent::{AgentReport, AgentState, DEFAULT_AGENT};
 pub use history::{Commit, CommitFile, MAX_COMMITS};
 pub use project::{Change, Project, ProjectError, ProjectFile};
-pub use session::{Program, Session, SessionError, Size};
+pub use reply::{CLOSED, Ending, Reference, Reply, WaitError, Waits};
+pub use session::{Overview, Program, ReplyWait, Running, Sent, Session, SessionError, Size};
+pub use shell::{IntegrationError, ShellIntegration};
 pub use watch::{FileWatch, WatchError};
 
 /// yap's version, as the workspace declares it.

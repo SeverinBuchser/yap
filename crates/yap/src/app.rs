@@ -1,31 +1,25 @@
-//! The window: the Tauri commands the page calls to open Sessions, send them input and resize
-//! them, to read the files of their Project for Viewers, and its commits for the History. The Session's output streams to the page as
-//! raw bytes over a Tauri `Channel`, and so do the files.
+//! The window: it owns the Project (ADR 0004), starts the CLI's endpoint, and holds the Tauri
+//! commands the page calls to read the Project's files for Viewers and its commits for the History.
+//! The Terminals' commands are in `terminals`, the CLI's in `remote`.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tauri::ipc::{Channel, InvokeResponseBody, Response};
-use tauri::{AppHandle, State};
+use tauri::ipc::{Channel, Response};
+use tauri::{AppHandle, Manager, State};
 
-use yap_core::{Change, Commit, CommitFile, FileWatch, Program, Project, Session, Size};
+use yap_core::server::Server;
+use yap_core::{Change, Commit, CommitFile, FileWatch, Project, ShellIntegration, Waits};
 
-/// The open Sessions, by the id the page knows them by.
-#[derive(Default)]
-struct Sessions {
-    next_id: AtomicU32,
-    open: Mutex<HashMap<u32, Arc<Session>>>,
-}
+use crate::remote::{self, Remote};
+use crate::terminals::{self, Launch, Sessions};
 
-impl Sessions {
-    /// Session `id`, taken out of the map so the lock is held only for the lookup.
-    fn get(&self, id: u32) -> Result<Arc<Session>, String> {
-        let open = self.open.lock().unwrap_or_else(|e| e.into_inner());
-        open.get(&id).cloned().ok_or_else(|| format!("there is no Session {id}"))
-    }
+/// The window's Project, and how its Terminals start.
+pub(crate) struct Window {
+    pub(crate) project: Project,
+    pub(crate) launch: Launch,
 }
 
 /// The Projects the page has been told about, by root. The page names a Project by its root, and
@@ -51,7 +45,7 @@ impl Projects {
     }
 
     /// The Project and path inside it of `full`, a path a FileWatch reported.
-    fn find_file(&self, full: &std::path::Path) -> Option<(String, String)> {
+    fn find_file(&self, full: &Path) -> Option<(String, String)> {
         let known = self.known.lock().unwrap_or_else(|e| e.into_inner());
         known.keys().find_map(|root| {
             let inside = full.strip_prefix(root).ok()?;
@@ -61,20 +55,53 @@ impl Projects {
     }
 }
 
-/// Starts the app and blocks until it quits.
-pub(crate) fn run() {
+/// Starts the app with `folder`'s Project and blocks until it quits. Without a folder, the
+/// Project is the folder yap was started from, or your home folder when Finder or the Dock started
+/// it (in `/`).
+pub(crate) fn run(folder: Option<PathBuf>) {
+    let project = match open_project(folder) {
+        Ok(project) => project,
+        Err(e) => {
+            eprintln!("yap: {e}");
+            std::process::exit(1);
+        }
+    };
+    let sessions = Arc::new(Sessions::default());
+    let waits = Arc::new(Waits::new());
+    let projects = Arc::new(Projects::default());
+    projects.remember(project.clone());
     let result = tauri::Builder::default()
-        .manage(Sessions::default())
-        .manage(Arc::new(Projects::default()))
+        .plugin(tauri_plugin_notification::init())
+        .setup({
+            let (sessions, waits) = (Arc::clone(&sessions), Arc::clone(&waits));
+            move |app| {
+                let launch = Launch { integration: integration(), plugin: plugin(app.handle()) };
+                app.manage(Window { project: project.clone(), launch });
+                let remote = Arc::new(Remote::new(app.handle().clone(), project, sessions));
+                app.manage(Arc::clone(&remote));
+                serve(remote, waits);
+                Ok(())
+            }
+        })
+        .manage(sessions)
+        .manage(waits)
+        .manage(projects)
         .invoke_handler(tauri::generate_handler![
-            open_session,
-            close_session,
-            write_session,
-            resize_session,
-            session_name,
+            terminals::open_session,
+            terminals::close_session,
+            terminals::write_session,
+            terminals::resize_session,
+            terminals::session_running,
+            terminals::send_prompt,
+            terminals::cancel_queue,
+            terminals::seen_session,
+            terminals::locate_paths,
+            remote::listen_remote,
+            remote::reply_wait,
+            remote::close_wait,
+            remote::notify,
             quit,
-            session_project,
-            locate_paths,
+            window_project,
             project_files,
             file_change,
             read_file,
@@ -96,56 +123,46 @@ pub(crate) fn run() {
     }
 }
 
-/// Opens a Session running the user's login shell in a grid of `rows` by `cols`, and returns its
-/// id. With `near`, the shell starts in that Session's Working directory. Output goes to `output`
-/// as raw bytes, and `ended` gets the exit code (or `null`) once the Program exits; the page then
-/// closes its Terminal, and quits when it was the last.
-#[tauri::command]
-async fn open_session(
-    sessions: State<'_, Sessions>,
-    rows: u16,
-    cols: u16,
-    near: Option<u32>,
-    output: Channel<InvokeResponseBody>,
-    ended: Channel<Option<u32>>,
-) -> Result<u32, String> {
-    let mut program = Program::login_shell();
-    // Best effort: a Session that's gone, or whose folder can't be read, leaves the default.
-    if let Some(dir) = near.and_then(|id| sessions.get(id).ok()).and_then(|s| s.working_dir()) {
-        program = program.cwd(dir);
+/// The Project of `folder`, or of the folder yap started in, or of your home folder.
+fn open_project(folder: Option<PathBuf>) -> Result<Project, String> {
+    if let Some(folder) = folder {
+        return Project::find(&folder).map_err(|e| e.to_string());
     }
-    let session = Session::start(
-        &program,
-        Size { rows, cols },
-        // Raw bytes, not JSON: Claude Code redraws often, and xterm.js reassembles UTF-8 split
-        // across chunks itself.
-        move |bytes| {
-            // Best effort: the page is gone only while the app is quitting.
-            let _ = output.send(InvokeResponseBody::Raw(bytes.to_vec()));
-        },
-        move |code| {
-            // Best effort: the page is gone only while the app is quitting.
-            let _ = ended.send(code);
-        },
-    )
-    .map_err(|e| e.to_string())?;
-    let id = sessions.next_id.fetch_add(1, Ordering::Relaxed);
-    sessions.open.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Arc::new(session));
-    Ok(id)
+    let started_in = std::env::current_dir().ok().filter(|dir| dir.parent().is_some());
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let dir = started_in.or(home).ok_or("can't tell which folder to open: HOME isn't set")?;
+    Project::find(&dir).map_err(|e| e.to_string())
 }
 
-/// Ends Session `id`, killing its Program. Closing one that already ended does nothing.
-#[tauri::command]
-fn close_session(sessions: State<'_, Sessions>, id: u32) {
-    // Dropping it kills the Program; its `ended` channel reports that as usual.
-    sessions.open.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+/// Starts the CLI's endpoint on a thread of its own. Best effort: without it yap still works, only
+/// the CLI can't reach it, which is what a second yap on the same port gets.
+fn serve(remote: Arc<Remote>, waits: Arc<Waits>) {
+    match Server::bind(crate::cli::port()) {
+        Ok(server) => {
+            std::thread::spawn(move || server.serve(remote, waits));
+        }
+        Err(e) => eprintln!("yap: {e}"),
+    }
 }
 
-/// The name of what runs in Session `id`'s foreground (`claude`, `zsh`), which names its Terminal.
-/// `null` when the OS won't say.
-#[tauri::command]
-async fn session_name(sessions: State<'_, Sessions>, id: u32) -> Result<Option<String>, String> {
-    Ok(sessions.get(id)?.foreground_name())
+/// Installs the shell integration in yap's own temp folder (ADR 0003). Best effort: without it
+/// Terminals still run, only Prompts can't start an Agent at the shell's prompt.
+fn integration() -> Option<ShellIntegration> {
+    let dir = std::env::temp_dir().join(format!("yap-{}", yap_core::VERSION));
+    ShellIntegration::install(&dir).inspect_err(|e| eprintln!("yap: {e}")).ok()
+}
+
+/// The folder of yap's Claude Code plugin (ADR 0006): the repository's copy in a dev build, so
+/// changes to the skill show at once, else the one bundled with the app.
+fn plugin(app: &AppHandle) -> Option<PathBuf> {
+    let dir = if cfg!(debug_assertions) {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin")
+    } else {
+        app.path().resource_dir().ok()?.join("plugin")
+    };
+    // Best effort: without it, Claude in yap only lacks the yap skill.
+    let dir = dir.canonicalize().inspect_err(|e| eprintln!("yap: can't find yap's plugin: {e}")).ok()?;
+    Some(dir)
 }
 
 /// Quits yap. The page calls it when the last Terminal has closed.
@@ -154,67 +171,19 @@ fn quit(app: AppHandle) {
     app.exit(0);
 }
 
-/// Sends what the user typed or pasted to Session `id`. `binary` input (some mouse reports)
-/// carries one byte per character, as xterm.js's `onBinary` gives it.
-///
-/// Sync, so commands run in the order the page sent them: async ones may overtake each other and
-/// scramble fast typing. It doesn't block, because `Session::write` only queues.
-#[tauri::command]
-fn write_session(sessions: State<'_, Sessions>, id: u32, data: String, binary: bool) -> Result<(), String> {
-    let bytes: Vec<u8> = if binary {
-        // Each char is one byte by xterm.js's contract; truncating is what it expects.
-        data.chars().map(|c| c as u8).collect()
-    } else {
-        data.into_bytes()
-    };
-    sessions.get(id)?.write(&bytes).map_err(|e| e.to_string())
-}
-
-/// Tells Session `id` the page now fits `rows` by `cols`.
-#[tauri::command]
-fn resize_session(sessions: State<'_, Sessions>, id: u32, rows: u16, cols: u16) -> Result<(), String> {
-    sessions.get(id)?.resize(Size { rows, cols }).map_err(|e| e.to_string())
-}
-
-/// The Project Session `id` is in, as the page sees it.
+/// The Project, as the page sees it.
 #[derive(Serialize)]
 struct ProjectInfo {
     /// The Project's root, which names it in every other command.
     root: String,
+    /// The Agent a Prompt starts at a shell's prompt.
+    agent: &'static str,
 }
 
-/// Finds the Project Session `id` is in right now: the git repository of its Working directory,
-/// or that folder itself.
+/// The window's Project, and the Agent its Prompts start.
 #[tauri::command]
-async fn session_project(
-    sessions: State<'_, Sessions>,
-    projects: State<'_, Arc<Projects>>,
-    id: u32,
-) -> Result<ProjectInfo, String> {
-    let project = current_project(&sessions, &projects, id)?;
-    Ok(ProjectInfo { root: project.root().to_string_lossy().into_owned() })
-}
-
-/// For each of `paths`, as Session `id` printed them, its path in the Session's Project if it
-/// names a file there, else `None`. The page uses it to turn paths in the terminal into links.
-#[tauri::command]
-async fn locate_paths(
-    sessions: State<'_, Sessions>,
-    projects: State<'_, Arc<Projects>>,
-    id: u32,
-    paths: Vec<String>,
-) -> Result<LocatedPaths, String> {
-    let dir = sessions.get(id)?.working_dir().ok_or("can't tell which folder the Session is in")?;
-    let project = projects.remember(Project::find(&dir).map_err(|e| e.to_string())?);
-    let found = paths.iter().map(|printed| project.locate(printed, &dir)).collect();
-    Ok(LocatedPaths { root: project.root().to_string_lossy().into_owned(), found })
-}
-
-/// What `locate_paths` found, and in which Project.
-#[derive(Serialize)]
-struct LocatedPaths {
-    root: String,
-    found: Vec<Option<String>>,
+fn window_project(window: State<'_, Window>) -> ProjectInfo {
+    ProjectInfo { root: window.project.root().to_string_lossy().into_owned(), agent: yap_core::DEFAULT_AGENT }
 }
 
 /// A file of a Project, as the page sees it.
@@ -295,12 +264,6 @@ fn unwatch_file(projects: State<'_, Arc<Projects>>, root: String, path: String) 
         watch.unwatch(&full);
     }
     Ok(())
-}
-
-/// The Project Session `id` is in right now, remembered so the page can name it by its root.
-fn current_project(sessions: &Sessions, projects: &Projects, id: u32) -> Result<Project, String> {
-    let dir = sessions.get(id)?.working_dir().ok_or("can't tell which folder the Session is in")?;
-    Ok(projects.remember(Project::find(&dir).map_err(|e| e.to_string())?))
 }
 
 /// How the page names `change`.

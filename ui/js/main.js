@@ -1,22 +1,44 @@
 // The window: a title bar with the search, and Cards in a Layout you arrange: Terminals, Viewers,
-// the History and Searches.
+// the History and Searches. It shows what the CLI asks for (ADR 0005), keeps the Target, and tells
+// you when an Agent is done or blocked where you can't see it.
 
 import { h, base, toast } from "./dom.js";
-import { createTerminal } from "./terminal.js";
+import { createTerminal, stateDot, stateTitle } from "./terminal.js";
 import { L, start, render, refresh, focused, nodeOfCard, closeCard, addCard, replaceCard, leaves, lastUsed, touch } from "./layout.js";
-import { Viewer, openFile, hooks, wireReferences } from "./viewer.js";
+import { Viewer, openFile, hooks } from "./viewer.js";
+import { barHooks, paintBars, addWait, wireReferences } from "./promptbar.js";
 import { Search } from "./search.js";
 import { History } from "./history.js";
 import { splitButton, closeFan, fanOpen } from "./splitmenu.js";
 import { openPalette, closePalette, paletteOpen } from "./palette.js";
 import { showPeek, peekSoon, peekLeave, hidePeek, expandPeek, peekShown } from "./peek.js";
+import { projectRoot, listenRemote, seenSession, notify } from "./backend.js";
 import { HISTORY, search } from "./icons.js";
 
 const { invoke } = window.__TAURI__.core;
 
-const terminals = () => leaves(L.root).filter((l) => l.card.kind === "terminal");
-/** The Terminal used last: prompts go there, and new Terminals start in its folder. */
-const lastTerminal = () => lastUsed("terminal")?.card ?? null;
+const terminals = () => leaves(L.root).filter((l) => l.card.kind === "terminal").map((l) => l.card);
+
+// ---------- the Target ----------
+/** The Terminal picked in a prompt bar, until another Terminal is used. */
+let picked = null;
+/** The Terminal Prompts go to: the one picked in a prompt bar, else the one used last. */
+function target() {
+  if (picked && nodeOfCard(picked)) return picked;
+  picked = null;
+  return lastUsed("terminal")?.card ?? null;
+}
+
+barHooks.target = target;
+barHooks.terminals = terminals;
+barHooks.terminalById = (id) => terminals().find((t) => t.id === id) ?? null;
+barHooks.pick = (terminal) => { picked = terminal; refresh(); };
+barHooks.show = (terminal) => { const n = nodeOfCard(terminal); if (n) touch(n.id); };
+barHooks.newTerminal = (card, zone, prompt) => {
+  const terminal = newTerminal({ prompt });
+  addCard(terminal, { beside: nodeOfCard(card), zone });
+  startTerminal(terminal);
+};
 
 // ---------- Cards ----------
 /** Adds a Search on side `zone` of `card`: what's picked in it takes its place. */
@@ -28,21 +50,38 @@ function addSearch(card, zone) {
   searching.focus();
 }
 
-/** Shows the History of the Project at `root`, narrowed to `filter` (a path) when given: in the
- *  History Card of that Project if there is one, else in a new Card. */
-function openHistory(root, { filter = null } = {}) {
-  const shown = leaves(L.root).find((l) => l.card.kind === "history" && l.card.rootPath === root);
-  if (shown) {
-    shown.card.show(filter);
-    touch(shown.id);
-    return;
-  }
-  addCard(new History(root, { filter }));
+/** Adds `card` as a new tab on the Card used last, shown at once (#5). */
+function addTab(card) {
+  const last = focused();
+  return addCard(card, last ? { beside: last, zone: "center" } : {});
 }
 
-/** A new Terminal, its shell starting in the folder of the Terminal used last. Not started yet:
- *  `startTerminal` once it's on screen. */
-const newTerminal = () => createTerminal(terminalHooks, (card) => hooks.headButtons(card), { near: lastTerminal()?.id ?? null });
+/** Shows the History of the Project at `root`, narrowed to `filter` (a path) and with `commit`
+ *  selected when given: in the History Card if there is one, else as a new tab. Returns its Card. */
+function openHistory(root, { filter = null, commit = null } = {}) {
+  const shown = leaves(L.root).find((l) => l.card.kind === "history" && l.card.rootPath === root);
+  if (shown) {
+    shown.card.show(filter, commit);
+    touch(shown.id);
+    return shown.card;
+  }
+  return addTab(new History(root, { filter, commit })).card;
+}
+
+/** Shows `file` (`{ root, path }`): where a Viewer shows it already, else as a new tab. Returns its
+ *  Viewer. */
+function showFile(file) {
+  const shown = leaves(L.root).find((l) => l.card.kind === "viewer" && l.card.file.root === file.root && l.card.file.path === file.path);
+  if (shown) {
+    touch(shown.id);
+    return shown.card;
+  }
+  return addTab(new Viewer(file)).card;
+}
+
+/** A new Terminal, its shell starting in the Project's root, running `run` or starting the Agent
+ *  with `prompt` when given. Not started yet: `startTerminal` once it's on screen. */
+const newTerminal = (opts = {}) => createTerminal(terminalHooks, (card) => hooks.headButtons(card), opts);
 
 /** Starts `card`'s Session. Without one, the first Terminal shows why instead of the window. */
 function startTerminal(card, first = false) {
@@ -59,10 +98,11 @@ function startTerminal(card, first = false) {
   });
 }
 
-/** Opens a view picked in ⌘P's search in a new Card. */
-function openView(view, root) {
-  if (view === "history") openHistory(root);
-  else { const card = newTerminal(); addCard(card); startTerminal(card); }
+/** Opens what was picked in ⌘P's search: `{ file }` or `{ view, root }`. */
+function openPicked(what) {
+  if (what.file) showFile(what.file);
+  else if (what.view === "history") openHistory(what.root);
+  else { const card = newTerminal(); addTab(card); startTerminal(card); }
 }
 
 hooks.headButtons = (card) => [
@@ -73,7 +113,6 @@ hooks.headButtons = (card) => [
   }) : "",
   splitButton(card, addSearch),
 ];
-hooks.terminal = lastTerminal;
 hooks.replaceWith = (node, what) => {
   if (what.file) { replaceCard(node, new Viewer(what.file)); return; }
   if (what.view === "history") { replaceCard(node, new History(what.root)); return; }
@@ -103,34 +142,90 @@ const terminalHooks = {
   },
   canClose: () => terminals().length > 1,
   renamed: () => refresh(),
+  used: (card) => { if (picked && picked !== card) { picked = null; paintBars(); } },
+  overview: (card, before) => {
+    refresh();
+    const { state, message } = card.overview;
+    if (state !== before.state && (state === "done" || state === "blocked") && !visible(card)) {
+      notified = { card, at: Date.now() };
+      notify(`${card.label()} is ${state} · yap`, message || (state === "done" ? "Its turn ended" : "It needs you"));
+    }
+    markSeen();
+  },
 };
 
 function hasViewer() {
   return document.querySelector("#tree .card.viewer") !== null;
 }
 
+// ---------- Agent state: seen, and notified ----------
+/** Whether you can see `card`: the window has focus, and it isn't a hidden tab. */
+function visible(card) {
+  return document.hasFocus() && card.el.isConnected && getComputedStyle(card.el).visibility !== "hidden";
+}
+
+/** Tells the core about the Terminals you can see whose Agent is done: they turn idle (#7). */
+function markSeen() {
+  for (const t of terminals()) {
+    if ((t.overview.state === "done" || t.overview.state === "error") && t.id != null && visible(t)) seenSession(t.id).catch(() => {});
+  }
+}
+
+/** How long after a notification the window coming forward is taken as its click. */
+const NOTIFIED_MS = 5 * 60 * 1000;
+
+/** The Terminal of the last notification, and when. Notifications report no click, so the window
+ *  coming forward soon after, while that Agent still waits for you, shows its Terminal. */
+let notified = null;
+addEventListener("focus", () => {
+  const card = notified?.card;
+  const waiting = card && ["done", "blocked"].includes(card.overview.state) && Date.now() - notified.at < NOTIFIED_MS;
+  if (waiting && nodeOfCard(card) && !visible(card)) touch(nodeOfCard(card).id);
+  notified = null;
+  // After the Layout drew what focus showed.
+  requestAnimationFrame(markSeen);
+});
+
 // ---------- the title bar ----------
 let shownTitle = null;
 /** Keeps the title (the bar's, and the window's in the Dock and the window list) on the Terminal
- *  used last, and ✕ off the last Terminal. */
+ *  used last, with its Agent's dot, ✕ off the last Terminal, and the prompt bars on the Target. */
 L.onChange = () => {
-  for (const t of terminals()) t.card.paintClose();
-  const title = lastTerminal()?.windowTitle() || "yap";
+  for (const t of terminals()) t.paintClose();
+  paintBars();
+  // A tab picked in a Stack shows its Terminal: seen once it's drawn.
+  requestAnimationFrame(markSeen);
+  const last = lastUsed("terminal")?.card;
+  document.getElementById("windot").replaceChildren(last ? stateDot(last.overview.state, stateTitle(last)) : "");
+  const title = last?.windowTitle() || "yap";
   if (title === shownTitle) return;
   shownTitle = title;
   document.getElementById("wintitle").textContent = title;
   window.__TAURI__.window.getCurrentWindow().setTitle(title).catch(() => {});
 };
 
-/** Opens ⌘P's search over the Project of the Card used last. */
+/** Opens ⌘P's search over the Project. */
 function openSearch() {
   hidePeek();
   closeFan(true);
-  const card = focused()?.card ?? lastTerminal();
-  openPalette(card.root(), openView);
+  openPalette(projectRoot(), openPicked);
 }
 document.querySelector("#titlebar .barsearch").innerHTML = search(15);
 document.querySelector("#titlebar .barsearch").addEventListener("click", openSearch);
+
+// ---------- what the CLI asks for ----------
+listenRemote(async (request) => {
+  const root = await projectRoot();
+  let card = null;
+  if (request.kind === "file") card = showFile({ root, path: request.path });
+  else if (request.kind === "history") card = openHistory(root, { filter: request.path, commit: request.commit });
+  else if (request.kind === "terminal") {
+    const terminal = newTerminal({ run: request.run });
+    addTab(terminal);
+    startTerminal(terminal);
+  }
+  if (card && request.wait) addWait(card, request.wait);
+});
 
 // ---------- start ----------
 const first = newTerminal();

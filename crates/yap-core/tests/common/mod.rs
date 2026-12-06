@@ -1,4 +1,5 @@
-//! Helpers the seam A tests share: fresh folders and git repositories in the temp folder.
+//! Helpers the seam A tests share: fresh folders and git repositories in the temp folder, and
+//! Sessions with what they reported.
 
 // Each test file uses only some of them.
 #![allow(dead_code)]
@@ -6,6 +7,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
+
+pub(crate) mod session;
 
 /// A fresh folder in the temp folder, removed when dropped.
 pub(crate) struct Folder(PathBuf);

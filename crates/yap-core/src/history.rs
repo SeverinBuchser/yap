@@ -43,6 +43,15 @@ pub struct CommitFile {
 }
 
 impl Project {
+    /// The full hash of the commit `name` names (a hash, abbreviated or not, a branch, a tag).
+    pub fn commit(&self, name: &str) -> Result<String, ProjectError> {
+        // `--end-of-options` stops a name starting with `-` from being read as an option.
+        let revision = format!("{name}^{{commit}}");
+        let hash = git(self.root(), &["rev-parse", "--verify", "--quiet", "--end-of-options", &revision])
+            .map_err(|_| ProjectError::NotACommit(name.to_owned()))?;
+        Ok(String::from_utf8_lossy(&hash).trim().to_owned())
+    }
+
     /// The Project's commits, newest first, at most `MAX_COMMITS`. With `path`, only the commits
     /// that changed that file. Empty outside git, and in a repository with no commit yet.
     pub fn log(&self, path: Option<&str>) -> Result<Vec<Commit>, ProjectError> {

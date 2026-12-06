@@ -1,8 +1,9 @@
 // A Terminal: a Card with xterm.js running one Session, named after what runs in its foreground,
-// with the file paths in its output as links to the files of its Project.
+// with its Agent's state as a dot, the Prompts queued for it as a badge, and the file paths in its
+// output as links to the files of the Project.
 
 import { h, base } from "./dom.js";
-import { locatePaths, sessionProject } from "./backend.js";
+import { locatePaths, projectRoot, sessionRunning, cancelQueue } from "./backend.js";
 import { startDrag } from "./layout.js";
 import { TERMINAL, iconOf } from "./icons.js";
 
@@ -25,21 +26,29 @@ const PATH = String.raw`(?:~\/|\/|\.{1,2}\/)?(?:[\w@+-][\w.@+-]*\/)*[\w@+-][\w.@
 /** How long the page trusts what the core said about a printed path: files come and go while
  *  Claude Code works. */
 const LINK_TTL = 5000;
-/** How often a Terminal asks what runs in its foreground, to rename itself. */
+/** How often a Terminal asks what runs in it, to rename itself. */
 const NAME_POLL_MS = 1000;
+
+/** The dot for an Agent state (`working`, `blocked`, `done`, `error`, `idle`), or "" without one. */
+export const stateDot = (state, title = state) => (state ? h("span", { class: `dot s-${state}`, title }) : "");
 
 /**
  * Creates a Terminal. `hooks` get the links: `hover(link, event)`, `leave()`, `click(link, event)`
  * and `dragStart()`, where a link is `{ root, path }`; `ended(card)` once its Program exits,
- * `canClose(card)`, and `renamed(card)` when its name or title changes. `headExtras(card)` gives
- * the buttons for the Card's top bar. With `near` (a Session id), its shell starts in that
- * Session's Working directory.
+ * `canClose(card)`, `renamed(card)` when its name or title changes, `used(card)` when you use it, and `overview(card, before)` when
+ * its Agent state or queue changes. `headExtras(card)` gives the buttons for the Card's top bar.
+ * Its shell starts in the Project's root, running `run` or starting the default Agent with
+ * `prompt` when given.
  */
-export function createTerminal(hooks, headExtras, { near = null } = {}) {
+export function createTerminal(hooks, headExtras, { run = null, prompt = null } = {}) {
   const title = h("span", { class: "title", title: "What runs in this Terminal" }, "shell");
+  const dot = h("span", { class: "dotslot" });
+  const cancel = (e) => { e.stopPropagation(); cancelQueue(card.id).catch((err) => console.error("yap:", err)); };
+  const queuedTitle = "Prompts waiting for this Terminal: click to cancel them";
+  const queued = h("button", { class: "queued", hidden: true, title: queuedTitle, onclick: cancel });
   const screen = h("div", { class: "terminal" });
   const close = h("button", { class: "chip", title: "Close: ends what runs in it", onclick: () => invoke("close_session", { id: card.id }) }, "✕");
-  const head = h("div", { class: "toolbar head" }, h("span", { class: "grip" }, "⠿"), iconOf(TERMINAL), title, h("div", { class: "spacer" }));
+  const head = h("div", { class: "toolbar head" }, h("span", { class: "grip" }, "⠿"), iconOf(TERMINAL), dot, title, queued, h("div", { class: "spacer" }));
   const el = h("div", { class: "card termcard" }, head, h("div", { class: "frame" }, screen));
 
   const term = new Terminal({
@@ -62,25 +71,26 @@ export function createTerminal(hooks, headExtras, { near = null } = {}) {
   const card = {
     kind: "terminal",
     el,
-    /** The Session's id, once it started. */
+    /** The Session's id, once it started: its `YAP_TERMINAL`. */
     id: null,
+    /** What runs in it, as the core last said: `{ kind, name }`, or null. */
+    running: null,
+    /** Its Agent state and queue: `{ state, kind, message, queued }`, state being null without an
+     *  Agent. */
+    overview: { state: null, kind: null, message: null, queued: 0 },
     closable: () => hooks.canClose(card),
     label: () => title.textContent,
     title: () => programTitle || `A Terminal running ${title.textContent}`,
     /** What the window's title shows while this is the Terminal used last. */
     windowTitle: () => programTitle || title.textContent,
     iconEl: () => iconOf(TERMINAL),
-    root: () => sessionProject(card.id).then((p) => p.root),
+    /** What its tab shows after the name: the Agent's dot, and the Prompts queued. */
+    badges: () => [stateDot(card.overview.state, stateTitle(card)), card.overview.queued ? h("button", { class: "badge queued", title: queuedTitle, onclick: cancel }, `${card.overview.queued} queued`) : ""],
+    root: projectRoot,
     dispose() {
       clearInterval(poll);
       if (card.id !== null) invoke("close_session", { id: card.id }).catch(() => {});
       term.dispose();
-    },
-    /** Types `text` into Claude Code's prompt as one paste and sends it with Enter. */
-    sendPrompt(text) {
-      // As a bracketed paste when the Program asked for it, so its newlines don't send early.
-      send(term.modes.bracketedPasteMode ? `\x1b[200~${text}\x1b[201~` : text);
-      send("\r");
     },
     focus: () => term.focus(),
     /** The fewest pixels the Card needs for `MIN_COLS` × `MIN_ROWS`, once it's on screen. */
@@ -112,17 +122,25 @@ export function createTerminal(hooks, headExtras, { near = null } = {}) {
       output.onmessage = (bytes) => term.write(new Uint8Array(bytes));
       const ended = new Channel();
       ended.onmessage = () => { clearInterval(poll); hooks.ended(card); };
+      const overview = new Channel();
+      overview.onmessage = (o) => {
+        const before = card.overview;
+        card.overview = o;
+        paintOverview();
+        hooks.overview(card, before);
+      };
       let id;
       try {
-        id = await invoke("open_session", { rows: term.rows, cols: term.cols, near, output, ended });
+        id = await invoke("open_session", { rows: term.rows, cols: term.cols, run, prompt, output, overview, ended });
       } catch (e) {
         onError(e);
         return;
       }
       card.id = id;
-      const rename = () => invoke("session_name", { id }).then((name) => {
-        if (!name || name === title.textContent) return;
-        title.textContent = name;
+      const rename = () => sessionRunning(id).then((running) => {
+        card.running = running;
+        if (!running || running.name === title.textContent) return;
+        title.textContent = running.name;
         hooks.renamed(card);
       }, () => {});
       rename();
@@ -158,11 +176,27 @@ export function createTerminal(hooks, headExtras, { near = null } = {}) {
       term.focus();
     },
   };
+  function paintOverview() {
+    dot.replaceChildren(stateDot(card.overview.state, stateTitle(card)));
+    queued.hidden = !card.overview.queued;
+    queued.textContent = `${card.overview.queued} queued`;
+  }
+
   /** Shows ✕ only while the Terminal can be closed: the last one can't, yap quits when its Program
    *  exits. */
   card.paintClose = () => (close.hidden = !card.closable());
   head.append(...headExtras(card), close);
+  // Using a Terminal makes it the Target again, over one picked in a prompt bar.
+  el.addEventListener("focusin", () => hooks.used(card));
+  el.addEventListener("mousedown", () => hooks.used(card));
   return card;
+}
+
+/** What a Terminal's dot says on hover: its Agent state, and its message. */
+export function stateTitle(card) {
+  const { state, kind, message } = card.overview;
+  if (!state) return "";
+  return `${card.label()} is ${state}${kind ? ` (${kind})` : ""}${message ? `: ${message}` : ""}`;
 }
 
 /** Makes the file paths in `term`'s output links. Clicks are taken on mousedown, before xterm.js
@@ -176,7 +210,7 @@ function linkPaths(term, screen, hooks, sessionId) {
     const missing = [...new Set(printed)].filter((p) => !(known.get(p)?.at > now - LINK_TTL));
     if (missing.length) {
       try {
-        const { root, found } = await locatePaths(sessionId(), missing);
+        const [root, found] = await Promise.all([projectRoot(), locatePaths(sessionId(), missing)]);
         missing.forEach((p, i) => known.set(p, { at: now, file: found[i] ? { root, path: found[i] } : null }));
       } catch {
         return printed.map(() => null);

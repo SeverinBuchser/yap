@@ -6,7 +6,7 @@ A terminal for running Claude Code, with plugins.
 
 yap is a macOS terminal built mainly to run Claude Code. Plugins add to it, and [wat](https://github.com/SeverinBuchser/wat) is the first: its Rounds open next to, or over, the tab whose agent asked.
 
-> Status: first working version. One window runs your login shell in Aura Dark, so `claude` runs in it. No tabs or plugins yet. See [`DESIGN.md`](DESIGN.md) for the plan.
+> Status: early. One window per Project, with Terminals, Viewers and the History, driven by you and by the Agents running in it. No plugins yet. See [`DESIGN.md`](DESIGN.md) for the plan.
 
 ## Install
 
@@ -19,7 +19,20 @@ ditto target/release/bundle/macos/yap.app ~/Applications/yap.app
 
 ## Usage
 
-Open yap. Its window runs your login shell, so start Claude Code in it with `claude`.
+Open yap, or run `yap .` in a folder to open it as the Project. Its Terminals run your login shell in the Project's root, so start Claude Code in one with `claude`, or type a Prompt in any prompt bar: at a shell's prompt it starts `claude` with it, and while a Program runs it waits in the Terminal's queue.
+
+Agents drive yap with the `yap` command, which `yap help` lists:
+
+```sh
+yap open src/auth.rs                                  # show a file
+yap history --commit 3f2a9c1                          # the History, with a commit selected
+yap open src/auth.rs --wait --message 'Like this?'    # show it, and print your Reply as JSON
+yap terminal --run 'npm run dev'                      # a new Terminal running a command
+```
+
+A Claude Code started in yap learns these from yap's skill (`/yap:yap`, or `yap agent-help`), and shows its state as a dot on its Terminal (Claude Code 2.1.295 or later).
+
+yap's shell integration (zsh, bash 4+, fish) tells it when a shell waits at its prompt. It's injected without touching your dotfiles.
 
 ## Development
 
@@ -30,14 +43,19 @@ npm install
 npm run dev     # run the app, reloading on change
 npm test        # cargo test --workspace --locked
 npm run build   # builds target/release/bundle/macos/yap.app
+npm run link    # puts the dev build on PATH as ~/.local/bin/yap
 ```
+
+A dev build and an installed yap can't both listen on port 4787: run one of them with `YAP_PORT`.
 
 xterm.js is copied into `ui/vendor/xterm` so the page needs no build step. After changing the `@xterm/*` versions in `package.json`, run `npm install && npm run vendor` and commit the result.
 
 ```
-ui/index.html                the page: the terminal, drawn by xterm.js
-crates/yap-core              terminal sessions and the plugin host, free of any UI dependency
-crates/yap                   the Tauri app: the window and its shell session
+ui/                          the page: Cards in a Layout, terminals drawn by xterm.js
+crates/yap-core              Sessions, Projects, the shell integration and the CLI's endpoint, free of any UI dependency
+crates/yap-core/shell        the shell integration scripts for zsh, bash and fish
+crates/yap                   the Tauri app and the `yap` CLI, one binary
+plugin/                      the Claude Code plugin with the yap skill, bundled with the app
 scripts/vendor-xterm.sh      copies xterm.js into ui/vendor
 assets/                      the icon and the script that makes its sizes
 ```

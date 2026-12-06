@@ -1,13 +1,53 @@
-// What the page asks the app for: a Session's Project, the files in it, and its History. The core
-// checks every path; the page only names files by their Project root and their path inside it.
+// What the page asks the app for: the window's Project, the files in it, and its History; Prompts
+// and Replies for Agents; and what the CLI asks the window to show. The core checks every path;
+// the page only names files by their Project root and their path inside it.
 
 const { invoke, Channel } = window.__TAURI__.core;
 
-/** The Project Session `id` is in right now: `{ root }`. */
-export const sessionProject = (id) => invoke("session_project", { id });
+let project = null;
+/** The window's Project (ADR 0004), read once: `{ root, agent }`, `agent` being the one a Prompt
+ *  starts at a shell's prompt. */
+export const windowProject = () => (project ??= invoke("window_project"));
 
-/** Which of `paths`, as Session `id` printed them, name files in its Project: `{ root, found }`. */
+/** The root of the window's Project. */
+export const projectRoot = () => windowProject().then((p) => p.root);
+
+/** Which of `paths`, as Session `id` printed them, name files in the Project: for each, its path
+ *  there, or null. */
 export const locatePaths = (id, paths) => invoke("locate_paths", { id, paths });
+
+/** What runs in Session `id`: `{ kind, name }`, kind being "prompt" (a shell at its prompt),
+ *  "shell" (one without integration), "agent" or "program"; or null. */
+export const sessionRunning = (id) => invoke("session_running", { id });
+
+/** Sends `text` as a Prompt to Session `id`: `{ kind, name }`, kind being "sent", "started",
+ *  "typing", "queued" or "no_integration". */
+export const sendPrompt = (id, text) => invoke("send_prompt", { id, text });
+
+/** Drops the Prompts waiting in Session `id`'s queue. */
+export const cancelQueue = (id) => invoke("cancel_queue", { id });
+
+/** Tells Session `id` its Terminal was seen: a done Agent turns idle. */
+export const seenSession = (id) => invoke("seen_session", { id });
+
+/** Answers the Agent waiting with `id`: `text` and `references` (`[{ path, lines, quote,
+ *  commit }]`), or Done when both are empty. */
+export const replyWait = (id, text, references) => invoke("reply_wait", { id, text, references });
+
+/** Ends the wait `id`: its Card was closed without a Reply. */
+export const closeWait = (id) => invoke("close_wait", { id });
+
+/** Shows a system notification. */
+export const notify = (title, body) => invoke("notify", { title, body }).catch((e) => console.error("yap:", e));
+
+/** Calls `onRequest(request)` with each Card the CLI asks for: `{ kind: "file", path, wait }`,
+ *  `{ kind: "history", path, commit, wait }` or `{ kind: "terminal", run }`, `wait` being
+ *  `{ id, terminal, message }` or null. */
+export function listenRemote(onRequest) {
+  const requests = new Channel();
+  requests.onmessage = onRequest;
+  invoke("listen_remote", { requests }).catch((e) => console.error("yap: can't hear the CLI:", e));
+}
 
 /** Every file in the Project at `root`: `[{ path, change }]`. */
 export const projectFiles = (root) => invoke("project_files", { root });

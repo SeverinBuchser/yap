@@ -1,0 +1,39 @@
+---
+name: yap
+description: Show the user a file or commit in yap, the terminal you run in, and wait for their Reply. Use when you point the user at a file you wrote or a commit you made, or when you need their Reply on something you show before you can go on.
+---
+
+# yap
+
+You run inside yap, a terminal that shows the user's Project beside you: files as Viewers, and the History of its commits. The `yap` command opens them in the user's window. Paths are relative to your working directory and must be inside the Project yap has open.
+
+## Point the user at your work
+
+When you tell the user to look at a file you wrote or a commit you made, open it as well, and go on without waiting:
+
+```sh
+yap open src/auth.rs                      # the file, as a Viewer
+yap history --commit 3f2a9c1              # the History, with that commit selected
+yap history src/auth.rs                   # the commits that changed one file
+```
+
+Open only what you point at, so the user's window doesn't fill with tabs. Each command prints nothing and exits 0; on failure it exits 1 and says why on stderr.
+
+## Wait for the user's Reply
+
+When you need the user's Reply on something you show before you can go on, add `--wait` and say what you ask with `--message`:
+
+```sh
+yap open src/auth.rs --wait --message 'Is this login flow what you want?'
+yap history --commit 3f2a9c1 --wait --message 'Ready to push?'
+```
+
+Run it as a background command with no timeout: it blocks until the user replies, which can take minutes or hours. The reply bar of that Card shows your message; the user can select lines or a commit to add references, then type a Reply or press Done. Branch on what it prints:
+
+| Output | Meaning |
+|--------|---------|
+| `{"kind":"done"}` | The user is done with it and has nothing to add: go on. |
+| `{"kind":"reply","text":"…","references":[…]}` | The user's Reply. Each reference names a `path` with `lines` (`"12-18"`) or a `quote`, or a `commit` (`uncommitted` for the uncommitted Changes): act on the text where they point. |
+| `Closed: …` | The user closed the Card without replying: ask them in the chat before showing it again. |
+
+Exit 1 means yap quit or couldn't be reached. Exit 2 means the command line was wrong: `yap help` lists the commands.

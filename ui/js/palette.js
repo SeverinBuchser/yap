@@ -1,10 +1,9 @@
 // ⌘P: search the Project's files, and the History and Terminals, from the title bar's search
-// button. A file opens in the Viewer used last (⌘⏎ in a new one); anything else in a new Card.
+// button. What you pick becomes a new tab on the Card used last; a file already open in a Viewer
+// is shown where it is.
 
 import { h } from "./dom.js";
 import { projectFiles } from "./backend.js";
-import { focusedViewer } from "./layout.js";
-import { openFile } from "./viewer.js";
 import { searchResults, searchIcon } from "./search.js";
 
 const P = { open: false, root: null, files: null, q: "", sel: 0, fresh: false, error: null, openView: null };
@@ -13,8 +12,8 @@ const P = { open: false, root: null, files: null, q: "", sel: 0, fresh: false, e
 export const paletteOpen = () => P.open;
 
 /**
- * Opens the search over the Project at `root` (a promise of its path). `openView(view, root)` opens
- * a picked view ("history" or "terminal") in a new Card.
+ * Opens the search over the Project at `root` (a promise of its path). `open(what)` opens what was
+ * picked: `{ file }` or `{ view, root }`, the view being "history" or "terminal".
  */
 export async function openPalette(root, openView) {
   Object.assign(P, { open: true, root: null, files: null, q: "", sel: 0, fresh: true, error: null, openView });
@@ -38,15 +37,13 @@ function draw() {
   document.getElementById("palette")?.remove();
   document.getElementById("quickcatch")?.remove();
   if (!P.open) return;
-  const into = focusedViewer();
-  const go = (item, e) => {
+  const go = (item) => {
     if (!P.root) return;
     closePalette();
-    if (item.view) P.openView(item.view, P.root);
-    else openFile({ root: P.root, path: item.path }, { into, newCard: e.metaKey });
+    P.openView(item.view ? { view: item.view, root: P.root } : { file: { root: P.root, path: item.path } });
   };
   const { all, res } = searchResults({ files: P.files, query: P.q, sel: P.sel, go, error: P.error });
-  const input = h("input", { placeholder: into ? "Open a file in the Viewer, the History, a Terminal…" : "Open a file, the History, a Terminal…", value: P.q });
+  const input = h("input", { placeholder: "Open a file, the History, a Terminal…", value: P.q });
   input.addEventListener("input", () => { P.q = input.value; P.sel = 0; draw(); });
   input.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -54,10 +51,10 @@ function draw() {
       P.sel = (P.sel + (e.key === "ArrowDown" ? 1 : -1) + all.length) % Math.max(1, all.length);
       draw();
     }
-    if (e.key === "Enter" && all[P.sel]) go(all[P.sel], e);
+    if (e.key === "Enter" && all[P.sel]) go(all[P.sel]);
     if (e.key === "Escape") { e.stopPropagation(); closePalette(); }
   });
-  const foot = h("div", { class: "foot" }, h("span", {}, "⏎ ", into ? "open in the Viewer" : "open"), h("span", {}, "⌘⏎ new Card"));
+  const foot = h("div", { class: "foot" }, h("span", {}, "⏎ open as a tab"));
   const pal = h("div", { id: "palette", class: "palette" + (P.fresh ? " opening" : "") }, h("label", { class: "qrow" }, searchIcon(17), input), res, foot);
   P.fresh = false;
   document.body.append(h("div", { id: "quickcatch", onmousedown: closePalette }), pal);

@@ -58,7 +58,11 @@ Read [`GLOSSARY.md`](GLOSSARY.md) and the ADRs in [`docs/adr/`](docs/adr/) first
 
 ## Tests
 
-- **Test through the seams, not through private functions.** No `#[cfg(test)]` unit tests: each behaviour is pinned through a public interface, in a crate's `tests/` folder. Seam A is the core in-process, in `crates/yap-core/tests`. Add seams here as they appear.
+- **Test through the seams, not through private functions.** No `#[cfg(test)]` unit tests: each behaviour is pinned through a public interface, in a crate's `tests/` folder. Add seams here as they appear:
+  - **Seam A**: the core in-process, in `crates/yap-core/tests`, with real PTYs, real zsh with the shell integration, and a fake `claude` script.
+  - **Seam B**: the CLI's endpoint over real HTTP on `127.0.0.1`, with a fake `App` for the window (`crates/yap-core/tests/endpoint.rs`).
+  - **Seam C**: the CLI contract, the real `yap` binary against the endpoint on a test port (`YAP_PORT`), in `crates/yap/tests`.
+  - The page's JavaScript has no tests yet.
 - **Every test file opens with a `//!` line naming its seam** and what it covers.
 - **Name a test after the behaviour it pins**, as a sentence.
 - **One behaviour per test, laid out as arrange, act, assert.**

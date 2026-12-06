@@ -171,6 +171,35 @@ impl Project {
         })
     }
 
+    /// The Project path of `full`, an absolute path, once links are resolved: inside the Project,
+    /// and not the root itself. The file needn't exist (the History of a deleted file).
+    pub fn path_of(&self, full: &Path) -> Result<String, ProjectError> {
+        let outside = || ProjectError::Outside(full.display().to_string());
+        // Links are resolved in the part that exists; the rest is taken as written.
+        let mut existing = full;
+        let mut rest = Vec::new();
+        while !existing.exists() {
+            rest.push(existing.file_name().ok_or_else(outside)?);
+            existing = existing.parent().ok_or_else(outside)?;
+        }
+        let mut resolved = existing.canonicalize().map_err(|_| outside())?;
+        for part in rest.into_iter().rev() {
+            resolved.push(part);
+        }
+        let inside = resolved.strip_prefix(&self.root).map_err(|_| outside())?;
+        let parts = inside
+            .components()
+            .map(|c| match c {
+                Component::Normal(part) => Ok(part.to_string_lossy()),
+                _ => Err(outside()),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if parts.is_empty() {
+            return Err(outside());
+        }
+        Ok(parts.join("/"))
+    }
+
     /// The file at `path`, which must exist and be inside the Project once links are resolved.
     fn existing(&self, path: &str) -> Result<PathBuf, ProjectError> {
         let full = self.full_path(path)?;
