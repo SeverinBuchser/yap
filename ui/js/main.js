@@ -11,6 +11,7 @@ import { Search } from "./search.js";
 import { History } from "./history.js";
 import { splitButton, closeFan, fanOpen } from "./splitmenu.js";
 import { openPalette, closePalette, paletteOpen } from "./palette.js";
+import { openFind, findKey, checkFind } from "./find.js";
 import { showPeek, peekSoon, peekLeave, hidePeek, expandPeek, peekShown } from "./peek.js";
 import { listenRemote, seenSession, notify, zoom, editSettings, savedLayout, saveLayout } from "./backend.js";
 import { W, fontStack, inGit, badgeText, historyPlaces, onWorkspace, refreshWorkspace } from "./workspace.js";
@@ -201,6 +202,7 @@ L.onChange = () => {
   // Without git there's no History to open.
   for (const b of document.querySelectorAll(".histbtn")) b.hidden = !historyPlaces().length;
   paintBars();
+  checkFind();
   saveSoon();
   // A tab picked in a Stack shows its Terminal: seen once it's drawn.
   requestAnimationFrame(markSeen);
@@ -271,13 +273,22 @@ const inUse = focused().card;
 for (const card of terminals()) startTerminal(card, card === inUse);
 if (inUse.kind === "search") inUse.focus();
 
+/** The Card the cursor is in, else the one used last. */
+const cardInUse = () => (leaves(L.root).find((l) => l.card.el.contains(document.activeElement)) ?? focused()).card;
+
 // Keys the window takes before a Terminal sees them: ⌘ shortcuts, which a terminal on macOS never
 // gets, and, outside the Terminals, the keys of the Card used last.
 addEventListener("keydown", (e) => {
-  const inTerminal = e.target.closest?.(".termcard");
+  const inTerminal = e.target.closest?.(".termcard .frame");
   const typing = e.target.closest?.("input, textarea") && !inTerminal;
   const cmd = e.metaKey && !e.ctrlKey && !e.altKey;
   const take = () => { e.preventDefault(); e.stopPropagation(); };
+  if (findKey(e)) { take(); return; }
+  if (cmd && e.key.toLowerCase() === "f" && !e.shiftKey) {
+    take();
+    if (!paletteOpen()) { hidePeek(); openFind(cardInUse()); }
+    return;
+  }
   if (cmd && e.key.toLowerCase() === "p") { take(); openSearch(); return; }
   if (cmd && ["+", "=", "-", "0"].includes(e.key)) {
     take();

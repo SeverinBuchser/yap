@@ -53,6 +53,14 @@ export class Viewer {
     return new Viewer(files[at], files);
   }
 
+  /** Whether there's text to find in it. A page is sandboxed, so it's found in its source. */
+  findable() {
+    if (!this.data || this.data.binary) return false;
+    const kind = kindOf(this.file.path);
+    if (kind === "html" && this.mode() === "visual") this.setMode("code");
+    return this.mode() !== "visual" || !["svg", "image"].includes(kind);
+  }
+
   /** What's saved of it. */
   saved() {
     return { kind: "viewer", files: this.hist.map(({ root, path }) => ({ root, path })), at: this.hi, mode: chosenMode.get(fileKey(this.file)) ?? null };

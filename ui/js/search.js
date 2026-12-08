@@ -145,6 +145,7 @@ export class Search {
   label() { return "Search"; }
   title() { return "Search"; }
   iconEl() { return searchIcon(12); }
+  findable() { return false; }
   focus() { this.input.focus(); }
 
   paint() {

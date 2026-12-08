@@ -68,6 +68,10 @@ export function createTerminal(hooks, headExtras, { dir = null, conversation = n
   term.loadAddon(new Unicode11Addon.Unicode11Addon());
   term.unicode.activeVersion = "11";
 
+  // One more than the find bar counts, so it knows there are more.
+  const search = new SearchAddon.SearchAddon({ highlightLimit: 1001 });
+  term.loadAddon(search);
+
   let send = () => {}, poll = 0, programTitle = "", disposed = false;
   const card = {
     kind: "terminal",
@@ -96,6 +100,8 @@ export function createTerminal(hooks, headExtras, { dir = null, conversation = n
       term.dispose();
     },
     focus: () => term.focus(),
+    /** What find looks through (find.js). */
+    finding: { term, search },
     /** Draws it in the font the Settings choose. */
     applyFont() {
       if (term.options.fontFamily === fontStack() && term.options.fontSize === W.font.size) return;
