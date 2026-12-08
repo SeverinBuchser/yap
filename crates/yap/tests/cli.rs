@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use yap_core::server::{App, Server, Show, Wait};
-use yap_core::{Project, Reference, Reply, ReplyWait, Waits};
+use yap_core::{Reference, Reply, ReplyWait, Waits, Workspace};
 
 const YAP: &str = env!("CARGO_BIN_EXE_yap");
 
@@ -19,13 +19,13 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 struct FakeApp {
-    project: Mutex<Option<Project>>,
+    workspace: Mutex<Option<Arc<Workspace>>>,
     shown: Mutex<Vec<(Show, Option<Wait>)>>,
 }
 
 impl App for FakeApp {
-    fn project(&self) -> Project {
-        self.project.lock().unwrap().clone().unwrap()
+    fn workspace(&self) -> Arc<Workspace> {
+        self.workspace.lock().unwrap().clone().unwrap()
     }
 
     fn show(&self, card: Show, wait: Option<Wait>) {
@@ -88,7 +88,7 @@ struct Running {
 fn start() -> Running {
     let repo = Repo::new();
     let app = Arc::new(FakeApp::default());
-    *app.project.lock().unwrap() = Some(Project::find(&repo.0).unwrap());
+    *app.workspace.lock().unwrap() = Some(Arc::new(Workspace::of_folder(&repo.0).unwrap()));
     let server = Server::bind(0).unwrap();
     let port = server.port();
     let waits = Arc::new(Waits::new());
@@ -143,18 +143,18 @@ fn open_shows_a_file_named_from_the_working_directory_and_prints_nothing() {
     let output = yap(running.port, &running.repo.0.join("src"), &["open", "auth.rs"]).output().unwrap();
 
     assert_eq!((output.status.code(), stdout(&output).as_str()), (Some(0), ""), "{}", stderr(&output));
-    assert_eq!(running.shown(), vec![(Show::File { path: "src/auth.rs".into() }, None)]);
+    assert_eq!(running.shown(), vec![(Show::File { root: running.repo.0.clone(), path: "src/auth.rs".into() }, None)]);
 }
 
 #[test]
-fn open_fails_with_a_message_for_a_file_outside_the_project() {
+fn open_fails_with_a_message_for_a_file_outside_the_workspace() {
     let running = start();
     let elsewhere = Repo::new();
 
     let output = yap(running.port, &elsewhere.0, &["open", "src/auth.rs"]).output().unwrap();
 
     assert_eq!(output.status.code(), Some(1));
-    assert!(stderr(&output).contains("outside the Project"), "{}", stderr(&output));
+    assert!(stderr(&output).contains("outside the Workspace"), "{}", stderr(&output));
     assert!(running.shown().is_empty());
 }
 
@@ -208,7 +208,7 @@ fn history_takes_a_file_and_a_commit() {
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let shown = running.shown();
-    let [(Show::History { path, commit }, None)] = shown.as_slice() else { panic!("{shown:?}") };
+    let [(Show::History { path, commit, .. }, None)] = shown.as_slice() else { panic!("{shown:?}") };
     assert_eq!(path.as_deref(), Some("src/auth.rs"));
     assert_eq!(commit.as_ref().map(String::len), Some(40));
 }

@@ -12,7 +12,8 @@ import { History } from "./history.js";
 import { splitButton, closeFan, fanOpen } from "./splitmenu.js";
 import { openPalette, closePalette, paletteOpen } from "./palette.js";
 import { showPeek, peekSoon, peekLeave, hidePeek, expandPeek, peekShown } from "./peek.js";
-import { projectRoot, listenRemote, seenSession, notify } from "./backend.js";
+import { listenRemote, seenSession, notify } from "./backend.js";
+import { inGit, badgeText, historyPlaces, onWorkspace, refreshWorkspace } from "./workspace.js";
 import { HISTORY, search } from "./icons.js";
 
 const { invoke } = window.__TAURI__.core;
@@ -44,7 +45,7 @@ barHooks.newTerminal = (card, zone, prompt) => {
 /** Adds a Search on side `zone` of `card`: what's picked in it takes its place. */
 function addSearch(card, zone) {
   hidePeek();
-  const searching = new Search(card.root(), zone);
+  const searching = new Search(zone);
   addCard(searching, { beside: nodeOfCard(card), zone });
   // At once, so what's typed right after picking a side lands in it.
   searching.focus();
@@ -56,7 +57,7 @@ function addTab(card) {
   return addCard(card, last ? { beside: last, zone: "center" } : {});
 }
 
-/** Shows the History of the Project at `root`, narrowed to `filter` (a path) and with `commit`
+/** Shows the History of the Place at `root`, narrowed to `filter` (a path) and with `commit`
  *  selected when given: in the History Card if there is one, else as a new tab. Returns its Card. */
 function openHistory(root, { filter = null, commit = null } = {}) {
   const shown = leaves(L.root).find((l) => l.card.kind === "history" && l.card.rootPath === root);
@@ -79,7 +80,7 @@ function showFile(file) {
   return addTab(new Viewer(file)).card;
 }
 
-/** A new Terminal, its shell starting in the Project's root, running `run` or starting the Agent
+/** A new Terminal, its shell starting in the Workspace root, running `run` or starting the Agent
  *  with `prompt` when given. Not started yet: `startTerminal` once it's on screen. */
 const newTerminal = (opts = {}) => createTerminal(terminalHooks, (card) => hooks.headButtons(card), opts);
 
@@ -98,24 +99,24 @@ function startTerminal(card, first = false) {
   });
 }
 
-/** Opens what was picked in ⌘P's search: `{ file }` or `{ view, root }`. */
+/** Opens what was picked in ⌘P's search: `{ file }` or `{ view }`. */
 function openPicked(what) {
   if (what.file) showFile(what.file);
-  else if (what.view === "history") openHistory(what.root);
+  else if (what.view === "history") openHistory(historyPlaces()[0].root);
   else { const card = newTerminal(); addTab(card); startTerminal(card); }
 }
 
 hooks.headButtons = (card) => [
-  card.kind === "viewer" || card.kind === "terminal" ? h("button", {
-    class: "chip ico", html: HISTORY,
-    title: card.kind === "viewer" ? `The History of ${base(card.file.path)}` : "The History",
-    onclick: () => card.root().then((root) => openHistory(root, { filter: card.kind === "viewer" ? card.file.path : null })),
+  card.kind === "viewer" && inGit(card.file.root) ? h("button", {
+    class: "chip ico", html: HISTORY, title: `The History of ${base(card.file.path)}${badgeText(card.file.root)}`,
+    onclick: () => openHistory(card.file.root, { filter: card.file.path }),
   }) : "",
+  card.kind === "terminal" ? h("button", { class: "chip ico histbtn", html: HISTORY, title: "The History", onclick: () => openHistory(historyPlaces()[0].root) }) : "",
   splitButton(card, addSearch),
 ];
 hooks.replaceWith = (node, what) => {
   if (what.file) { replaceCard(node, new Viewer(what.file)); return; }
-  if (what.view === "history") { replaceCard(node, new History(what.root)); return; }
+  if (what.view === "history") { replaceCard(node, new History(historyPlaces()[0].root)); return; }
   const card = newTerminal();
   replaceCard(node, card);
   startTerminal(card);
@@ -192,6 +193,8 @@ let shownTitle = null;
  *  used last, with its Agent's dot, ✕ off the last Terminal, and the prompt bars on the Target. */
 L.onChange = () => {
   for (const t of terminals()) t.paintClose();
+  // Without git there's no History to open.
+  for (const b of document.querySelectorAll(".histbtn")) b.hidden = !historyPlaces().length;
   paintBars();
   // A tab picked in a Stack shows its Terminal: seen once it's drawn.
   requestAnimationFrame(markSeen);
@@ -204,34 +207,38 @@ L.onChange = () => {
   window.__TAURI__.window.getCurrentWindow().setTitle(title).catch(() => {});
 };
 
-/** Opens ⌘P's search over the Project. */
+/** Opens ⌘P's search over the Workspace. */
 function openSearch() {
   hidePeek();
   closeFan(true);
-  openPalette(projectRoot(), openPicked);
+  openPalette(openPicked);
 }
 document.querySelector("#titlebar .barsearch").innerHTML = search(15);
 document.querySelector("#titlebar .barsearch").addEventListener("click", openSearch);
 
 // ---------- what the CLI asks for ----------
-listenRemote(async (request) => {
-  const root = await projectRoot();
+async function showRemote(request) {
+  // The Place may have joined just now: its Badge is shown right away.
+  await refreshWorkspace().catch((e) => console.error("yap:", e));
   let card = null;
-  if (request.kind === "file") card = showFile({ root, path: request.path });
-  else if (request.kind === "history") card = openHistory(root, { filter: request.path, commit: request.commit });
+  if (request.kind === "file") card = showFile({ root: request.root, path: request.path });
+  else if (request.kind === "history") card = openHistory(request.root, { filter: request.path, commit: request.commit });
   else if (request.kind === "terminal") {
     const terminal = newTerminal({ run: request.run });
     addTab(terminal);
     startTerminal(terminal);
   }
   if (card && request.wait) addWait(card, request.wait);
-});
+}
 
 // ---------- start ----------
+await refreshWorkspace().catch((e) => console.error("yap:", e));
+onWorkspace(() => refresh());
 const first = newTerminal();
 start(first);
 render();
 wireReferences();
+listenRemote(showRemote);
 startTerminal(first, true).then(() => {
   // A Terminal's minimum depends on its font, so it's measured once one is drawn.
   const min = first.minimum();

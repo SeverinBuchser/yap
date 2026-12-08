@@ -1,13 +1,15 @@
-// The History: a Card listing a Project's commits, newest first, with the uncommitted Changes on
+// The History: a Card listing the commits of one checkout in the Workspace, newest first, with the uncommitted Changes on
 // top, and the files the chosen commit changed; a file unfolds into its diff. Narrowed to one file,
 // it's that file's History. Three views, like a Viewer's modes: Commits, Changes, Both.
 
 import { h, esc, base, dir } from "./dom.js";
-import { projectLog, commitFiles, uncommittedFiles, projectBranch, readCommitFile, readFile } from "./backend.js";
+import { historyLog, commitFiles, uncommittedFiles, historyBranch, readCommitFile, readFile } from "./backend.js";
 import { diffView } from "./render.js";
 import { closeCard, nodeOfCard, refresh } from "./layout.js";
 import { hooks, openFile } from "./viewer.js";
 import { promptBar, addReference, waitBadge, endWaits } from "./promptbar.js";
+import { W, badgeText, historyPlaces } from "./workspace.js";
+import { picker } from "./picker.js";
 import { HISTORY, iconOf, viewSwitch } from "./icons.js";
 
 const VIEWS = [["log", "Commits"], ["commit", "Changes"], ["both", "Both"]];
@@ -22,7 +24,7 @@ const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 export class History {
   kind = "history";
 
-  /** The History of the Project at `root`; with `filter` (a path), only that file's commits; with
+  /** The History of the Place at `root`; with `filter` (a path), only that file's commits; with
    *  `commit` (a full hash), that commit selected. */
   constructor(root, { filter = null, commit = null } = {}) {
     Object.assign(this, { rootPath: root, filter, view: filter || commit ? "commit" : "log", sel: null, open: null, want: commit });
@@ -33,16 +35,21 @@ export class History {
     this.head = h("div", { class: "toolbar head" });
     this.body = h("div", { class: "grow git" });
     this.el = h("div", { class: "card history" }, this.head, this.body, promptBar(this));
+    this.where = picker({
+      items: historyPlaces,
+      current: () => historyPlaces().find((p) => p.root === this.rootPath),
+      onPick: (place) => this.setRoot(place.root),
+      title: "Whose History to show",
+    });
     this.load();
     this.timer = setInterval(() => { if (this.el.isConnected && document.hasFocus()) this.load(); }, POLL_MS);
   }
 
   closable() { return true; }
-  label() { return this.filter ? `History · ${base(this.filter)}` : "History"; }
+  label() { return this.filter ? `History · ${base(this.filter)}${badgeText(this.rootPath)}` : `History${badgeText(this.rootPath)}`; }
   title() { return this.filter ? `The History of ${this.filter}` : "The History"; }
   iconEl() { return iconOf(HISTORY); }
   badges() { return waitBadge(this); }
-  root() { return Promise.resolve(this.rootPath); }
   dispose() { clearInterval(this.timer); endWaits(this); }
 
   /** Narrows the History to `filter` (a path, or null for every commit), from the newest, or from
@@ -51,6 +58,16 @@ export class History {
     Object.assign(this, { filter, view: filter || commit ? "commit" : "log", sel: null, open: null, want: commit });
     this.commits = null;
     this.load();
+  }
+
+  /** Shows the History of the Place at `root` instead. */
+  setRoot(root) {
+    if (root === this.rootPath) return;
+    this.rootPath = root;
+    this.working = [];
+    this.files.clear();
+    this.diffs.clear();
+    this.show(null);
   }
 
   /** The entries listed: the uncommitted Changes (when there are some for the filter), then the
@@ -62,10 +79,10 @@ export class History {
   }
 
   async load() {
-    const filter = this.filter;
+    const { filter, rootPath } = this;
     try {
-      const [commits, working, branch] = await Promise.all([projectLog(this.rootPath, filter), uncommittedFiles(this.rootPath), projectBranch(this.rootPath)]);
-      if (filter !== this.filter) return;
+      const [commits, working, branch] = await Promise.all([historyLog(this.rootPath, filter), uncommittedFiles(this.rootPath), historyBranch(this.rootPath)]);
+      if (filter !== this.filter || rootPath !== this.rootPath) return;
       const same = JSON.stringify([commits, working, branch]) === JSON.stringify([this.commits, this.working, this.branch]);
       Object.assign(this, { commits, working, branch, error: null });
       if (same) return;
@@ -140,11 +157,12 @@ export class History {
   }
 
   paint() {
+    this.where.paint();
     const list = this.entries(), at = list.findIndex((c) => c.hash === this.sel), cur = list[at];
     this.head.replaceChildren(
       h("button", { class: "nav", title: "Older (←)", disabled: at < 0 || at >= list.length - 1, onclick: () => this.step(1) }, "‹"),
       h("button", { class: "nav", title: "Newer (→)", disabled: at <= 0, onclick: () => this.step(-1) }, "›"),
-      iconOf(HISTORY), h("b", {}, "History"),
+      iconOf(HISTORY), h("b", {}, "History"), this.where,
       this.filter ? h("span", { class: "chip filter", title: `Only the commits that changed ${this.filter}` }, base(this.filter), h("button", { title: "Show every commit", onclick: () => this.show(null) }, "✕"))
         : this.branch ? h("span", { class: "crumbs branch" }, this.branch) : "",
       h("div", { class: "spacer" }), viewSwitch(VIEWS, this.view, (k) => this.setView(k)),
@@ -186,8 +204,22 @@ export class History {
         h("div", { class: "cd-meta" },
           cur.working ? h("span", {}, "Not committed yet") : [h("span", { class: "hash", title: cur.hash }, cur.short), h("span", {}, `${cur.author} · ${when(cur.date)}`)],
           h("div", { class: "spacer" }),
-          h("button", { class: "chip mini", title: "Reference this in the next prompt", onclick: () => addReference(`@${cur.working ? "uncommitted" : cur.short}`, cur.working ? "the uncommitted changes" : `commit ${cur.short} ("${cur.subject}")`, { commit: cur.working ? "uncommitted" : cur.hash }) }, "Reference"))),
+          h("button", { class: "chip mini", title: "Reference this in the next prompt", onclick: () => this.reference(cur) }, "Reference"))),
       files);
+  }
+
+  /** Adds entry `cur` to the next Prompt or Reply, saying which checkout it's in unless that's the
+   *  Workspace root's. */
+  reference(cur) {
+    const what = cur.working ? "the uncommitted changes" : `commit ${cur.short} ("${cur.subject}")`;
+    const commit = cur.working ? "uncommitted" : cur.hash;
+    const elsewhere = this.rootPath !== W.root;
+    addReference({
+      chip: `@${cur.working ? "uncommitted" : cur.short}${badgeText(this.rootPath)}`,
+      file: elsewhere ? { root: this.rootPath, path: "" } : null,
+      say: (path) => (elsewhere ? `${what} in ${path}` : what),
+      ref: (path) => (elsewhere ? { commit, path } : { commit }),
+    });
   }
 
   fileEls(cur, f) {

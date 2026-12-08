@@ -4,9 +4,10 @@
 // and why, a text field, and Done.
 
 import { h, base, toast } from "./dom.js";
-import { sendPrompt, replyWait, closeWait, windowProject } from "./backend.js";
+import { sendPrompt, replyWait, closeWait, referencePaths } from "./backend.js";
 import { stateDot, stateTitle } from "./terminal.js";
 import { refresh } from "./layout.js";
+import { W, badgeText } from "./workspace.js";
 
 /** What main.js provides: the Target (`target()`), every Terminal (`terminals()`), the Terminal
  *  with a Session id (`terminalById(id)`), `pick(terminal)` to make one the Target,
@@ -14,13 +15,10 @@ import { refresh } from "./layout.js";
  *  Terminal on side `zone` of `card` starting the Agent with `prompt`. */
 export const barHooks = { target: () => null, terminals: () => [], terminalById: () => null, pick: () => {}, show: () => {}, newTerminal: () => {} };
 
-/** The Agent a Prompt starts at a shell's prompt, and the Project's name, once the core said. */
-let agent = "claude", projectName = "";
-windowProject().then((p) => { agent = p.agent; projectName = base(p.root); paintBars(); }, () => {});
-
-/** References waiting to go with the next Prompt or Reply: `{ chip, text, ref, at }`, `text` being
- *  what a Prompt says, `ref` what a Reply carries (`{ path, lines }`, `{ path, quote }`,
- *  `{ commit }`), and `at` when it was added: a Reply carries those added while its Agent waits. */
+/** References waiting to go with the next Prompt or Reply: `{ chip, file, say, ref, at }`. `file` is
+ *  the `{ root, path }` it's about, if any. Given its path as the Agent can open it, `say(path)` is
+ *  what a Prompt says, and `ref(path)` what a Reply carries (`{ path, lines }`, `{ path, quote }`,
+ *  `{ commit }`). `at` is when it was added: a Reply carries those added while its Agent waits. */
 const references = [];
 /** Every prompt bar, with its Card. */
 const bars = new Set();
@@ -46,19 +44,32 @@ export function promptBar(card) {
   return bar.el;
 }
 
-/** The text a Prompt sends: the references waiting, then what's typed. */
-const promptText = (bar) => [...references.map((r) => r.text), bar.input.value.trim()].filter(Boolean).join(" ");
+/** The path of each of `list`'s files (null without one), as the Agent `to` can open it. */
+async function pathsOf(list, to) {
+  const files = list.filter((r) => r.file);
+  const paths = await referencePaths(files.map((r) => r.file), to);
+  return list.map((r) => (r.file ? paths[files.indexOf(r)] : null));
+}
+
+/** Whether there's anything in `bar` to send. */
+const hasPrompt = (bar) => references.length > 0 || bar.input.value.trim() !== "";
+
+/** The text a Prompt to the Agent `to` sends: the references waiting, then what's typed. */
+async function promptText(bar, to) {
+  const list = [...references], typed = bar.input.value.trim();
+  const paths = await pathsOf(list, to);
+  return [...list.map((r, i) => r.say(paths[i])), typed].filter(Boolean).join(" ");
+}
 
 /** Sends what's in `bar` to the Target, through the core, which decides where it goes (#3, #4).
  *  When nothing was sent, the Prompt and its references stay. */
 async function send(bar) {
-  const text = promptText(bar);
-  if (!text) return;
+  if (!hasPrompt(bar)) return;
   const target = barHooks.target();
   if (target?.id == null) { toast("No Terminal to send to"); return; }
   let sent;
   try {
-    sent = await sendPrompt(target.id, text);
+    sent = await sendPrompt(target.id, await promptText(bar, { session: target.id }));
   } catch (e) {
     toast(String(e));
     return;
@@ -75,11 +86,10 @@ async function send(bar) {
 }
 
 /** Opens a new Terminal on side `zone` of the bar's Card, starting the Agent with the Prompt. */
-function sendToNew(bar, zone) {
-  const text = promptText(bar);
-  if (!text) return;
-  barHooks.newTerminal(bar.card, zone, text);
-  toast(`Starting ${agent} in a new Terminal`);
+async function sendToNew(bar, zone) {
+  if (!hasPrompt(bar)) return;
+  barHooks.newTerminal(bar.card, zone, await promptText(bar, { fresh: true }));
+  toast(`Starting ${W.agent} in a new Terminal`);
   clear(bar);
 }
 
@@ -90,7 +100,7 @@ function clear(bar) {
 }
 
 /** The references added while `wait` waited: the ones its Reply carries. */
-const referencesOf = (wait) => references.filter((r) => r.ref && r.at >= wait.since);
+const referencesOf = (wait) => references.filter((r) => r.at >= wait.since);
 
 /** Answers the first Agent waiting on the bar's Card: with what's typed and the references added
  *  while it waited (⏎), or Done. */
@@ -101,7 +111,8 @@ async function reply(bar, done) {
   const sent = done ? [] : referencesOf(wait);
   if (!done && !text && !sent.length) return;
   try {
-    await replyWait(wait.id, text, sent.map((r) => r.ref));
+    const paths = await pathsOf(sent, { session: wait.terminal });
+    await replyWait(wait.id, text, sent.map((r, i) => r.ref(paths[i])));
     toast(`Replied to ${waiterName(wait)}`);
   } catch (e) {
     // The only refusal is that no Agent waits any more: the wait goes either way.
@@ -138,10 +149,10 @@ function waiterName(wait) {
 }
 
 /** Adds a reference for the next Prompt or Reply (see `references`). */
-export function addReference(chip, text, ref = null) {
-  references.push({ chip, text, ref, at: Date.now() });
+export function addReference(reference) {
+  references.push({ ...reference, at: Date.now() });
   paintBars();
-  toast(`Added ${chip.split(" ")[0]} to the prompt`);
+  toast(`Added ${reference.chip.split(" ")[0]} to the prompt`);
 }
 
 /** Puts the cursor in `card`'s bar. */
@@ -177,7 +188,7 @@ function paintBar(bar) {
   }
   const target = barHooks.target();
   bar.lead.replaceChildren(h("button", { class: "target", title: "The Terminal Prompts go to: click to pick another", onclick: (e) => openTargets(e.currentTarget) },
-    target ? [stateDot(target.overview.state, stateTitle(target)), target.label(), projectName ? h("span", { class: "d" }, ` · ${projectName}`) : ""] : "No Terminal"));
+    target ? [stateDot(target.overview.state, stateTitle(target)), target.label(), W.name ? h("span", { class: "d" }, ` · ${W.name}`) : ""] : "No Terminal"));
   bar.input.placeholder = placeholder(target, card, references.length > 0);
   bar.tail.replaceChildren(
     h("button", { class: "fanbtn", title: "Other ways to send (⌘⏎)", onclick: () => openFan(bar) }, "▾"),
@@ -189,9 +200,9 @@ function action(target) {
   const running = target?.running;
   if (!running) return { send: "Send", hint: target ? "Message the Terminal" : "No Terminal to send to" };
   if (running.kind === "agent") return { send: "Send", hint: `Message ${running.name}` };
-  if (running.kind === "prompt") return { send: `Start ${agent}`, hint: `Start ${agent}` };
-  if (running.kind === "program") return { send: "Queue", hint: `Queue for ${agent} once ${running.name} ends` };
-  return { send: "Send", hint: `${running.name} has no shell integration: start ${agent} yourself` };
+  if (running.kind === "prompt") return { send: `Start ${W.agent}`, hint: `Start ${W.agent}` };
+  if (running.kind === "program") return { send: "Queue", hint: `Queue for ${W.agent} once ${running.name} ends` };
+  return { send: "Send", hint: `${running.name} has no shell integration: start ${W.agent} yourself` };
 }
 
 function placeholder(target, card, withRefs) {
@@ -229,7 +240,7 @@ function openTargets(anchor) {
 
 /** The fan: what ⏎ would do, then the Prompt in a new Terminal right or below. */
 function openFan(bar) {
-  if (!promptText(bar)) { toast("Type a prompt first"); return; }
+  if (!hasPrompt(bar)) { toast("Type a prompt first"); return; }
   openMenu(bar.tail, [
     { label: action(barHooks.target()).send, onpick: () => send(bar) },
     { label: "New Terminal right", onpick: () => sendToNew(bar, "right") },
@@ -240,24 +251,24 @@ function openFan(bar) {
 // ---------- references to what you select ----------
 let pending = null;
 /** After a selection in a Viewer, offers to reference it: lines of the source as `@path#L3-5`,
- *  anything else as the path and the quoted text. */
+ *  anything else as the path and the quoted text. The bar shows the short name, with its Badge. */
 export function offerReference(e, viewer) {
   const ask = document.getElementById("ask");
   const selection = getSelection();
   const text = selection.toString().trim();
   if (!text || !viewer.body.contains(selection.anchorNode)) return;
-  const path = viewer.file.path;
+  const { file } = viewer, short = base(file.path) + badgeText(file.root);
   const source = selection.anchorNode.parentElement?.closest("pre.hl");
   if (source) {
     const lineOf = (node, offset) => { const r = document.createRange(); r.setStart(source, 0); r.setEnd(node, offset); return r.toString().split("\n").length; };
     const [a, b] = [lineOf(selection.anchorNode, selection.anchorOffset), lineOf(selection.focusNode, selection.focusOffset)].sort((x, y) => x - y);
     const lines = `${a}${b > a ? `-${b}` : ""}`;
-    pending = { chip: `@${base(path)}#L${lines}`, text: `@${path}#L${lines}`, ref: { path, lines } };
+    pending = { chip: `@${base(file.path)}#L${lines}${badgeText(file.root)}`, say: (path) => `@${path}#L${lines}`, ref: (path) => ({ path, lines }) };
   } else {
     const quote = text.replace(/\s+/g, " ");
-    pending = { chip: `@${base(path)} “${quote.length > 26 ? quote.slice(0, 26) + "…" : quote}”`, text: `@${path} ("${quote}")`, ref: { path, quote } };
+    pending = { chip: `@${short} “${quote.length > 26 ? quote.slice(0, 26) + "…" : quote}”`, say: (path) => `@${path} ("${quote}")`, ref: (path) => ({ path, quote }) };
   }
-  pending.viewer = viewer;
+  Object.assign(pending, { file, viewer });
   ask.style.left = e.clientX + "px";
   ask.style.top = e.clientY - 10 + "px";
   ask.style.display = "flex";
@@ -269,9 +280,9 @@ export function wireReferences() {
   const add = (focus) => {
     ask.style.display = "none";
     if (!pending) return;
-    const { chip, text, ref, viewer } = pending;
+    const { viewer, ...reference } = pending;
     pending = null;
-    addReference(chip, text, ref);
+    addReference(reference);
     if (focus) focusBar(viewer);
   };
   document.getElementById("askBtn").onclick = () => add(true);

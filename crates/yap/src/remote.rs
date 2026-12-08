@@ -8,7 +8,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
 use yap_core::server::{App, Show, Wait};
-use yap_core::{Project, Reference, Reply, ReplyWait, Waits};
+use yap_core::{Reference, Reply, ReplyWait, Waits, Workspace};
 
 use crate::terminals::Sessions;
 
@@ -16,8 +16,8 @@ use crate::terminals::Sessions;
 #[derive(Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Request {
-    File { path: String, wait: Option<WaitInfo> },
-    History { path: Option<String>, commit: Option<String>, wait: Option<WaitInfo> },
+    File { root: String, path: String, wait: Option<WaitInfo> },
+    History { root: String, path: Option<String>, commit: Option<String>, wait: Option<WaitInfo> },
     Terminal { run: Option<String> },
 }
 
@@ -44,14 +44,14 @@ enum Page {
 /// The window, as the endpoint sees it.
 pub(crate) struct Remote {
     app: AppHandle,
-    project: Project,
+    workspace: Arc<Workspace>,
     sessions: Arc<Sessions>,
     page: Mutex<Page>,
 }
 
 impl Remote {
-    pub(crate) fn new(app: AppHandle, project: Project, sessions: Arc<Sessions>) -> Self {
-        Self { app, project, sessions, page: Mutex::new(Page::Loading(Vec::new())) }
+    pub(crate) fn new(app: AppHandle, workspace: Arc<Workspace>, sessions: Arc<Sessions>) -> Self {
+        Self { app, workspace, sessions, page: Mutex::new(Page::Loading(Vec::new())) }
     }
 
     fn send(&self, request: Request) {
@@ -67,15 +67,17 @@ impl Remote {
 }
 
 impl App for Remote {
-    fn project(&self) -> Project {
-        self.project.clone()
+    fn workspace(&self) -> Arc<Workspace> {
+        Arc::clone(&self.workspace)
     }
 
     fn show(&self, card: Show, wait: Option<Wait>) {
         let wait = wait.map(WaitInfo::from);
         self.send(match card {
-            Show::File { path } => Request::File { path, wait },
-            Show::History { path, commit } => Request::History { path, commit, wait },
+            Show::File { root, path } => Request::File { root: root.to_string_lossy().into_owned(), path, wait },
+            Show::History { root, path, commit } => {
+                Request::History { root: root.to_string_lossy().into_owned(), path, commit, wait }
+            }
             Show::Terminal { run } => Request::Terminal { run },
         });
     }

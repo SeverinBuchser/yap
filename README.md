@@ -6,7 +6,7 @@ A terminal for running Claude Code, with plugins.
 
 yap is a macOS terminal built mainly to run Claude Code. Plugins add to it, and [wat](https://github.com/SeverinBuchser/wat) is the first: its Rounds open next to, or over, the tab whose agent asked.
 
-> Status: early. One window per Project, with Terminals, Viewers and the History, driven by you and by the Agents running in it. No plugins yet. See [`DESIGN.md`](DESIGN.md) for the plan.
+> Status: early. One window per Workspace, with Terminals, Viewers and the History, driven by you and by the Agents running in it. No plugins yet. See [`DESIGN.md`](DESIGN.md) for the plan.
 
 ## Install
 
@@ -19,7 +19,7 @@ ditto target/release/bundle/macos/yap.app ~/Applications/yap.app
 
 ## Usage
 
-Open yap, or run `yap .` in a folder to open it as the Project. Its Terminals run your login shell in the Project's root, so start Claude Code in one with `claude`, or type a Prompt in any prompt bar: at a shell's prompt it starts `claude` with it, and while a Program runs it waits in the Terminal's queue.
+Open yap, or run `yap .` in a folder to open it as the Workspace. Its Terminals run your login shell in the Workspace root, so start Claude Code in one with `claude`, or type a Prompt in any prompt bar: at a shell's prompt it starts `claude` with it, and while a Program runs it waits in the Terminal's queue.
 
 Agents drive yap with the `yap` command, which `yap help` lists:
 
@@ -52,7 +52,7 @@ xterm.js is copied into `ui/vendor/xterm` so the page needs no build step. After
 
 ```
 ui/                          the page: Cards in a Layout, terminals drawn by xterm.js
-crates/yap-core              Sessions, Projects, the shell integration and the CLI's endpoint, free of any UI dependency
+crates/yap-core              Sessions, Workspaces, the shell integration and the CLI's endpoint, free of any UI dependency
 crates/yap-core/shell        the shell integration scripts for zsh, bash and fish
 crates/yap                   the Tauri app and the `yap` CLI, one binary
 plugin/                      the Claude Code plugin with the yap skill, bundled with the app

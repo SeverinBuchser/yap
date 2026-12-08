@@ -68,6 +68,10 @@ _Avoid_: branch, copy, checkout (that can also be the main one)
 What says where a file is from when it isn't the Workspace root's main checkout: its Folder or submodule, its Worktree, or both. A Folder goes by the name its Workspace file gives it, else by its own.
 _Avoid_: prefix, label, tag
 
+**Place**:
+One folder a Workspace reads files from: a Folder, a submodule, or a Worktree's copy of either. A file belongs to the innermost Place holding it.
+_Avoid_: location, checkout (a Folder outside git is a Place too)
+
 **Change**:
 How a file in a Workspace differs from its last commit: added, modified or deleted. A Folder outside git has none.
 _Avoid_: Diff (that's how a Change is shown), status

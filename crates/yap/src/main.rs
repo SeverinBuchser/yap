@@ -7,19 +7,20 @@
 
 mod app;
 mod cli;
+mod files;
 mod remote;
 mod terminals;
 
 use std::path::PathBuf;
 
-/// How the CLI starts the app with a Project: `yap --project <folder>`.
-const PROJECT_FLAG: &str = "--project";
+/// How the CLI starts the app with a Workspace: `yap --workspace <folder>`.
+const WORKSPACE_FLAG: &str = "--workspace";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [] => app::run(None),
-        [flag, folder] if flag == PROJECT_FLAG => app::run(Some(PathBuf::from(folder))),
+        [flag, folder] if flag == WORKSPACE_FLAG => app::run(Some(PathBuf::from(folder))),
         // Older macOS adds a process serial number when Finder starts an app.
         [psn] if psn.starts_with("-psn_") => app::run(None),
         _ => std::process::exit(cli::run(&args)),

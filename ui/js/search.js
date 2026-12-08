@@ -1,48 +1,108 @@
-// A Search: a Card holding a search field over a Project's files and the other Cards it can open
+// A Search: a Card holding a search field over a Workspace's files and the other Cards it can open
 // (the History, a new Terminal). What you pick replaces it, in the same place. ⌘P's search shows
 // the same results.
 
 import { h, base, dir } from "./dom.js";
-import { projectFiles } from "./backend.js";
+import { workspaceFiles } from "./backend.js";
 import { icon, kindOf } from "./render.js";
 import { closeCard, nodeOfCard } from "./layout.js";
 import { hooks } from "./viewer.js";
+import { W, badgesOf, badgeEls, historyPlaces, refreshWorkspace } from "./workspace.js";
+import { picker } from "./picker.js";
 import { HISTORY, TERMINAL, search, iconOf } from "./icons.js";
 
 /** What a search offers besides files: `{ view, name, icon, words, meta }`. */
 const VIEWS = [
-  { view: "history", name: "History", icon: HISTORY, words: "git history commits log changes", meta: "commits and uncommitted Changes" },
+  { view: "history", name: "History", icon: HISTORY, words: "git history commits log changes", meta: "commits and uncommitted Changes", offered: () => historyPlaces().length > 0 },
   { view: "terminal", name: "Terminal", icon: TERMINAL, words: "terminal shell zsh console session", meta: "a new shell, in this folder" },
 ];
 
+/** The most results a search lists. */
+const MAX_RESULTS = 200;
+
+/** Where a search looks: the whole Workspace. */
+export const EVERYWHERE = { name: "Everywhere", roots: null };
+
+/** A picker of where to search: `state.scope` is the choice, and `onPick()` runs with a new one. */
+export function scopePicker(state, onPick, onClose) {
+  return picker({
+    items: () => (W.scopes.length > 1 ? [EVERYWHERE, ...W.scopes] : [EVERYWHERE]),
+    current: () => state.scope,
+    onPick: (scope) => { state.scope = scope; onPick(); },
+    onClose,
+    title: "Where to search (Tab)",
+  });
+}
+
+/** What's left of `words` once those naming one of `badges` are taken out (`c`, or the `c/` of
+ *  `c/file`), or null when none of them does. */
+function withoutBadges(words, badges) {
+  let named = false;
+  const rest = [];
+  for (const word of words) {
+    const badge = badges.find((b) => word === b || word.startsWith(b + "/"));
+    if (!badge) { rest.push(word); continue; }
+    named = true;
+    if (word.length > badge.length + 1) rest.push(word.slice(badge.length + 1));
+  }
+  return named ? rest : null;
+}
+
+/** The files of `files` that match `query`, in four groups: those of the Place it names, the
+ *  changed ones of the main checkouts, the rest there, and those of Worktrees. */
+function matching(files, query) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const places = new Map();
+  const place = (root) => {
+    if (!places.has(root)) {
+      const badges = badgesOf(root).map((b) => b.toLowerCase());
+      // The root has no Badge: only `name/` names it, as its name alone is in most searches.
+      const name = W.places.find((p) => p.root === root)?.name.toLowerCase();
+      const own = badges.length || !words.some((w) => w.startsWith(name + "/")) ? badges : [name];
+      places.set(root, { rest: withoutBadges(words, own), prefix: badges.map((b) => b + "/").join(""), worktree: W.places.find((p) => p.root === root)?.worktree });
+    }
+    return places.get(root);
+  };
+  const has = (text, parts) => parts.every((w) => text.includes(w));
+  const named = [], others = [];
+  for (const f of files) {
+    if (f.change === "deleted") continue;
+    const p = place(f.root), path = f.path.toLowerCase();
+    if (p.rest && has(path, p.rest)) named.push(f);
+    else if (has(p.prefix + path, words)) others.push(f);
+  }
+  let found = others;
+  // Only when there are none at all, files with all its letters.
+  if (!named.length && !others.length) found = files.filter((f) => f.change !== "deleted" && [...words.join("")].every((c) => f.path.toLowerCase().includes(c)));
+  const changedFirst = (list) => [...list.filter((f) => f.change), ...list.filter((f) => !f.change)];
+  const main = found.filter((f) => !place(f.root).worktree);
+  return { named: changedFirst(named), changed: main.filter((f) => f.change), rest: main.filter((f) => !f.change), worktrees: changedFirst(found.filter((f) => place(f.root).worktree)) };
+}
+
 /**
- * The results of searching `files` (`[{ path, change }]`, or null while listing) for `query`: the
- * views first, then the changed files, then the rest. `sel` is the one picked by the arrow keys;
+ * The results of searching `files` (`[{ root, path, change }]`, or null while listing) in `scope`
+ * for `query`: the views first, then the files. `sel` is the one picked by the arrow keys;
  * `go(item, event)` opens one. Returns `{ all, res }`: every result in order, and their element.
  */
-export function searchResults({ files, query, sel, go, error = null }) {
+export function searchResults({ files, query, sel, go, scope = EVERYWHERE, error = null }) {
   const q = query.toLowerCase();
   // A view matches when one of its words starts with what was typed.
-  const views = VIEWS.filter((v) => !q || v.words.split(" ").some((w) => w.startsWith(q)));
-  // Files whose path contains what was typed; only when there are none, files with all its letters.
-  const list = files || [];
-  const exact = list.filter((f) => f.path.toLowerCase().includes(q));
-  const found = exact.length ? exact : list.filter((f) => [...q].every((c) => f.path.toLowerCase().includes(c)));
-  const changed = found.filter((f) => f.change && f.change !== "deleted"), rest = found.filter((f) => !f.change);
-  const all = [...views, ...changed, ...rest].slice(0, 200);
+  const views = VIEWS.filter((v) => (v.offered?.() ?? true) && (!q || v.words.split(" ").some((w) => w.startsWith(q))));
+  const { named, changed, rest, worktrees } = matching((files || []).filter((f) => !scope.roots || scope.roots.includes(f.root)), query);
+  const all = [...views, ...named, ...changed, ...rest, ...worktrees].slice(0, MAX_RESULTS);
+  const at = new Map(all.map((item, i) => [item, i]));
   const row = (item) => {
-    const i = all.indexOf(item);
-    if (i < 0) return "";
+    const i = at.get(item);
+    if (i === undefined) return "";
     const on = i === sel ? " on" : "";
     if (item.view) return h("div", { class: "it" + on, onmousedown: (e) => { e.preventDefault(); go(item, e); } }, iconOf(item.icon), item.name, h("span", { class: "p" }, item.meta));
     return h("div", { class: "it" + on, onmousedown: (e) => { e.preventDefault(); go(item, e); } },
-      icon(kindOf(item.path)), h("span", { class: "nm" }, base(item.path)), item.change ? h("span", { class: `stat st-${item.change[0].toUpperCase()}` }, item.change === "added" ? "new" : "changed") : "",
+      icon(kindOf(item.path)), h("span", { class: "nm" }, base(item.path)), badgeEls(item.root), item.change ? h("span", { class: `stat st-${item.change[0].toUpperCase()}` }, item.change === "added" ? "new" : "changed") : "",
       h("span", { class: "p" }, dir(item.path)));
   };
+  const section = (title, list) => (list.length ? [h("div", { class: "sec" }, title), list.slice(0, MAX_RESULTS).map(row)] : "");
   const res = h("div", { class: "res" },
-    views.length ? h("div", { class: "sec" }, "Views") : "", views.map(row),
-    changed.length ? h("div", { class: "sec" }, "Changed since the last commit") : "", changed.map(row),
-    rest.length ? h("div", { class: "sec" }, "Files") : "", rest.map(row),
+    section("Views", views), section("There", named), section("Changed since the last commit", changed), section("Files", rest), section("Worktrees", worktrees),
     error ? h("div", { class: "none" }, error) : !files ? h("div", { class: "none" }, "Listing files…") : all.length ? "" : h("div", { class: "none" }, "Nothing matches"));
   return { all, res };
 }
@@ -53,25 +113,26 @@ export const searchIcon = (size) => h("span", { class: "sico", html: search(size
 export class Search {
   kind = "search";
 
-  /** A Search over the Project at `root` (a promise of its path). `zone` is the side it was added
-   *  on ("right", "bottom" or "center"), which decides how it slides in. */
-  constructor(root, zone = "center") {
-    this.rootP = root;
+  /** A Search over the Workspace. `zone` is the side it was added on ("right", "bottom" or
+   *  "center"), which decides how it slides in. */
+  constructor(zone = "center") {
     this.q = "";
     this.sel = 0;
+    this.scope = EVERYWHERE;
     this.files = null;
     this.error = null;
     this.input = h("input", { placeholder: "Search files, the History, a Terminal…" });
     this.input.addEventListener("input", () => { this.q = this.input.value; this.sel = 0; this.paint(); });
     this.input.addEventListener("keydown", (e) => this.key(e));
+    this.where = scopePicker(this, () => { this.sel = 0; this.paint(); }, () => this.input.focus());
     this.results = h("div", { class: "res" });
     this.head = h("div", { class: "toolbar head" }, h("span", { class: "grip" }, "⠿"), searchIcon(14), h("b", {}, "Search"), h("div", { class: "spacer" }),
       ...hooks.headButtons(this),
       h("button", { class: "chip", title: "Close (Esc)", onclick: () => closeCard(nodeOfCard(this)) }, "✕"));
     this.el = h("div", { class: "card search" }, this.head,
-      h("div", { class: `searchview z-${zone}` }, h("label", { class: "qrow" }, searchIcon(17), this.input), this.results));
+      h("div", { class: `searchview z-${zone}` }, h("label", { class: "qrow" }, searchIcon(17), this.input, this.where), this.results));
     this.paint();
-    root.then((r) => projectFiles(r)).then((files) => (this.files = files), (e) => (this.error = String(e))).then(() => this.paint());
+    Promise.all([workspaceFiles(), refreshWorkspace()]).then(([files]) => (this.files = files), (e) => (this.error = String(e))).then(() => { this.where.paint(); this.paint(); });
     // Once it's on screen, if whoever added it hasn't focused it already.
     requestAnimationFrame(() => this.input.focus());
   }
@@ -80,11 +141,10 @@ export class Search {
   label() { return "Search"; }
   title() { return "Search"; }
   iconEl() { return searchIcon(12); }
-  root() { return this.rootP; }
   focus() { this.input.focus(); }
 
   paint() {
-    const { all, res } = searchResults({ files: this.files, query: this.q, sel: this.sel, error: this.error, go: (item) => this.pick(item) });
+    const { all, res } = searchResults({ files: this.files, query: this.q, sel: this.sel, scope: this.scope, error: this.error, go: (item) => this.pick(item) });
     this.all = all;
     this.results.replaceWith(res);
     this.results = res;
@@ -96,6 +156,9 @@ export class Search {
       e.preventDefault();
       this.sel = (this.sel + (e.key === "ArrowDown" ? 1 : -1) + this.all.length) % Math.max(1, this.all.length);
       this.paint();
+    } else if (e.key === "Tab" && !e.shiftKey) {
+      e.preventDefault();
+      this.where.openMenu();
     } else if (e.key === "Enter" && this.all[this.sel]) {
       this.pick(this.all[this.sel]);
     } else if (e.key === "Escape") {
@@ -105,8 +168,7 @@ export class Search {
   }
 
   /** Puts what was picked in this Card's place. */
-  async pick(item) {
-    const root = await this.rootP;
-    hooks.replaceWith(nodeOfCard(this), item.view ? { view: item.view, root } : { file: { root, path: item.path } });
+  pick(item) {
+    hooks.replaceWith(nodeOfCard(this), item.view ? { view: item.view } : { file: { root: item.root, path: item.path } });
   }
 }

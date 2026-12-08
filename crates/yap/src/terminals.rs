@@ -1,4 +1,4 @@
-//! The Terminals' Sessions: the Tauri commands that open them in the Project's root, send them
+//! The Terminals' Sessions: the Tauri commands that open them in the Workspace root, send them
 //! input and Prompts, resize them, and report what runs in them and their Agent's state.
 
 use std::collections::HashMap;
@@ -35,7 +35,7 @@ impl Sessions {
     }
 }
 
-/// How each Session is started: in the Project's root, with the shell integration and yap's
+/// How each Session is started: in the Workspace root, with the shell integration and yap's
 /// plugin when they're there.
 pub(crate) struct Launch {
     pub(crate) integration: Option<ShellIntegration>,
@@ -79,7 +79,7 @@ impl From<&Overview> for OverviewInfo {
     }
 }
 
-/// Opens a Session running the user's login shell in the Project's root, in a grid of `rows` by
+/// Opens a Session running the user's login shell in the Workspace root, in a grid of `rows` by
 /// `cols`, and returns its id. With `run`, the shell runs that command line at its first prompt;
 /// with `prompt`, it starts the default Agent with that Prompt. Output goes to `output` as raw
 /// bytes, each new overview to `overview`, and `ended` gets the exit code (or `null`) once the Program
@@ -98,7 +98,7 @@ pub(crate) async fn open_session(
     ended: Channel<Option<u32>>,
 ) -> Result<u32, String> {
     let id = sessions.next_id.fetch_add(1, Ordering::Relaxed);
-    let program = window.launch.program(window.project.root(), id);
+    let program = window.launch.program(window.workspace.root(), id);
     let session = Session::start(
         &program,
         Size { rows, cols },
@@ -230,16 +230,16 @@ pub(crate) fn resize_session(sessions: State<'_, Arc<Sessions>>, id: u32, rows: 
     sessions.get(id)?.resize(Size { rows, cols }).map_err(|e| e.to_string())
 }
 
-/// For each of `paths`, as Session `id` printed them, its path in the Project if it names a file
-/// there, else `None`. Relative paths resolve against the Session's own Working directory (ADR
-/// 0004). The page uses it to turn paths in the terminal into links.
+/// For each of `paths`, as Session `id` printed them, the file it names in the Workspace, as the
+/// root of its Place and its path in it, else `None`. Relative paths resolve against the Session's
+/// own Working directory (ADR 0004). The page uses it to turn paths in the terminal into links.
 #[tauri::command]
 pub(crate) async fn locate_paths(
     sessions: State<'_, Arc<Sessions>>,
     window: State<'_, Window>,
     id: u32,
     paths: Vec<String>,
-) -> Result<Vec<Option<String>>, String> {
+) -> Result<Vec<Option<(PathBuf, String)>>, String> {
     let dir = sessions.get(id)?.working_dir().ok_or("can't tell which folder the Session is in")?;
-    Ok(paths.iter().map(|printed| window.project.locate(printed, &dir)).collect())
+    Ok(paths.iter().map(|printed| window.workspace.locate(printed, &dir)).collect())
 }

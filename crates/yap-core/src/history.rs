@@ -1,7 +1,7 @@
-//! A Project's History: its commits, newest first, the files each one changed, and the
+//! A Place's History: its commits, newest first, the files each one changed, and the
 //! uncommitted Changes on top of them, read from git.
 
-use crate::project::{Change, Project, ProjectError, git, relative, split_nul};
+use crate::place::{Change, Place, PlaceError, git, relative, split_nul};
 
 /// How many commits a History lists at most: enough to scroll back through a long session's work,
 /// few enough that git answers at once on a large repository.
@@ -12,7 +12,7 @@ const FIELD: char = '\u{1f}';
 /// Separates commits in what `git log` prints (ASCII record separator).
 const RECORD: char = '\u{1e}';
 
-/// One commit of a Project.
+/// One commit of a Place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Commit {
     /// The full hash, which names the commit in every other call.
@@ -42,27 +42,30 @@ pub struct CommitFile {
     pub lines: Option<(u32, u32)>,
 }
 
-impl Project {
+impl Place {
     /// The full hash of the commit `name` names (a hash, abbreviated or not, a branch, a tag).
-    pub fn commit(&self, name: &str) -> Result<String, ProjectError> {
+    pub fn commit(&self, name: &str) -> Result<String, PlaceError> {
         // `--end-of-options` stops a name starting with `-` from being read as an option.
         let revision = format!("{name}^{{commit}}");
         let hash = git(self.root(), &["rev-parse", "--verify", "--quiet", "--end-of-options", &revision])
-            .map_err(|_| ProjectError::NotACommit(name.to_owned()))?;
+            .map_err(|_| PlaceError::NotACommit(name.to_owned()))?;
         Ok(String::from_utf8_lossy(&hash).trim().to_owned())
     }
 
-    /// The Project's commits, newest first, at most `MAX_COMMITS`. With `path`, only the commits
+    /// The Place's commits, newest first, at most `MAX_COMMITS`. With `path`, only the commits
     /// that changed that file. Empty outside git, and in a repository with no commit yet.
-    pub fn log(&self, path: Option<&str>) -> Result<Vec<Commit>, ProjectError> {
+    pub fn log(&self, path: Option<&str>) -> Result<Vec<Commit>, PlaceError> {
         if !self.in_git() || !self.has_commits() {
             return Ok(Vec::new());
         }
         let format = format!("--format=%H{FIELD}%h{FIELD}%an{FIELD}%aI{FIELD}%P{FIELD}%D{FIELD}%s{FIELD}%b{RECORD}");
         let limit = format!("--max-count={MAX_COMMITS}");
         let mut args = vec!["log", format.as_str(), limit.as_str(), "--"];
-        if let Some(path) = path {
-            args.push(relative(path)?);
+        match path {
+            Some(path) => args.push(relative(path)?),
+            // Below its checkout's top, the History is that folder's.
+            None if self.below_top() => args.push("."),
+            None => {}
         }
         let printed = git(self.root(), &args)?;
         Ok(String::from_utf8_lossy(&printed).split(RECORD).filter_map(parse_commit).collect())
@@ -70,7 +73,7 @@ impl Project {
 
     /// The files commit `hash` changed, compared with the commit before it (its first parent, for a
     /// merge). A first commit added every file it holds.
-    pub fn commit_files(&self, hash: &str) -> Result<Vec<CommitFile>, ProjectError> {
+    pub fn commit_files(&self, hash: &str) -> Result<Vec<CommitFile>, PlaceError> {
         let hash = commit_hash(hash)?;
         let parent = format!("{hash}^");
         let has_parent =
@@ -79,7 +82,7 @@ impl Project {
         // parent, as `git log --first-parent` would show it.
         let trees: Vec<&str> = if has_parent { vec![parent.as_str(), hash] } else { vec!["--root", hash] };
         let tree_diff = |format: &str| {
-            let mut args = vec!["diff-tree", "-r", "-z", "--no-renames", "--no-commit-id", format];
+            let mut args = vec!["diff-tree", "-r", "-z", "--no-renames", "--no-commit-id", "--relative", format];
             args.extend_from_slice(&trees);
             git(self.root(), &args)
         };
@@ -90,14 +93,14 @@ impl Project {
 
     /// The uncommitted Changes, as files with their lines added and removed since the last commit.
     /// Empty outside git, or when nothing changed.
-    pub fn uncommitted(&self) -> Result<Vec<CommitFile>, ProjectError> {
+    pub fn uncommitted(&self) -> Result<Vec<CommitFile>, PlaceError> {
         if !self.in_git() {
             return Ok(Vec::new());
         }
         let changes = self.changes(&[])?;
         // Tracked files, against HEAD (none without a commit); untracked ones are counted here.
         let counts = if self.has_commits() {
-            git(self.root(), &["diff", "HEAD", "-z", "--no-renames", "--numstat"])?
+            git(self.root(), &["diff", "HEAD", "-z", "--no-renames", "--relative", "--numstat"])?
         } else {
             Vec::new()
         };
@@ -118,16 +121,16 @@ impl Project {
 
     /// The bytes of the file at `path` as commit `hash` left it, or `None` when it wasn't in that
     /// commit.
-    pub fn read_at(&self, hash: &str, path: &str) -> Result<Option<Vec<u8>>, ProjectError> {
+    pub fn read_at(&self, hash: &str, path: &str) -> Result<Option<Vec<u8>>, PlaceError> {
         let (hash, path) = (commit_hash(hash)?, relative(path)?);
-        Ok(git(self.root(), &["show", &format!("{hash}:{path}")]).ok())
+        Ok(git(self.root(), &["show", &format!("{hash}:./{path}")]).ok())
     }
 
     /// The bytes of the file at `path` just before commit `hash`, or `None` when it wasn't there
     /// (it was added, or `hash` is a first commit).
-    pub fn read_before(&self, hash: &str, path: &str) -> Result<Option<Vec<u8>>, ProjectError> {
+    pub fn read_before(&self, hash: &str, path: &str) -> Result<Option<Vec<u8>>, PlaceError> {
         let (hash, path) = (commit_hash(hash)?, relative(path)?);
-        Ok(git(self.root(), &["show", &format!("{hash}^:{path}")]).ok())
+        Ok(git(self.root(), &["show", &format!("{hash}^:./{path}")]).ok())
     }
 
     /// The branch checked out, or the abbreviated commit when none is (a detached HEAD). `None`
@@ -151,12 +154,12 @@ impl Project {
 
 /// `hash` if it can only name a commit: hexadecimal, as git prints it. Anything else (a branch
 /// name, or an option such as `--output=…`) is refused, since it came from the page.
-fn commit_hash(hash: &str) -> Result<&str, ProjectError> {
+fn commit_hash(hash: &str) -> Result<&str, PlaceError> {
     let hex = (4..=64).contains(&hash.len()) && hash.bytes().all(|b| b.is_ascii_hexdigit());
-    if hex { Ok(hash) } else { Err(ProjectError::NotACommit(hash.to_owned())) }
+    if hex { Ok(hash) } else { Err(PlaceError::NotACommit(hash.to_owned())) }
 }
 
-/// One commit from what `git log` printed with the format in `Project::log`.
+/// One commit from what `git log` printed with the format in `Place::log`.
 fn parse_commit(record: &str) -> Option<Commit> {
     let record = record.trim_start_matches('\n');
     let mut fields = record.split(FIELD);

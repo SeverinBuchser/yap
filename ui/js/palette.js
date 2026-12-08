@@ -1,70 +1,75 @@
-// ⌘P: search the Project's files, and the History and Terminals, from the title bar's search
+// ⌘P: search the Workspace's files, and the History and Terminals, from the title bar's search
 // button. What you pick becomes a new tab on the Card used last; a file already open in a Viewer
 // is shown where it is.
 
 import { h } from "./dom.js";
-import { projectFiles } from "./backend.js";
-import { searchResults, searchIcon } from "./search.js";
+import { workspaceFiles } from "./backend.js";
+import { EVERYWHERE, scopePicker, searchResults, searchIcon } from "./search.js";
+import { refreshWorkspace } from "./workspace.js";
+import { closePicker } from "./picker.js";
 
-const P = { open: false, root: null, files: null, q: "", sel: 0, fresh: false, error: null, openView: null };
+/** The search, while it's open: its elements, and what's in it. */
+let P = null;
 
 /** Whether the search is open. */
-export const paletteOpen = () => P.open;
+export const paletteOpen = () => P !== null;
 
-/**
- * Opens the search over the Project at `root` (a promise of its path). `open(what)` opens what was
- * picked: `{ file }` or `{ view, root }`, the view being "history" or "terminal".
- */
-export async function openPalette(root, openView) {
-  Object.assign(P, { open: true, root: null, files: null, q: "", sel: 0, fresh: true, error: null, openView });
-  draw();
-  try {
-    P.root = await root;
-    P.files = await projectFiles(P.root);
-  } catch (e) {
-    P.error = String(e);
-  }
-  if (P.open) draw();
-}
-
-export function closePalette() {
-  if (!P.open) return;
-  P.open = false;
-  draw();
-}
-
-function draw() {
-  document.getElementById("palette")?.remove();
-  document.getElementById("quickcatch")?.remove();
-  if (!P.open) return;
-  const go = (item) => {
-    if (!P.root) return;
+/** Opens the search over the Workspace. `openPicked(what)` opens what was picked: `{ file }` or
+ *  `{ view }`, the view being "history" or "terminal". */
+export async function openPalette(openPicked) {
+  closePalette();
+  const input = h("input", { placeholder: "Open a file, the History, a Terminal…" });
+  const p = (P = { files: null, sel: 0, all: [], error: null, scope: EVERYWHERE, input, res: h("div", { class: "res" }) });
+  p.go = (item) => {
     closePalette();
-    P.openView(item.view ? { view: item.view, root: P.root } : { file: { root: P.root, path: item.path } });
+    openPicked(item.view ? { view: item.view } : { file: { root: item.root, path: item.path } });
   };
-  const { all, res } = searchResults({ files: P.files, query: P.q, sel: P.sel, go, error: P.error });
-  const input = h("input", { placeholder: "Open a file, the History, a Terminal…", value: P.q });
-  input.addEventListener("input", () => { P.q = input.value; P.sel = 0; draw(); });
+  const where = scopePicker(p, () => { p.sel = 0; paint(p); }, () => input.focus());
+  input.addEventListener("input", () => { p.sel = 0; paint(p); });
   input.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      P.sel = (P.sel + (e.key === "ArrowDown" ? 1 : -1) + all.length) % Math.max(1, all.length);
-      draw();
+      p.sel = (p.sel + (e.key === "ArrowDown" ? 1 : -1) + p.all.length) % Math.max(1, p.all.length);
+      paint(p);
     }
-    if (e.key === "Enter" && all[P.sel]) go(all[P.sel]);
+    if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); where.openMenu(); }
+    if (e.key === "Enter" && p.all[p.sel]) p.go(p.all[p.sel]);
     if (e.key === "Escape") { e.stopPropagation(); closePalette(); }
   });
   const foot = h("div", { class: "foot" }, h("span", {}, "⏎ open as a tab"));
-  const pal = h("div", { id: "palette", class: "palette" + (P.fresh ? " opening" : "") }, h("label", { class: "qrow" }, searchIcon(17), input), res, foot);
-  P.fresh = false;
-  document.body.append(h("div", { id: "quickcatch", onmousedown: closePalette }), pal);
+  p.el = h("div", { id: "palette", class: "palette opening" }, h("label", { class: "qrow" }, searchIcon(17), input, where), p.res, foot);
+  p.behind = h("div", { id: "quickcatch", onmousedown: closePalette });
+  document.body.append(p.behind, p.el);
   // Drop it from the title bar's search button, lined up with its right edge.
   const r = document.querySelector("#titlebar .barsearch")?.getBoundingClientRect();
   if (r?.width) {
     const w = Math.min(440, innerWidth - 20);
-    Object.assign(pal.style, { top: r.top - 2 + "px", width: w + "px", left: Math.max(10, r.right - w) + "px" });
+    Object.assign(p.el.style, { top: r.top - 2 + "px", width: w + "px", left: Math.max(10, r.right - w) + "px" });
   }
-  res.querySelector(".it.on")?.scrollIntoView({ block: "nearest" });
+  paint(p);
   input.focus();
-  input.setSelectionRange(P.q.length, P.q.length);
+  try {
+    [p.files] = await Promise.all([workspaceFiles(), refreshWorkspace()]);
+  } catch (e) {
+    p.error = String(e);
+  }
+  where.paint();
+  paint(p);
+}
+
+export function closePalette() {
+  if (!P) return;
+  closePicker();
+  P.el.remove();
+  P.behind.remove();
+  P = null;
+}
+
+function paint(p) {
+  if (p !== P) return;
+  const { all, res } = searchResults({ files: p.files, query: p.input.value, sel: p.sel, scope: p.scope, go: p.go, error: p.error });
+  p.all = all;
+  p.res.replaceWith(res);
+  p.res = res;
+  res.querySelector(".it.on")?.scrollIntoView({ block: "nearest" });
 }

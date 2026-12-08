@@ -141,15 +141,15 @@ export function markdown(src, changed = null) {
   return out.join("\n");
 }
 
-/** Where a link or image in the Markdown file at `from` points: `{ path }` for a file in the same
- *  Project, `{ url }` for anything else. */
+/** Where a link or image in the Markdown file at `from` points: `{ path }` for a file, from the
+ *  root of the same Place (it may lead out of it), `{ url }` for anything else. */
 export function linkTarget(from, href) {
   if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("//")) return { url: href };
   if (href.startsWith("#")) return { anchor: href.slice(1) };
   const parts = (href.startsWith("/") ? href.slice(1) : `${dir(from)}/${href}`).split("#")[0].split("/");
   const path = [];
   for (const part of parts) {
-    if (part === "..") path.pop();
+    if (part === ".." && path.length && path.at(-1) !== "..") path.pop();
     else if (part && part !== ".") path.push(decodeURIComponent(part));
   }
   return { path: path.join("/") };

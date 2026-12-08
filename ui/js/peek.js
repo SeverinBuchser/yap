@@ -5,6 +5,7 @@ import { h, base } from "./dom.js";
 import { readFile } from "./backend.js";
 import { kindOf, icon, modesFor, defaultMode, visualView, codeView, diffView } from "./render.js";
 import { openFile } from "./viewer.js";
+import { badgeEls } from "./workspace.js";
 import { viewSwitch } from "./icons.js";
 
 const P = { el: null, file: null, pinned: false, timer: 0, hide: 0, urls: [] };
@@ -54,7 +55,7 @@ export async function showPeek(file, at, pin) {
   hidePeek();
   const W = Math.min(520, innerWidth - 16), H = Math.min(340, innerHeight * 0.55);
   const below = at.y + 16 + H < innerHeight;
-  const bar = h("div", { class: "toolbar" }, icon(kindOf(file.path)), h("b", {}, base(file.path)));
+  const bar = h("div", { class: "toolbar" }, icon(kindOf(file.path)), h("b", {}, base(file.path)), badgeEls(file.root));
   const body = h("div", { class: "grow" }, h("div", { class: "none" }, "Loading…"));
   const card = h("div", { class: "peek" + (pin ? " pinned" : ""), style: `left:${Math.max(8, Math.min(at.x - 20, innerWidth - W - 8))}px; top:${below ? at.y + 14 : Math.max(8, at.y - H - 14)}px` },
     bar, body,
@@ -76,7 +77,7 @@ export async function showPeek(file, at, pin) {
     P.urls.forEach((u) => URL.revokeObjectURL(u));
     P.urls = [];
     const modes = modesFor(data);
-    bar.replaceChildren(icon(kindOf(file.path)), h("b", {}, base(file.path)), h("div", { class: "spacer" }),
+    bar.replaceChildren(icon(kindOf(file.path)), h("b", {}, base(file.path)), badgeEls(file.root), h("div", { class: "spacer" }),
       modes.length > 1 ? viewSwitch(modes, mode, (k) => { mode = k; paint(); }) : "",
       h("button", { class: "chip", title: "Open as a Card (Space)", onclick: expandPeek }, "⤢"));
     body.replaceChildren(mode === "visual" ? visualView(data, P.urls) : mode === "diff" ? diffView(data) : codeView(data));

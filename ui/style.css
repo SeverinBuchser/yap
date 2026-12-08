@@ -62,6 +62,9 @@ body.resizing-y { cursor: row-resize; user-select: none; }
 .card > .head { cursor: grab; user-select: none; }
 .grip { color: var(--muted); font-size: 12px; margin-right: -4px; }
 .p { color: var(--purple); font-family: var(--mono); }
+/* A Badge: where a file is from. */
+.place { flex: none; font: 11px var(--mono); color: var(--pink); white-space: nowrap; }
+[hidden] { display: none !important; }
 .icon { width: 16px; text-align: center; font-size: 11px; flex: none; }
 .crumbs { font: 12px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 1; }
 .crumbs b { color: var(--fg); font-weight: normal; }
@@ -117,6 +120,10 @@ body.resizing-y { cursor: row-resize; user-select: none; }
 .barmenu .mi { display: flex; align-items: center; gap: 6px; text-align: left; padding: 6px 10px; border-radius: 6px; font-size: 12.5px; }
 .barmenu .mi:hover { background: #ffffff12; }
 .barmenu .mi.on { color: var(--purple); }
+.barmenu .mi.sel { background: #ffffff12; }
+.pickmenu { overflow: auto; }
+.chip.pick { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0 6px; }
+.chip.pick .d { color: var(--muted); }
 
 /* An Agent's state, as a dot: on a Terminal's head and tab, the Target, and the title bar (#7). */
 .dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }

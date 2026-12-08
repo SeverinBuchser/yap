@@ -20,13 +20,13 @@ const LAUNCH_TIMEOUT: Duration = Duration::from_secs(15);
 const LAUNCH_POLL: Duration = Duration::from_millis(250);
 
 const USAGE: &str = "usage: yap                      start yap in your home folder
-       yap <folder>             start yap with that Project, or bring its window to the front
+       yap <folder>             start yap with that Workspace, or bring its window to the front
        yap open <path> [--wait [--message <text>]]
-                                show a file as a Viewer, or a folder as yap's Project
+                                show a file as a Viewer, or a folder as yap's Workspace
        yap history [<path>] [--commit <sha>] [--wait [--message <text>]]
                                 show the History, narrowed to a file, with a commit selected
        yap terminal [--run <command>]
-                                open a Terminal in the Project's root, running the command
+                                open a Terminal in the Workspace root, running the command
        yap agent-help           print the guide for Agents (the yap skill)
        yap help                 print this
        yap --version            print the version
@@ -131,7 +131,7 @@ fn send(request: Request) -> i32 {
         }
         Request::History { path, commit, wait } => {
             let path = path.map(|p| server::absolute(&p, &here));
-            let mut body = serde_json::json!({});
+            let mut body = serde_json::json!({ "dir": text(&here) });
             if let Some(path) = &path {
                 body["path"] = text(path).into();
             }
@@ -142,14 +142,14 @@ fn send(request: Request) -> i32 {
         }
         Request::Terminal { run } => ("/terminal", serde_json::json!({ "run": run }), None),
     };
-    // An app started for this command opens the Project the command is about.
-    let project = match near {
+    // An app started for this command opens the Workspace the command is about.
+    let workspace = match near {
         Some(path) if path.is_dir() => path,
         Some(path) => path.parent().map_or_else(|| here.clone(), Path::to_path_buf),
         None => here,
     };
     let port = port();
-    let mut stream = match connect(port, &project) {
+    let mut stream = match connect(port, &workspace) {
         Ok(stream) => stream,
         Err(e) => return fail(&e),
     };
@@ -184,13 +184,13 @@ pub(crate) fn port() -> u16 {
     std::env::var("YAP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(server::PORT)
 }
 
-/// Connects to the running app, or starts it with `project` and waits for it to listen.
-fn connect(port: u16, project: &Path) -> Result<TcpStream, String> {
+/// Connects to the running app, or starts it with `workspace` and waits for it to listen.
+fn connect(port: u16, workspace: &Path) -> Result<TcpStream, String> {
     let addr = ("127.0.0.1", port);
     if let Ok(stream) = TcpStream::connect(addr) {
         return Ok(stream);
     }
-    launch(project).map_err(|e| format!("can't start the yap app: {e}"))?;
+    launch(workspace).map_err(|e| format!("can't start the yap app: {e}"))?;
     let deadline = Instant::now() + LAUNCH_TIMEOUT;
     while Instant::now() < deadline {
         std::thread::sleep(LAUNCH_POLL);
@@ -201,19 +201,19 @@ fn connect(port: u16, project: &Path) -> Result<TcpStream, String> {
     Err(format!("the yap app didn't start listening on port {port}"))
 }
 
-/// Starts the app this binary belongs to with `project`: its macOS bundle through `open`, else the
+/// Starts the app this binary belongs to with `workspace`: its macOS bundle through `open`, else the
 /// binary itself.
-fn launch(project: &Path) -> std::io::Result<()> {
+fn launch(workspace: &Path) -> std::io::Result<()> {
     // Resolves a symlink such as `~/.local/bin/yap`.
     let exe = std::fs::canonicalize(std::env::current_exe()?)?;
-    let project = project.as_os_str();
+    let workspace = workspace.as_os_str();
     match exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")) {
         Some(bundle) if cfg!(target_os = "macos") => {
-            Command::new("open").arg(bundle).arg("--args").arg(crate::PROJECT_FLAG).arg(project).status().map(drop)
+            Command::new("open").arg(bundle).arg("--args").arg(crate::WORKSPACE_FLAG).arg(workspace).status().map(drop)
         }
         _ => Command::new(exe)
-            .arg(crate::PROJECT_FLAG)
-            .arg(project)
+            .arg(crate::WORKSPACE_FLAG)
+            .arg(workspace)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

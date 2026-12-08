@@ -1,20 +1,23 @@
-// What the page asks the app for: the window's Project, the files in it, and its History; Prompts
+// What the page asks the app for: the window's Workspace, the files in it, and its History; Prompts
 // and Replies for Agents; and what the CLI asks the window to show. The core checks every path;
-// the page only names files by their Project root and their path inside it.
+// the page only names files by the root of their Place and their path inside it.
 
 const { invoke, Channel } = window.__TAURI__.core;
 
-let project = null;
-/** The window's Project (ADR 0004), read once: `{ root, agent }`, `agent` being the one a Prompt
- *  starts at a shell's prompt. */
-export const windowProject = () => (project ??= invoke("window_project"));
+/** The window's Workspace, as `W` in workspace.js holds it. */
+export const windowWorkspace = () => invoke("window_workspace");
 
-/** The root of the window's Project. */
-export const projectRoot = () => windowProject().then((p) => p.root);
+/** Which of `paths`, as Session `id` printed them, name files in the Workspace: for each,
+ *  `{ root, path }`, or null. */
+export const locatePaths = (id, paths) => invoke("locate_paths", { id, paths }).then((found) => found.map((f) => f && { root: f[0], path: f[1] }));
 
-/** Which of `paths`, as Session `id` printed them, name files in the Project: for each, its path
- *  there, or null. */
-export const locatePaths = (id, paths) => invoke("locate_paths", { id, paths });
+/** The file at `path`, seen from the Place at `root`, as `{ root, path }`: in the Place it belongs
+ *  to, which may be another one. Fails for a file outside the Workspace. */
+export const resolveFile = (root, path) => invoke("resolve_file", { root, path }).then((f) => ({ root: f[0], path: f[1] }));
+
+/** The path of each of `files` (`[{ root, path }]`) as an Agent can open it: the one in Session
+ *  `session`, or, with `fresh`, one in a new Terminal. */
+export const referencePaths = (files, { session = null, fresh = false } = {}) => (files.length ? invoke("reference_paths", { session, fresh, files }) : Promise.resolve([]));
 
 /** What runs in Session `id`: `{ kind, name }`, kind being "prompt" (a shell at its prompt),
  *  "shell" (one without integration), "agent" or "program"; or null. */
@@ -40,8 +43,8 @@ export const closeWait = (id) => invoke("close_wait", { id });
 /** Shows a system notification. */
 export const notify = (title, body) => invoke("notify", { title, body }).catch((e) => console.error("yap:", e));
 
-/** Calls `onRequest(request)` with each Card the CLI asks for: `{ kind: "file", path, wait }`,
- *  `{ kind: "history", path, commit, wait }` or `{ kind: "terminal", run }`, `wait` being
+/** Calls `onRequest(request)` with each Card the CLI asks for: `{ kind: "file", root, path, wait }`,
+ *  `{ kind: "history", root, path, commit, wait }` or `{ kind: "terminal", run }`, `wait` being
  *  `{ id, terminal, message }` or null. */
 export function listenRemote(onRequest) {
   const requests = new Channel();
@@ -49,10 +52,10 @@ export function listenRemote(onRequest) {
   invoke("listen_remote", { requests }).catch((e) => console.error("yap: can't hear the CLI:", e));
 }
 
-/** Every file in the Project at `root`: `[{ path, change }]`. */
-export const projectFiles = (root) => invoke("project_files", { root });
+/** Every file in the Workspace: `[{ root, path, change }]`. */
+export const workspaceFiles = () => invoke("workspace_files");
 
-/** A file of a Project as Viewers show it. */
+/** A file as Viewers show it. */
 export class FileData {
   constructor(root, path, bytes, original, change) {
     Object.assign(this, { root, path, bytes, original, change });
@@ -74,7 +77,7 @@ export class FileData {
   }
 }
 
-/** Reads the file at `path` in the Project at `root`, with its Change and, when it has one, its
+/** Reads the file at `path` in the Place at `root`, with its Change and, when it has one, its
  *  last committed version. */
 export async function readFile(root, path) {
   const [bytes, change] = await Promise.all([
@@ -91,7 +94,7 @@ const listeners = new Map();
 let changes = null;
 const key = (root, path) => `${root}\n${path}`;
 
-/** Calls `onChange` whenever the file at `path` in the Project at `root` changes on disk. Returns
+/** Calls `onChange` whenever the file at `path` in the Place at `root` changes on disk. Returns
  *  a function that stops it. */
 export function watchFile(root, path, onChange) {
   if (!changes) {
@@ -110,9 +113,9 @@ export function watchFile(root, path, onChange) {
   };
 }
 
-/** The commits of the Project at `root`, newest first: `[{ hash, short, author, date, subject,
+/** The commits of the Place at `root`, newest first: `[{ hash, short, author, date, subject,
  *  body, refs, root }]`. With `path`, only those that changed it. */
-export const projectLog = (root, path = null) => invoke("project_log", { root, path });
+export const historyLog = (root, path = null) => invoke("history_log", { root, path });
 
 /** The files commit `hash` changed: `[{ path, change, lines: [added, removed] | null }]`. */
 export const commitFiles = (root, hash) => invoke("commit_files", { root, hash });
@@ -120,8 +123,8 @@ export const commitFiles = (root, hash) => invoke("commit_files", { root, hash }
 /** The uncommitted Changes, as `commitFiles` gives a commit's. */
 export const uncommittedFiles = (root) => invoke("uncommitted_files", { root });
 
-/** The branch checked out in the Project at `root`, or null. */
-export const projectBranch = (root) => invoke("project_branch", { root });
+/** The branch checked out in the Place at `root`, or null. */
+export const historyBranch = (root) => invoke("history_branch", { root });
 
 /** The file at `path` before and after commit `hash`, as Viewers' views take it: `{ path, text,
  *  originalText, binary, change }`. */

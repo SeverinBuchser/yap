@@ -1,9 +1,9 @@
 // A Terminal: a Card with xterm.js running one Session, named after what runs in its foreground,
 // with its Agent's state as a dot, the Prompts queued for it as a badge, and the file paths in its
-// output as links to the files of the Project.
+// output as links to the files of the Workspace.
 
 import { h, base } from "./dom.js";
-import { locatePaths, projectRoot, sessionRunning, cancelQueue } from "./backend.js";
+import { locatePaths, sessionRunning, cancelQueue } from "./backend.js";
 import { startDrag } from "./layout.js";
 import { TERMINAL, iconOf } from "./icons.js";
 
@@ -37,7 +37,7 @@ export const stateDot = (state, title = state) => (state ? h("span", { class: `d
  * and `dragStart()`, where a link is `{ root, path }`; `ended(card)` once its Program exits,
  * `canClose(card)`, `renamed(card)` when its name or title changes, `used(card)` when you use it, and `overview(card, before)` when
  * its Agent state or queue changes. `headExtras(card)` gives the buttons for the Card's top bar.
- * Its shell starts in the Project's root, running `run` or starting the default Agent with
+ * Its shell starts in the Workspace root, running `run` or starting the default Agent with
  * `prompt` when given.
  */
 export function createTerminal(hooks, headExtras, { run = null, prompt = null } = {}) {
@@ -86,7 +86,6 @@ export function createTerminal(hooks, headExtras, { run = null, prompt = null } 
     iconEl: () => iconOf(TERMINAL),
     /** What its tab shows after the name: the Agent's dot, and the Prompts queued. */
     badges: () => [stateDot(card.overview.state, stateTitle(card)), card.overview.queued ? h("button", { class: "badge queued", title: queuedTitle, onclick: cancel }, `${card.overview.queued} queued`) : ""],
-    root: projectRoot,
     dispose() {
       clearInterval(poll);
       if (card.id !== null) invoke("close_session", { id: card.id }).catch(() => {});
@@ -210,8 +209,8 @@ function linkPaths(term, screen, hooks, sessionId) {
     const missing = [...new Set(printed)].filter((p) => !(known.get(p)?.at > now - LINK_TTL));
     if (missing.length) {
       try {
-        const [root, found] = await Promise.all([projectRoot(), locatePaths(sessionId(), missing)]);
-        missing.forEach((p, i) => known.set(p, { at: now, file: found[i] ? { root, path: found[i] } : null }));
+        const found = await locatePaths(sessionId(), missing);
+        missing.forEach((p, i) => known.set(p, { at: now, file: found[i] }));
       } catch {
         return printed.map(() => null);
       }

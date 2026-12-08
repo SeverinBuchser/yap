@@ -1,15 +1,16 @@
-// A Viewer: a Card showing one file of a Project, in its modes (rendered, source, Change), with
+// A Viewer: a Card showing one file of the Workspace, in its modes (rendered, source, Change), with
 // its own history, a prompt bar, and a reload whenever the file changes on disk.
 
 import { h, esc, base, dir, toast } from "./dom.js";
-import { readFile, watchFile } from "./backend.js";
+import { readFile, resolveFile, watchFile } from "./backend.js";
 import { kindOf, icon, modesFor, defaultMode, visualView, codeView, diffView, changeStats, linkTarget, imageUrl } from "./render.js";
 import { addCard, closeCard, focusedViewer, nodeOfCard, touch, refresh } from "./layout.js";
 import { viewSwitch } from "./icons.js";
+import { badgeText, badgeEls } from "./workspace.js";
 import { promptBar, offerReference, waitBadge, endWaits } from "./promptbar.js";
 
 /** What main.js provides: the buttons for a Card's top bar (`headButtons(card)`), and
- *  `replaceWith(node, what)`, which puts a new Card for `what` (`{ file }` or `{ view, root }`) in
+ *  `replaceWith(node, what)`, which puts a new Card for `what` (`{ file }` or `{ view }`) in
  *  node's place. */
 export const hooks = { headButtons: () => [], replaceWith: () => {} };
 
@@ -43,10 +44,6 @@ export class Viewer {
   closable() {
     return true;
   }
-  /** The root of the Project the file is in. */
-  root() {
-    return Promise.resolve(this.file.root);
-  }
 
   /** The keys a Viewer takes while it's the Card used last: Esc closes it, Tab shows the next
    *  mode, ← and → go through its history. Returns whether it took `e`. */
@@ -58,10 +55,10 @@ export class Viewer {
     return true;
   }
   label() {
-    return base(this.file.path);
+    return base(this.file.path) + badgeText(this.file.root);
   }
   title() {
-    return this.file.path;
+    return this.file.path + badgeText(this.file.root);
   }
   iconEl() {
     return icon(kindOf(this.file.path));
@@ -163,13 +160,13 @@ export class Viewer {
     this.head.replaceChildren(
       h("button", { class: "nav", title: "Back (←)", disabled: this.hi <= 0, onclick: () => this.nav(-1) }, "‹"),
       h("button", { class: "nav", title: "Forward (→)", disabled: this.hi >= this.hist.length - 1, onclick: () => this.nav(1) }, "›"),
-      icon(kind), crumbs, stat, h("div", { class: "spacer" }),
+      icon(kind), crumbs, badgeEls(f.root), stat, h("div", { class: "spacer" }),
       modes.length > 1 ? viewSwitch(modes, mode, (k) => this.setMode(k)) : "",
       ...hooks.headButtons(this),
       h("button", { class: "chip", title: "Close (Esc)", onclick: () => closeCard(nodeOfCard(this)) }, "✕"));
   }
 
-  /** Links in rendered Markdown: a file of the Project opens here (⌘ for a new Viewer), anything
+  /** Links in rendered Markdown: a file of the Workspace opens here (⌘ for a new Viewer), anything
    *  else isn't followed, so the window never navigates away. */
   followLink(e) {
     const a = e.target.closest("a[data-href]");
@@ -179,8 +176,10 @@ export class Viewer {
     if (target.anchor) {
       const id = target.anchor.toLowerCase();
       [...this.body.querySelectorAll("h1, h2, h3, h4, h5, h6")].find((x) => x.textContent.toLowerCase().replace(/[^\w]+/g, "-").replace(/^-|-$/g, "") === id)?.scrollIntoView();
-    } else if (target.path) openFile({ root: this.file.root, path: target.path }, { into: e.metaKey ? null : nodeOfCard(this), newCard: e.metaKey });
-    else toast("Links to the web don't open from yap yet");
+    } else if (target.path) {
+      const into = e.metaKey ? null : nodeOfCard(this), newCard = e.metaKey;
+      resolveFile(this.file.root, target.path).then((file) => openFile(file, { into, newCard }), (err) => toast(String(err)));
+    } else toast("Links to the web don't open from yap yet");
   }
 
   dispose() {
@@ -221,12 +220,12 @@ function growFrom(el, rect) {
   });
 }
 
-/** Images in rendered Markdown: read from the Project, since the page itself can't. */
+/** Images in rendered Markdown: read from the Workspace, since the page itself can't. */
 function loadImages(view, viewer) {
   for (const img of view.querySelectorAll("img[data-src]")) {
     const target = linkTarget(viewer.file.path, img.dataset.src);
     if (!target.path) { img.replaceWith(h("span", { class: "img-alt", title: img.dataset.src }, `[${img.alt || "picture"}]`)); continue; }
-    readFile(viewer.file.root, target.path).then((data) => {
+    resolveFile(viewer.file.root, target.path).then((file) => readFile(file.root, file.path)).then((data) => {
       const url = imageUrl(data.bytes, target.path);
       viewer.urls.push(url);
       img.src = url;

@@ -15,10 +15,10 @@ export const h = (tag, attrs = {}, ...kids) => {
 /** `s` safe to put in HTML, attribute values included. */
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-/** The file name of a Project path. */
+/** The file name of a path. */
 export const base = (path) => path.split("/").pop();
 
-/** The folder part of a Project path, or "" at the root. */
+/** The folder part of a path, or "" at the root. */
 export const dir = (path) => path.split("/").slice(0, -1).join("/");
 
 /** Shows `message` briefly at the top of the window. */

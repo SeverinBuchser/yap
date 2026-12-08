@@ -14,7 +14,8 @@ pub const CLOSED: &str = "the user closed the Card without replying";
 /// Something you added to a Prompt or a Reply: lines of a file, a quote from it, or a commit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reference {
-    /// The file, by its path in the Project.
+    /// The file, as a path the Agent can open; or, with `commit`, the checkout it's in, unless that's
+    /// the Workspace root's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     /// The lines of `path`, as `12` or `12-18`.

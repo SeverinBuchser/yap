@@ -12,7 +12,7 @@ use common::Folder;
 use common::session::{Home, Running, wait_until};
 use yap_core::client::{self, ClientError};
 use yap_core::server::{App, Server, Show, Wait};
-use yap_core::{Program, Project, Reference, Reply, ReplyWait, Waits};
+use yap_core::{Program, Reference, Reply, ReplyWait, Waits, Workspace};
 
 #[derive(Default)]
 struct Shown {
@@ -22,15 +22,15 @@ struct Shown {
 }
 
 struct FakeApp {
-    project: Project,
+    workspace: Arc<Workspace>,
     shown: Mutex<Shown>,
     /// The Session standing in for Terminal 7.
     terminal: Option<Arc<Running>>,
 }
 
 impl App for FakeApp {
-    fn project(&self) -> Project {
-        self.project.clone()
+    fn workspace(&self) -> Arc<Workspace> {
+        Arc::clone(&self.workspace)
     }
 
     fn show(&self, card: Show, wait: Option<Wait>) {
@@ -52,7 +52,7 @@ struct Endpoint {
     port: u16,
     app: Arc<FakeApp>,
     waits: Arc<Waits>,
-    project: Folder,
+    folder: Folder,
 }
 
 fn start() -> Endpoint {
@@ -60,14 +60,18 @@ fn start() -> Endpoint {
 }
 
 fn start_with(terminal: Option<Arc<Running>>) -> Endpoint {
-    let project = Folder::repo(&[("src/auth.rs", "fn login() {}\n"), ("README.md", "# hi\n")]);
+    let folder = Folder::repo(&[("src/auth.rs", "fn login() {}\n"), ("README.md", "# hi\n")]);
     let server = Server::bind(0).unwrap();
     let port = server.port();
-    let app = Arc::new(FakeApp { project: Project::find(project.path()).unwrap(), shown: Mutex::default(), terminal });
+    let app = Arc::new(FakeApp {
+        workspace: Arc::new(Workspace::of_folder(folder.path()).unwrap()),
+        shown: Mutex::default(),
+        terminal,
+    });
     let waits = Arc::new(Waits::new());
     let (a, w) = (Arc::clone(&app), Arc::clone(&waits));
     std::thread::spawn(move || server.serve(a, w));
-    Endpoint { port, app, waits, project }
+    Endpoint { port, app, waits, folder }
 }
 
 impl Endpoint {
@@ -86,7 +90,7 @@ impl Endpoint {
     }
 
     fn file(&self, path: &str) -> String {
-        self.project.path().join(path).to_string_lossy().into_owned()
+        self.folder.path().join(path).to_string_lossy().into_owned()
     }
 
     fn cards(&self) -> Vec<(Show, Option<Wait>)> {
@@ -138,17 +142,20 @@ fn a_request_that_isnt_json_is_refused() {
 }
 
 #[test]
-fn opening_a_file_of_the_project_shows_it_as_a_viewer() {
+fn opening_a_file_of_the_workspace_shows_it_as_a_viewer() {
     let endpoint = start();
 
     let printed = endpoint.post("/open", serde_json::json!({ "path": endpoint.file("src/auth.rs") })).unwrap();
 
     assert_eq!(printed, "");
-    assert_eq!(endpoint.cards(), vec![(Show::File { path: "src/auth.rs".into() }, None)]);
+    assert_eq!(
+        endpoint.cards(),
+        vec![(Show::File { root: endpoint.folder.path().into(), path: "src/auth.rs".into() }, None)]
+    );
 }
 
 #[test]
-fn opening_a_file_outside_the_project_is_refused() {
+fn opening_a_file_outside_the_workspace_is_refused() {
     let endpoint = start();
     let elsewhere = Folder::new();
     elsewhere.write("notes.md", "hi");
@@ -156,7 +163,7 @@ fn opening_a_file_outside_the_project_is_refused() {
     let result = endpoint.post("/open", serde_json::json!({ "path": elsewhere.path().join("notes.md") }));
 
     let Err(ClientError::Refused(message)) = result else { panic!("{result:?}") };
-    assert!(message.contains("outside the Project"), "{message}");
+    assert!(message.contains("outside the Workspace"), "{message}");
     assert!(endpoint.cards().is_empty());
 }
 
@@ -170,7 +177,7 @@ fn opening_a_file_that_doesnt_exist_is_refused() {
 }
 
 #[test]
-fn opening_the_projects_folder_brings_its_window_forward() {
+fn opening_the_workspaces_folder_brings_its_window_forward() {
     let endpoint = start();
 
     endpoint.post("/open", serde_json::json!({ "path": endpoint.file("src") })).unwrap();
@@ -179,14 +186,14 @@ fn opening_the_projects_folder_brings_its_window_forward() {
 }
 
 #[test]
-fn opening_another_folder_is_refused_while_a_project_is_open() {
+fn opening_another_folder_is_refused_while_a_workspace_is_open() {
     let endpoint = start();
     let other = Folder::new();
 
     let result = endpoint.post("/open", serde_json::json!({ "path": other.path() }));
 
     let Err(ClientError::Refused(message)) = result else { panic!("{result:?}") };
-    assert!(message.contains("another Project"), "{message}");
+    assert!(message.contains("another Workspace"), "{message}");
 }
 
 #[test]
@@ -195,7 +202,7 @@ fn the_history_opens_narrowed_to_a_file_with_a_commit_selected() {
     let head = String::from_utf8(
         std::process::Command::new("git")
             .arg("-C")
-            .arg(endpoint.project.path())
+            .arg(endpoint.folder.path())
             .args(["rev-parse", "HEAD"])
             .output()
             .unwrap()
@@ -207,7 +214,11 @@ fn the_history_opens_narrowed_to_a_file_with_a_commit_selected() {
         .post("/history", serde_json::json!({ "path": endpoint.file("src/auth.rs"), "commit": &head[..7] }))
         .unwrap();
 
-    let expected = Show::History { path: Some("src/auth.rs".into()), commit: Some(head.trim().to_owned()) };
+    let expected = Show::History {
+        root: endpoint.folder.path().into(),
+        path: Some("src/auth.rs".into()),
+        commit: Some(head.trim().to_owned()),
+    };
     assert_eq!(endpoint.cards(), vec![(expected, None)]);
 }
 
@@ -219,6 +230,27 @@ fn the_history_refuses_a_commit_that_doesnt_exist() {
 
     let Err(ClientError::Refused(message)) = result else { panic!("{result:?}") };
     assert!(message.contains("deadbeef isn't a commit"), "{message}");
+}
+
+#[test]
+fn the_history_without_a_path_is_the_checkouts_it_was_asked_from() {
+    let endpoint = start();
+    let worktree = Folder::new();
+    let dir = worktree.path().join("fix");
+    endpoint.folder.git(&["worktree", "add", "-q", dir.to_str().unwrap()]);
+
+    endpoint.post("/history", serde_json::json!({ "dir": dir.join("src") })).unwrap();
+    endpoint.post("/history", serde_json::json!({ "dir": "/" })).unwrap();
+
+    let roots: Vec<_> = endpoint
+        .cards()
+        .into_iter()
+        .map(|(card, _)| match card {
+            Show::History { root, path: None, commit: None } => root,
+            card => panic!("{card:?}"),
+        })
+        .collect();
+    assert_eq!(roots, [dir, endpoint.folder.path().to_path_buf()]);
 }
 
 #[test]
