@@ -46,7 +46,11 @@ _Avoid_: Project, repo (for the Workspace itself)
 
 **Workspace file**:
 A file that lists a Workspace's Folders and holds its settings: yap's own (`.yap-workspace`), or one from Cursor or VS Code (`.code-workspace`). A Workspace doesn't need one.
-_Avoid_: project file, config (that's yap's global settings)
+_Avoid_: project file, config, settings file (that's where yap's Settings are)
+
+**Settings**:
+What you choose for yap in every Workspace. A Workspace file can override any of them.
+_Avoid_: config, preferences, options
 
 **Folder**:
 One of the folders that make up a Workspace, anywhere on disk, in a git repository or not, with the submodules inside it. A file in nested Folders belongs to the innermost. Lowercase, a folder is any folder on disk.
@@ -75,7 +79,7 @@ _Avoid_: Log (that's git's command), timeline
 ## Window
 
 **Card**:
-One thing shown in the window: a Terminal, a Viewer, the History, or a Search.
+One thing shown in the window: a Terminal, a Viewer, the History, a Search, or the Find Card.
 _Avoid_: Pane, panel, tab (a tab is how a Card shows in a Stack)
 
 **Terminal**:
@@ -89,6 +93,10 @@ _Avoid_: Editor (Viewers don't save), preview
 **Search**:
 A Card holding a search field over a Workspace's files and the other Cards it can open (the History, a new Terminal). What you pick replaces it, in the same place. Picking a side of a Card's split button adds one there.
 _Avoid_: Palette (that's ⌘P's search, which opens what you pick elsewhere), finder
+
+**Find**:
+Looking for text: in what one Card shows, or in the files of the Workspace, from a Card of its own (the Find Card).
+_Avoid_: Search (that's a Card, and looks for files by name)
 
 **Split**:
 Cards side by side (a row) or on top of each other (a column). Every Split you make is a level of its own.
