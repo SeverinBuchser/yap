@@ -61,12 +61,14 @@ async function promptText(bar, to) {
   return [...list.map((r, i) => r.say(paths[i])), typed].filter(Boolean).join(" ");
 }
 
-/** Sends what's in `bar` to the Target, through the core, which decides where it goes (#3, #4).
+/** Sends what's in `bar` to the Target, through the core, which decides where it goes (#3, #4), or to
+ *  a new Terminal on the right when there's none.
  *  When nothing was sent, the Prompt and its references stay. */
 async function send(bar) {
   if (!hasPrompt(bar)) return;
   const target = barHooks.target();
-  if (target?.id == null) { toast("No Terminal to send to"); return; }
+  if (!target) { sendToNew(bar, "right"); return; }
+  if (target.id == null) { toast("The Terminal is still starting"); return; }
   let sent;
   try {
     sent = await sendPrompt(target.id, await promptText(bar, { session: target.id }));
@@ -188,7 +190,7 @@ function paintBar(bar) {
   }
   const target = barHooks.target();
   bar.lead.replaceChildren(h("button", { class: "target", title: "The Terminal Prompts go to: click to pick another", onclick: (e) => openTargets(e.currentTarget) },
-    target ? [stateDot(target.overview.state, stateTitle(target)), target.label(), W.name ? h("span", { class: "d" }, ` · ${W.name}`) : ""] : "No Terminal"));
+    target ? [stateDot(target.overview.state, stateTitle(target)), target.label(), W.name ? h("span", { class: "d" }, ` · ${W.name}`) : ""] : "New Terminal"));
   bar.input.placeholder = placeholder(target, card, references.length > 0);
   bar.tail.replaceChildren(
     h("button", { class: "fanbtn", title: "Other ways to send (⌘⏎)", onclick: () => openFan(bar) }, "▾"),
@@ -198,7 +200,8 @@ function paintBar(bar) {
 /** What ⏎ does with the Target, in a few words. */
 function action(target) {
   const running = target?.running;
-  if (!running) return { send: "Send", hint: target ? "Message the Terminal" : "No Terminal to send to" };
+  if (!target) return { hint: `Start ${W.agent} in a new Terminal` };
+  if (!running) return { send: "Send", hint: "Message the Terminal" };
   if (running.kind === "agent") return { send: "Send", hint: `Message ${running.name}` };
   if (running.kind === "prompt") return { send: `Start ${W.agent}`, hint: `Start ${W.agent}` };
   if (running.kind === "program") return { send: "Queue", hint: `Queue for ${W.agent} once ${running.name} ends` };
@@ -230,7 +233,7 @@ function openMenu(anchor, items) {
 function openTargets(anchor) {
   const target = barHooks.target();
   const terminals = barHooks.terminals();
-  if (!terminals.length) { toast("No Terminal to send to"); return; }
+  if (!terminals.length) { toast("No Terminal is open: a Prompt opens one"); return; }
   openMenu(anchor, terminals.map((t) => ({
     label: [stateDot(t.overview.state, stateTitle(t)), t.label(), h("span", { class: "d" }, ` Terminal ${t.id}`)],
     on: t === target,
@@ -238,11 +241,12 @@ function openTargets(anchor) {
   })));
 }
 
-/** The fan: what ⏎ would do, then the Prompt in a new Terminal right or below. */
+/** The fan: what ⏎ would do with the Target, then the Prompt in a new Terminal right or below. */
 function openFan(bar) {
   if (!hasPrompt(bar)) { toast("Type a prompt first"); return; }
+  const target = barHooks.target();
   openMenu(bar.tail, [
-    { label: action(barHooks.target()).send, onpick: () => send(bar) },
+    ...(target ? [{ label: action(target).send, onpick: () => send(bar) }] : []),
     { label: "New Terminal right", onpick: () => sendToNew(bar, "right") },
     { label: "New Terminal below", onpick: () => sendToNew(bar, "bottom") },
   ]);

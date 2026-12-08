@@ -14,7 +14,6 @@ html, body { margin: 0; height: 100%; background: var(--canvas); color: var(--fg
 body { display: flex; flex-direction: column; }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
 .spacer { flex: 1; }
-#error { display: none; color: var(--red); font: 13px var(--mono); padding: 16px; white-space: pre-wrap; }
 
 /* ---------- the title bar: macOS draws its window buttons over the first 80px, at a fixed size, so
    their room doesn't zoom (--zoom, 1 being 100%) ---------- */

@@ -148,7 +148,7 @@ impl Session {
     }
 }
 
-fn running(shared: &Shared) -> Option<Running> {
+pub(super) fn running(shared: &Shared) -> Option<Running> {
     let foreground = shared.foreground_name();
     let (marks, at_prompt, command) = {
         let state = shared.state();
@@ -191,7 +191,7 @@ fn first_word(line: &str) -> Option<String> {
 }
 
 /// `words` as a command line for the Session's shell (POSIX quoting without integration).
-fn command_line(shared: &Shared, words: &[&str]) -> String {
+pub(super) fn command_line(shared: &Shared, words: &[&str]) -> String {
     shared.integrated.as_ref().map_or(Shell::Zsh, |(shell, _)| *shell).command_line(words)
 }
 
@@ -300,6 +300,10 @@ fn send_queued(shared: &Shared) {
             let up = state.agent.is_some() || state.agent_since.is_some_and(|t| t.elapsed() >= AGENT_SETTLE);
             if !up || state.blocked() {
                 return;
+            }
+            // A shell that leaves no marks never runs its command lines: Prompts don't wait for them.
+            if !state.marks {
+                state.queue.retain(|queued| matches!(queued, Queued::Prompt { .. }));
             }
             let mut prompts = Vec::new();
             while let Some(Queued::Prompt { text, .. }) = state.queue.front() {

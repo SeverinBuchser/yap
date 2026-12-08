@@ -88,11 +88,17 @@ pub(crate) fn sh(script: &str) -> Program {
 }
 
 /// A fake `claude`: it says what it was started with, reports each line it reads, and on the line
-/// `report <pairs>` prints an OSC 7501 report with those pairs.
+/// `report <pairs>` prints an OSC 7501 report with those pairs. It lists itself in `claude agents
+/// --json` with the Conversation `first`, or the one the line `conversation <id>` gave it.
 const FAKE_AGENT: &str = r#"#!/bin/sh
+if [ "$1" = agents ]; then cat "$HOME/agents.json"; exit; fi
+case "$*" in *no-such-conversation*) echo "no conversation found"; exit 1 ;; esac
+list() { printf '[{"id": "x"}, {"pid": %s, "sessionId": "%s"}]' $$ "$1" > "$HOME/agents.json"; }
+list first
 printf 'claude started with: %s\n' "$*"
 while IFS= read -r line; do
   case "$line" in
+    "conversation "*) list "${line#conversation }" ;;
     "report "*) printf '\033]7501;%s\007' "${line#report }" ;;
     *) printf 'claude got: %s\n' "$line" ;;
   esac

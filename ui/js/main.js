@@ -4,7 +4,7 @@
 
 import { h, base, toast, notice } from "./dom.js";
 import { createTerminal, stateDot, stateTitle } from "./terminal.js";
-import { L, start, render, refresh, focused, nodeOfCard, closeCard, addCard, replaceCard, leaves, lastUsed, touch } from "./layout.js";
+import { L, start, save, render, refresh, focused, nodeOfCard, closeCard, addCard, replaceCard, leaves, lastUsed, touch } from "./layout.js";
 import { Viewer, openFile, hooks } from "./viewer.js";
 import { barHooks, paintBars, addWait, wireReferences } from "./promptbar.js";
 import { Search } from "./search.js";
@@ -12,11 +12,9 @@ import { History } from "./history.js";
 import { splitButton, closeFan, fanOpen } from "./splitmenu.js";
 import { openPalette, closePalette, paletteOpen } from "./palette.js";
 import { showPeek, peekSoon, peekLeave, hidePeek, expandPeek, peekShown } from "./peek.js";
-import { listenRemote, seenSession, notify, zoom, editSettings } from "./backend.js";
+import { listenRemote, seenSession, notify, zoom, editSettings, savedLayout, saveLayout } from "./backend.js";
 import { W, fontStack, inGit, badgeText, historyPlaces, onWorkspace, refreshWorkspace } from "./workspace.js";
 import { HISTORY, search } from "./icons.js";
-
-const { invoke } = window.__TAURI__.core;
 
 const terminals = () => leaves(L.root).filter((l) => l.card.kind === "terminal").map((l) => l.card);
 
@@ -80,24 +78,21 @@ function showFile(file) {
   return addTab(new Viewer(file)).card;
 }
 
-/** A new Terminal, its shell starting in the Workspace root, running `run` or starting the Agent
- *  with `prompt` when given. Not started yet: `startTerminal` once it's on screen. */
+/** A new Terminal, with what `createTerminal` takes in `opts`. Not started yet: `startTerminal` once it's on screen. */
 const newTerminal = (opts = {}) => createTerminal(terminalHooks, (card) => hooks.headButtons(card), opts);
 
-/** Starts `card`'s Session. Without one, the first Terminal shows why instead of the window. */
-function startTerminal(card, first = false) {
-  return card.start((e) => {
-    if (first) {
-      document.getElementById("stage").style.display = "none";
-      const error = document.getElementById("error");
-      error.style.display = "block";
-      error.textContent = `yap: ${e}`;
-    } else {
-      toast(`Can't start a Terminal: ${e}`);
-      closeCard(nodeOfCard(card));
-    }
-  });
+/** Starts `card`'s Session, and focuses it if `focus`. */
+async function startTerminal(card, focus = true) {
+  await card.start((e) => {
+    notice(`Can't start a Terminal: ${e}`);
+    closeCard(nodeOfCard(card));
+  }, focus);
+  // A Terminal's minimum depends on its font, so it's measured once one is drawn.
+  const min = measured ? null : card.minimum();
+  if (min && nodeOfCard(card)) { measured = true; L.termMin = min; render(); }
 }
+/** Whether `L.termMin` was measured. */
+let measured = false;
 
 /** Opens what was picked in ⌘P's search: `{ file }` or `{ view }`. */
 function openPicked(what) {
@@ -122,6 +117,7 @@ hooks.replaceWith = (node, what) => {
   startTerminal(card);
 };
 L.newViewer = (file) => new Viewer(file);
+L.lastCard = () => new Search();
 
 const terminalHooks = {
   // Hovering a path peeks at it while no Viewer is open; with one, a click opens it there.
@@ -134,14 +130,9 @@ const terminalHooks = {
     else showPeek(file, { x: event.clientX, y: event.clientY }, true);
   },
   dragStart: () => hidePeek(),
-  // A Terminal whose Program exited closes; yap quits with the last one.
-  ended: (card) => {
-    const n = nodeOfCard(card);
-    if (!n) return;
-    if (terminals().length <= 1) invoke("quit");
-    else closeCard(n);
-  },
-  canClose: () => terminals().length > 1,
+  // A Terminal whose Program exited closes.
+  ended: (card) => { const n = nodeOfCard(card); if (n) closeCard(n); },
+  close: (card) => closeCard(nodeOfCard(card)),
   renamed: () => refresh(),
   used: (card) => { if (picked && picked !== card) { picked = null; paintBars(); } },
   overview: (card, before) => {
@@ -188,14 +179,29 @@ addEventListener("focus", () => {
 });
 
 // ---------- the title bar ----------
+/** How long the Layout waits to be saved after a change. */
+const SAVE_DELAY = 300;
+let saveTimer = null, savedLast = null;
+/** Saves the Layout shortly, if it changed. */
+function saveSoon() {
+  saveTimer ??= setTimeout(() => {
+    saveTimer = null;
+    const layout = save(), text = JSON.stringify(layout);
+    if (text === savedLast) return;
+    savedLast = text;
+    saveLayout(layout).catch((e) => console.error("yap: can't save the Layout:", e));
+  }, SAVE_DELAY);
+}
+
 let shownTitle = null;
 /** Keeps the title (the bar's, and the window's in the Dock and the window list) on the Terminal
- *  used last, with its Agent's dot, ✕ off the last Terminal, and the prompt bars on the Target. */
+ *  used last, with its Agent's dot, and the prompt bars on the Target; and saves the Layout. */
 L.onChange = () => {
-  for (const t of terminals()) t.paintClose();
+  for (const { card } of leaves(L.root)) card.paintClose?.();
   // Without git there's no History to open.
   for (const b of document.querySelectorAll(".histbtn")) b.hidden = !historyPlaces().length;
   paintBars();
+  saveSoon();
   // A tab picked in a Stack shows its Terminal: seen once it's drawn.
   requestAnimationFrame(markSeen);
   const last = lastUsed("terminal")?.card;
@@ -249,16 +255,21 @@ function applyWorkspace() {
 }
 applyWorkspace();
 onWorkspace(applyWorkspace);
-const first = newTerminal();
-start(first);
+/** The Card that was saved as `saved`. */
+function restoreCard(saved) {
+  if (saved.kind === "viewer") return Viewer.restore(saved);
+  if (saved.kind === "history") return new History(saved.root, { filter: saved.path });
+  if (saved.kind === "search") return new Search("center", { focus: false });
+  return newTerminal({ dir: saved.dir, conversation: saved.conversation });
+}
+const ONE_TERMINAL = { type: "leaf", card: { kind: "terminal" }, used: 0 };
+start((await savedLayout().catch((e) => console.error("yap:", e))) ?? ONE_TERMINAL, restoreCard);
 render();
 wireReferences();
 listenRemote(showRemote);
-startTerminal(first, true).then(() => {
-  // A Terminal's minimum depends on its font, so it's measured once one is drawn.
-  const min = first.minimum();
-  if (min) { L.termMin = min; render(); }
-});
+const inUse = focused().card;
+for (const card of terminals()) startTerminal(card, card === inUse);
+if (inUse.kind === "search") inUse.focus();
 
 // Keys the window takes before a Terminal sees them: ⌘ shortcuts, which a terminal on macOS never
 // gets, and, outside the Terminals, the keys of the Card used last.

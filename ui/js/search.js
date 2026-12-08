@@ -5,7 +5,7 @@
 import { h, base, dir } from "./dom.js";
 import { workspaceFiles } from "./backend.js";
 import { icon, kindOf } from "./render.js";
-import { closeCard, nodeOfCard } from "./layout.js";
+import { L, closeCard, nodeOfCard } from "./layout.js";
 import { hooks } from "./viewer.js";
 import { W, badgesOf, badgeEls, historyPlaces, refreshWorkspace } from "./workspace.js";
 import { picker } from "./picker.js";
@@ -114,8 +114,8 @@ export class Search {
   kind = "search";
 
   /** A Search over the Workspace. `zone` is the side it was added on ("right", "bottom" or
-   *  "center"), which decides how it slides in. */
-  constructor(zone = "center") {
+   *  "center"), which decides how it slides in. It takes the focus unless `focus` is false. */
+  constructor(zone = "center", { focus = true } = {}) {
     this.q = "";
     this.sel = 0;
     this.scope = EVERYWHERE;
@@ -128,16 +128,20 @@ export class Search {
     this.results = h("div", { class: "res" });
     this.head = h("div", { class: "toolbar head" }, h("span", { class: "grip" }, "⠿"), searchIcon(14), h("b", {}, "Search"), h("div", { class: "spacer" }),
       ...hooks.headButtons(this),
-      h("button", { class: "chip", title: "Close (Esc)", onclick: () => closeCard(nodeOfCard(this)) }, "✕"));
+      this.close = h("button", { class: "chip", title: "Close (Esc)", onclick: () => closeCard(nodeOfCard(this)) }, "✕"));
     this.el = h("div", { class: "card search" }, this.head,
       h("div", { class: `searchview z-${zone}` }, h("label", { class: "qrow" }, searchIcon(17), this.input, this.where), this.results));
     this.paint();
     Promise.all([workspaceFiles(), refreshWorkspace()]).then(([files]) => (this.files = files), (e) => (this.error = String(e))).then(() => { this.where.paint(); this.paint(); });
     // Once it's on screen, if whoever added it hasn't focused it already.
-    requestAnimationFrame(() => this.input.focus());
+    if (focus) requestAnimationFrame(() => this.input.focus());
   }
 
-  closable() { return true; }
+  /** The only Card stays: something has to be open. */
+  closable() { return L.root.card !== this; }
+  /** Shows ✕ only while it can be closed. */
+  paintClose() { this.close.hidden = !this.closable(); }
+  saved() { return { kind: "search" }; }
   label() { return "Search"; }
   title() { return "Search"; }
   iconEl() { return searchIcon(12); }

@@ -46,6 +46,7 @@ export class History {
   }
 
   closable() { return true; }
+  saved() { return { kind: "history", root: this.rootPath, path: this.filter }; }
   label() { return this.filter ? `History · ${base(this.filter)}${badgeText(this.rootPath)}` : `History${badgeText(this.rootPath)}`; }
   title() { return this.filter ? `The History of ${this.filter}` : "The History"; }
   iconEl() { return iconOf(HISTORY); }

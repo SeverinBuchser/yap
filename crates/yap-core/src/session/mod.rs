@@ -5,6 +5,7 @@
 
 mod marks;
 mod prompt;
+mod restore;
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ use std::time::Instant;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 use crate::agent::{self, AgentReport, AgentState};
+use crate::saved::RestorePoint;
 use crate::shell::{Shell, ShellIntegration};
 use marks::{Mark, Scanner};
 use prompt::{Queued, ShellAnswer};
@@ -204,6 +206,8 @@ struct Shared {
     pid: Option<u32>,
     /// The shell whose integration the Program reads, and the file it reads command lines from.
     integrated: Option<(Shell, PathBuf)>,
+    /// The environment the Program was given over yap's own.
+    env: Vec<(String, String)>,
     state: Mutex<State>,
     /// Signalled whenever `state` changes.
     changed: Condvar,
@@ -217,6 +221,8 @@ struct State {
     marks: bool,
     /// Whether the shell waits at its prompt, as its last mark says.
     at_prompt: bool,
+    /// How many prompts and commands the shell's marks told of.
+    commands: u64,
     /// The command line the shell runs, as its last mark gave it.
     command: Option<String>,
     /// How the shell answered the send key, while yap waits for it.
@@ -233,6 +239,8 @@ struct State {
     queue: std::collections::VecDeque<Queued>,
     /// The last overview reported, so only changes are.
     reported: Overview,
+    /// Where the Terminal would pick up again.
+    restore: RestorePoint,
     ended: bool,
 }
 
@@ -257,6 +265,11 @@ impl State {
     fn apply(&mut self, mark: Mark) {
         match mark {
             Mark::Prompt => {
+                // A command ended: if it was an Agent, its Conversation isn't running any more.
+                if self.marks && !self.at_prompt {
+                    self.restore.conversation = None;
+                }
+                self.commands += 1;
                 self.marks = true;
                 self.at_prompt = true;
                 self.command = None;
@@ -265,6 +278,7 @@ impl State {
                 self.agent.take_if(|a| !matches!(a.state, AgentState::Done | AgentState::Error));
             }
             Mark::Command(line) => {
+                self.commands += 1;
                 self.marks = true;
                 self.at_prompt = false;
                 self.command = line;
@@ -308,9 +322,14 @@ impl Shared {
         self.input.send(bytes.to_vec()).map_err(|_| SessionError::Ended)
     }
 
-    fn foreground_name(&self) -> Option<String> {
+    /// The process leading the Session's foreground.
+    fn foreground_leader(&self) -> Option<u32> {
         let leader = self.master.lock().unwrap_or_else(|e| e.into_inner()).process_group_leader()?;
-        let command = command_of(u32::try_from(leader).ok()?)?;
+        u32::try_from(leader).ok()
+    }
+
+    fn foreground_name(&self) -> Option<String> {
+        let command = command_of(self.foreground_leader()?)?;
         let first = command.split_whitespace().next()?;
         // A login shell is started as `-zsh`; a path names the program by its last part.
         let name = first.rsplit('/').next().unwrap_or(first).trim_start_matches('-');
@@ -375,6 +394,7 @@ impl Session {
             killer: Mutex::new(killer),
             pid,
             integrated,
+            env: program.env.clone(),
             state: Mutex::default(),
             changed: Condvar::new(),
             on_overview: Mutex::new(None),
@@ -412,6 +432,9 @@ impl Session {
 
         let queue = Arc::clone(&shared);
         std::thread::spawn(move || prompt::work_through_queue(&queue));
+
+        let kept = Arc::clone(&shared);
+        std::thread::spawn(move || restore::keep_restore_point(&kept));
 
         Ok(Self { shared })
     }

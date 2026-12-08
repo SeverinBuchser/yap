@@ -5,12 +5,14 @@
 
 mod agent;
 pub mod client;
+mod conversation;
 mod dotenv;
 mod history;
 mod jsonc;
 mod open_workspace;
 mod place;
 mod reply;
+mod saved;
 pub mod server;
 mod session;
 mod settings;
@@ -20,11 +22,13 @@ mod workspace;
 mod workspace_file;
 
 pub use agent::{AgentReport, AgentState};
+pub use conversation::Conversation;
 pub use history::{Commit, CommitFile, MAX_COMMITS};
 
 pub use open_workspace::{OpenError, OpenWorkspace};
 pub use place::{Change, Place, PlaceError, PlaceFile};
 pub use reply::{CLOSED, Ending, Reference, Reply, WaitError, Waits};
+pub use saved::{Card, FileName, Frame, Node, RestorePoint, Saved, SavedError, Saver, Store, data_folder};
 pub use session::{Overview, Program, ReplyWait, Running, Sent, Session, SessionError, Size};
 pub use settings::{Settings, create_settings, settings_file, step_zoom};
 pub use shell::{IntegrationError, ShellIntegration};

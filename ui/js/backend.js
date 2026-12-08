@@ -7,6 +7,12 @@ const { invoke, Channel } = window.__TAURI__.core;
 /** The window's Workspace, as `W` in workspace.js holds it. */
 export const windowWorkspace = () => invoke("window_workspace");
 
+/** The Layout the Workspace had when it was last open, as `save()` in layout.js gives it, or null. */
+export const savedLayout = () => invoke("saved_layout");
+
+/** Takes the Layout as it is now, to be saved. */
+export const saveLayout = (layout) => invoke("save_layout", { layout });
+
 /** Zooms the window `steps` steps in (out, when negative), or back to the Settings' zoom when 0. */
 export const zoom = (steps) => invoke("zoom", { steps });
 

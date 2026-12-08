@@ -36,19 +36,19 @@ export const stateDot = (state, title = state) => (state ? h("span", { class: `d
 /**
  * Creates a Terminal. `hooks` get the links: `hover(link, event)`, `leave()`, `click(link, event)`
  * and `dragStart()`, where a link is `{ root, path }`; `ended(card)` once its Program exits,
- * `canClose(card)`, `renamed(card)` when its name or title changes, `used(card)` when you use it, and `overview(card, before)` when
+ * `close(card)` when you close it, `renamed(card)` when its name or title changes, `used(card)` when you use it, and `overview(card, before)` when
  * its Agent state or queue changes. `headExtras(card)` gives the buttons for the Card's top bar.
- * Its shell starts in the Workspace root, running `run` or starting the default Agent with
- * `prompt` when given.
+ * Its shell starts in `dir`, or the Workspace root, resuming `conversation`, running `run` or
+ * starting the default Agent with `prompt` when given.
  */
-export function createTerminal(hooks, headExtras, { run = null, prompt = null } = {}) {
+export function createTerminal(hooks, headExtras, { dir = null, conversation = null, run = null, prompt = null } = {}) {
   const title = h("span", { class: "title", title: "What runs in this Terminal" }, "shell");
   const dot = h("span", { class: "dotslot" });
   const cancel = (e) => { e.stopPropagation(); cancelQueue(card.id).catch((err) => console.error("yap:", err)); };
   const queuedTitle = "Prompts waiting for this Terminal: click to cancel them";
   const queued = h("button", { class: "queued", hidden: true, title: queuedTitle, onclick: cancel });
   const screen = h("div", { class: "terminal" });
-  const close = h("button", { class: "chip", title: "Close: ends what runs in it", onclick: () => invoke("close_session", { id: card.id }) }, "✕");
+  const close = h("button", { class: "chip", title: "Close: ends what runs in it", onclick: () => hooks.close(card) }, "✕");
   const head = h("div", { class: "toolbar head" }, h("span", { class: "grip" }, "⠿"), iconOf(TERMINAL), dot, title, queued, h("div", { class: "spacer" }));
   const el = h("div", { class: "card termcard" }, head, h("div", { class: "frame" }, screen));
 
@@ -68,7 +68,7 @@ export function createTerminal(hooks, headExtras, { run = null, prompt = null } 
   term.loadAddon(new Unicode11Addon.Unicode11Addon());
   term.unicode.activeVersion = "11";
 
-  let send = () => {}, poll = 0, programTitle = "";
+  let send = () => {}, poll = 0, programTitle = "", disposed = false;
   const card = {
     kind: "terminal",
     el,
@@ -79,7 +79,9 @@ export function createTerminal(hooks, headExtras, { run = null, prompt = null } 
     /** Its Agent state and queue: `{ state, kind, message, queued }`, state being null without an
      *  Agent. */
     overview: { state: null, kind: null, message: null, queued: 0 },
-    closable: () => hooks.canClose(card),
+    closable: () => true,
+    /** What's saved of it: the app knows where its Session is by then. */
+    saved: () => ({ kind: "terminal", session: card.id, dir, conversation }),
     label: () => title.textContent,
     title: () => programTitle || `A Terminal running ${title.textContent}`,
     /** What the window's title shows while this is the Terminal used last. */
@@ -88,6 +90,7 @@ export function createTerminal(hooks, headExtras, { run = null, prompt = null } 
     /** What its tab shows after the name: the Agent's dot, and the Prompts queued. */
     badges: () => [stateDot(card.overview.state, stateTitle(card)), card.overview.queued ? h("button", { class: "badge queued", title: queuedTitle, onclick: cancel }, `${card.overview.queued} queued`) : ""],
     dispose() {
+      disposed = true;
       clearInterval(poll);
       if (card.id !== null) invoke("close_session", { id: card.id }).catch(() => {});
       term.dispose();
@@ -111,8 +114,9 @@ export function createTerminal(hooks, headExtras, { run = null, prompt = null } 
         h: Math.ceil(MIN_ROWS * (r.height / term.rows) + padY + head.offsetHeight + 2),
       };
     },
-    /** Opens the terminal in its Card (which must be on screen) and starts the Session. */
-    async start(onError) {
+    /** Opens the terminal in its Card (which must be on screen), focuses it if `focus`, and starts
+     *  the Session. */
+    async start(onError, focus) {
       term.open(screen);
       try {
         const webgl = new WebglAddon.WebglAddon();
@@ -123,6 +127,7 @@ export function createTerminal(hooks, headExtras, { run = null, prompt = null } 
         console.warn("yap: no WebGL, drawing with the DOM renderer", e);
       }
       fit.fit();
+      if (focus) term.focus();
       linkPaths(term, screen, hooks, () => card.id);
 
       const output = new Channel();
@@ -138,11 +143,13 @@ export function createTerminal(hooks, headExtras, { run = null, prompt = null } 
       };
       let id;
       try {
-        id = await invoke("open_session", { rows: term.rows, cols: term.cols, run, prompt, output, overview, ended });
+        id = await invoke("open_session", { rows: term.rows, cols: term.cols, dir, conversation, run, prompt, output, overview, ended });
       } catch (e) {
-        onError(e);
+        if (!disposed) onError(e);
         return;
       }
+      // Closed before its Session was there.
+      if (disposed) { invoke("close_session", { id }).catch(() => {}); return; }
       card.id = id;
       const rename = () => sessionRunning(id).then((running) => {
         card.running = running;
@@ -180,7 +187,7 @@ export function createTerminal(hooks, headExtras, { run = null, prompt = null } 
         programTitle = t;
         hooks.renamed(card);
       });
-      term.focus();
+      hooks.renamed(card);
     },
   };
   function paintOverview() {
@@ -189,9 +196,6 @@ export function createTerminal(hooks, headExtras, { run = null, prompt = null } 
     queued.textContent = `${card.overview.queued} queued`;
   }
 
-  /** Shows ✕ only while the Terminal can be closed: the last one can't, yap quits when its Program
-   *  exits. */
-  card.paintClose = () => (close.hidden = !card.closable());
   head.append(...headExtras(card), close);
   // Using a Terminal makes it the Target again, over one picked in a prompt bar.
   el.addEventListener("focusin", () => hooks.used(card));

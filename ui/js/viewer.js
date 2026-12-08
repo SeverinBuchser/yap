@@ -6,7 +6,7 @@ import { readFile, resolveFile, watchFile } from "./backend.js";
 import { kindOf, icon, modesFor, defaultMode, visualView, codeView, diffView, changeStats, linkTarget, imageUrl } from "./render.js";
 import { addCard, closeCard, focusedViewer, nodeOfCard, touch, refresh } from "./layout.js";
 import { viewSwitch } from "./icons.js";
-import { badgeText, badgeEls } from "./workspace.js";
+import { W, badgeText, badgeEls } from "./workspace.js";
 import { promptBar, offerReference, waitBadge, endWaits } from "./promptbar.js";
 
 /** What main.js provides: the buttons for a Card's top bar (`headButtons(card)`), and
@@ -24,10 +24,12 @@ const RELOAD_DELAY = 120;
 export class Viewer {
   kind = "viewer";
 
-  /** A Viewer of `file` (`{ root, path }`). */
-  constructor(file) {
-    this.hist = [file];
-    this.hi = 0;
+  /** A Viewer of `file` (`{ root, path }`), with a history of `files` it's one of when given. */
+  constructor(file, files = [file]) {
+    this.hist = files;
+    this.hi = files.indexOf(file);
+    /** Whether the file's Place is in the Workspace. */
+    this.there = W.places.some((p) => p.root === file.root);
     this.urls = [];
     this.head = h("div", { class: "toolbar head" });
     this.body = h("div", { class: "grow body" });
@@ -45,15 +47,25 @@ export class Viewer {
     return true;
   }
 
+  /** The Viewer that was saved as `saved`. */
+  static restore({ files, at, mode }) {
+    if (mode) chosenMode.set(fileKey(files[at]), mode);
+    return new Viewer(files[at], files);
+  }
+
+  /** What's saved of it. */
+  saved() {
+    return { kind: "viewer", files: this.hist.map(({ root, path }) => ({ root, path })), at: this.hi, mode: chosenMode.get(fileKey(this.file)) ?? null };
+  }
+
   /** Reads the file again if its Place joined or left the Workspace. */
   workspaceChanged(roots) {
     const there = roots.has(this.file.root);
-    if (this.there !== undefined && this.there !== there) {
-      // The watch ended with the Place.
-      this.watching = null;
-      this.load({ keepScroll: true });
-    } else if (this.there === undefined) this.paintHead();
+    if (this.there === there) return;
     this.there = there;
+    // The watch ended with the Place.
+    this.watching = null;
+    this.load({ keepScroll: true });
   }
 
   /** The keys a Viewer takes while it's the Card used last: Esc closes it, Tab shows the next
@@ -114,6 +126,7 @@ export class Viewer {
   /** Reads the file shown, watches it, and draws it. */
   async load({ keepScroll = false } = {}) {
     const file = this.file;
+    this.there = W.places.some((p) => p.root === file.root);
     if (fileKey(file) !== this.watching) {
       this.unwatch?.();
       this.watching = fileKey(file);

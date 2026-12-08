@@ -4,16 +4,23 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, RunEvent, State, WebviewWindow, WindowEvent};
 
 use yap_core::server::Server;
-use yap_core::{OpenWorkspace, ShellIntegration, Waits, Workspace, create_settings, settings_file, step_zoom};
+use yap_core::{
+    Frame, Node, OpenWorkspace, Saved, Saver, ShellIntegration, Store, Waits, Workspace, create_settings, data_folder,
+    settings_file, step_zoom,
+};
 
 use crate::files::{self, Watched};
 use crate::remote::{self, Remote};
 use crate::terminals::{self, Launch, Sessions};
+
+/// How often yap saves what changed in the window.
+const SAVE_INTERVAL: Duration = Duration::from_millis(500);
 
 /// The window's Workspace, and how its Terminals start.
 pub(crate) struct Window {
@@ -21,12 +28,21 @@ pub(crate) struct Window {
     pub(crate) launch: Launch,
     /// The zoom you chose with ⌘+ and ⌘−, in percent, until ⌘0 goes back to the Settings'.
     zoom: Mutex<Option<f64>>,
+    /// The Layout to restore.
+    layout: Option<Node>,
+    saver: Saver,
 }
 
 impl Window {
     /// The window's Workspace right now.
     pub(crate) fn workspace(&self) -> Arc<Workspace> {
         self.open.workspace()
+    }
+
+    /// Zooms to `zoom`, or to the Settings' zoom.
+    fn set_zoom(&self, zoom: Option<f64>) {
+        *self.zoom.lock().unwrap_or_else(|e| e.into_inner()) = zoom;
+        self.saver.set_zoom(zoom);
     }
 
     /// The window's zoom, in percent.
@@ -36,15 +52,22 @@ impl Window {
 }
 
 /// Starts the app with the folder or Workspace file `path` and blocks until it quits. Without one, the
-/// Workspace is the folder yap was started from, or your home folder when Finder or the Dock started
-/// it (in `/`).
+/// Workspace is the folder yap was started from, or the one open last when Finder or the Dock started
+/// it (in `/`). Everything comes back as it was saved (#11).
 pub(crate) fn run(path: Option<PathBuf>) {
-    let open = match open_workspace(path) {
+    let env = |key: &str| std::env::var(key).ok();
+    let store =
+        Store::new(data_folder(cfg!(debug_assertions), env).unwrap_or_else(|| std::env::temp_dir().join("yap")));
+    let open = match open_workspace(path, &store) {
         Ok(open) => open,
         Err(e) => {
             eprintln!("yap: {e}");
             std::process::exit(1);
         }
+    };
+    let (saved, unreadable) = match store.load(&open.identity()) {
+        Ok(saved) => (saved.unwrap_or_default(), None),
+        Err(e) => (Saved::default(), Some(e.to_string())),
     };
     let sessions = Arc::new(Sessions::default());
     let waits = Arc::new(Waits::new());
@@ -54,12 +77,24 @@ pub(crate) fn run(path: Option<PathBuf>) {
             let (sessions, waits) = (Arc::clone(&sessions), Arc::clone(&waits));
             move |app| {
                 let launch = Launch { integration: integration(), plugin: plugin(app.handle()) };
-                app.manage(Window { open: Arc::clone(&open), launch, zoom: Mutex::default() });
+                let frame = saved.frame;
+                app.manage(Window {
+                    open: Arc::clone(&open),
+                    launch,
+                    zoom: Mutex::new(saved.zoom),
+                    layout: saved.layout.clone(),
+                    saver: Saver::new(store, saved),
+                });
                 let remote = Arc::new(Remote::new(app.handle().clone(), Arc::clone(&open), sessions));
                 app.manage(Arc::clone(&remote));
+                restore_frame(app.handle(), frame);
                 apply_zoom(app.handle());
                 follow(&open, app.handle(), &remote);
+                if let Some(unreadable) = unreadable {
+                    remote.notice(unreadable);
+                }
                 serve(remote, waits);
+                keep_saving(app.handle().clone());
                 Ok(())
             }
         })
@@ -80,8 +115,9 @@ pub(crate) fn run(path: Option<PathBuf>) {
             remote::reply_wait,
             remote::close_wait,
             remote::notify,
-            quit,
             window_workspace,
+            saved_layout,
+            save_layout,
             zoom,
             edit_settings,
             files::workspace_files,
@@ -100,15 +136,32 @@ pub(crate) fn run(path: Option<PathBuf>) {
             files::read_before,
             files::history_branch,
         ])
-        .run(tauri::generate_context!());
-    if let Err(e) = result {
-        eprintln!("yap: can't start the app: {e}");
-        std::process::exit(1);
+        .on_window_event(|window, event| {
+            let app = window.app_handle();
+            match event {
+                WindowEvent::Moved(_) | WindowEvent::Resized(_) => note_frame(app),
+                // What's open is what comes back: not what's left once Terminals end.
+                WindowEvent::CloseRequested { .. } => save_and_close(app),
+                _ => {}
+            }
+        })
+        .build(tauri::generate_context!());
+    match result {
+        Ok(app) => app.run(|app, event| {
+            if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {
+                save_and_close(app);
+            }
+        }),
+        Err(e) => {
+            eprintln!("yap: can't start the app: {e}");
+            std::process::exit(1);
+        }
     }
 }
 
-/// The Workspace of `path`, or of the folder yap started in, or of your home folder.
-fn open_workspace(path: Option<PathBuf>) -> Result<Arc<OpenWorkspace>, String> {
+/// The Workspace of `path`, or of the folder yap started in, or the one open last, or of your home
+/// folder.
+fn open_workspace(path: Option<PathBuf>, store: &Store) -> Result<Arc<OpenWorkspace>, String> {
     let settings = settings_file(cfg!(debug_assertions), |key| std::env::var(key).ok());
     if let Some(folder) = settings.as_deref().and_then(Path::parent) {
         // Best effort: edits to your settings file can only be followed in a folder that's there.
@@ -116,6 +169,12 @@ fn open_workspace(path: Option<PathBuf>) -> Result<Arc<OpenWorkspace>, String> {
     }
     let started_in = std::env::current_dir().ok().filter(|dir| dir.parent().is_some());
     let home = std::env::var_os("HOME").map(PathBuf::from);
+    if path.is_none() && started_in.is_none() {
+        // One that no longer opens gives way to your home folder.
+        if let Some(open) = store.last().and_then(|last| OpenWorkspace::open(&last, settings.clone()).ok()) {
+            return Ok(open);
+        }
+    }
     let path = path.or(started_in).or(home).ok_or("can't tell which folder to open: HOME isn't set")?;
     OpenWorkspace::open(&path, settings).map_err(|e| e.to_string())
 }
@@ -133,11 +192,83 @@ fn follow(open: &Arc<OpenWorkspace>, app: &AppHandle, remote: &Arc<Remote>) {
         let before = std::mem::replace(&mut *before.lock().unwrap_or_else(|e| e.into_inner()), zoom);
         // A new zoom in the Settings applies over one you chose.
         if zoom != before {
-            *app.state::<Window>().zoom.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            app.state::<Window>().set_zoom(None);
             apply_zoom(&app);
         }
         remote.workspace_changed();
     });
+}
+
+/// Puts the window where it was, on a screen that's connected, and shows it. Best effort: the window
+/// stays where the system put it.
+fn restore_frame(app: &AppHandle, frame: Option<Frame>) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    let placed = frame.map_or(Ok(()), |frame| place_window(&window, frame));
+    let shown = window.show().and_then(|()| window.set_focus());
+    let full = if frame.is_some_and(|f| f.fullscreen) { window.set_fullscreen(true) } else { Ok(()) };
+    if let Err(e) = placed.and(shown).and(full) {
+        eprintln!("yap: can't restore the window: {e}");
+    }
+}
+
+fn place_window(window: &WebviewWindow, frame: Frame) -> tauri::Result<()> {
+    let screens: Vec<Frame> = window
+        .available_monitors()?
+        .iter()
+        .map(|screen| {
+            let at = screen.position().to_logical::<f64>(screen.scale_factor());
+            let size = screen.size().to_logical::<f64>(screen.scale_factor());
+            Frame { x: at.x, y: at.y, width: size.width, height: size.height, fullscreen: false }
+        })
+        .collect();
+    let frame = frame.on_screen(&screens);
+    window.set_position(LogicalPosition::new(frame.x, frame.y))?;
+    window.set_size(LogicalSize::new(frame.width, frame.height))
+}
+
+/// Remembers where the window is. Best effort: it comes back where it was before.
+fn note_frame(app: &AppHandle) {
+    let (Some(state), Some(window)) = (app.try_state::<Window>(), app.get_webview_window("main")) else { return };
+    let frame = || -> tauri::Result<Frame> {
+        let scale = window.scale_factor()?;
+        let at = window.outer_position()?.to_logical::<f64>(scale);
+        let size = window.inner_size()?.to_logical::<f64>(scale);
+        let fullscreen = window.is_fullscreen()?;
+        Ok(Frame { x: at.x, y: at.y, width: size.width, height: size.height, fullscreen })
+    };
+    if let Ok(frame) = frame() {
+        state.saver.set_frame(frame);
+    }
+}
+
+/// Saves the window's state whenever it changed, on a thread of its own.
+fn keep_saving(app: AppHandle) {
+    std::thread::spawn(move || {
+        // Said once, not at every try.
+        let mut said = None;
+        loop {
+            std::thread::sleep(SAVE_INTERVAL);
+            let failed = save(&app).err();
+            if failed != said {
+                failed.iter().for_each(|e| eprintln!("yap: {e}"));
+                said = failed;
+            }
+        }
+    });
+}
+
+fn save(app: &AppHandle) -> Result<(), String> {
+    let (window, sessions) = (app.state::<Window>(), app.state::<Arc<Sessions>>());
+    let terminal = |id| sessions.get(id).ok().map(|session| session.restore_point());
+    window.saver.save(&window.open.identity(), terminal).map_err(|e| e.to_string())
+}
+
+/// Saves the window's state for the last time: yap is quitting.
+fn save_and_close(app: &AppHandle) {
+    if let Err(e) = save(app) {
+        eprintln!("yap: {e}");
+    }
+    app.state::<Window>().saver.close();
 }
 
 /// Draws the window at its zoom.
@@ -178,17 +309,23 @@ fn plugin(app: &AppHandle) -> Option<PathBuf> {
     Some(dir)
 }
 
-/// Quits yap. The page calls it when the last Terminal has closed.
+/// The Layout the Workspace had when it was last open, or `null` when nothing's saved.
 #[tauri::command]
-fn quit(app: AppHandle) {
-    app.exit(0);
+fn saved_layout(window: State<'_, Window>) -> Option<Node> {
+    window.layout.clone()
+}
+
+/// Takes the Layout as it is now, to be saved.
+#[tauri::command]
+fn save_layout(window: State<'_, Window>, layout: Node) -> Result<(), String> {
+    window.saver.set_layout(layout).map_err(|e| e.to_string())
 }
 
 /// Zooms the window `steps` steps in (out, when negative), or back to the Settings' zoom when 0.
 #[tauri::command]
 fn zoom(app: AppHandle, window: State<'_, Window>, steps: i32) {
     let zoom = (steps != 0).then(|| step_zoom(window.zoom(), steps));
-    *window.zoom.lock().unwrap_or_else(|e| e.into_inner()) = zoom;
+    window.set_zoom(zoom);
     apply_zoom(&app);
 }
 

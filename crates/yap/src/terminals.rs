@@ -1,8 +1,8 @@
-//! The Terminals' Sessions: the Tauri commands that open them in the Workspace root, send them
+//! The Terminals' Sessions: the Tauri commands that open them, send them
 //! input and Prompts, resize them, and report what runs in them and their Agent's state.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -10,7 +10,7 @@ use serde::Serialize;
 use tauri::State;
 use tauri::ipc::{Channel, InvokeResponseBody};
 
-use yap_core::{Overview, Program, Running, Sent, Session, ShellIntegration, Size};
+use yap_core::{Conversation, Overview, Program, Running, Sent, Session, ShellIntegration, Size};
 
 use crate::app::Window;
 use crate::remote::Remote;
@@ -36,7 +36,7 @@ impl Sessions {
     }
 }
 
-/// How each Session is started: in the Workspace root, with the shell integration and yap's
+/// How each Session is started: with the shell integration and yap's
 /// plugin when they're there.
 pub(crate) struct Launch {
     pub(crate) integration: Option<ShellIntegration>,
@@ -44,9 +44,9 @@ pub(crate) struct Launch {
 }
 
 impl Launch {
-    /// The user's login shell in `root`, as Terminal `id`, with the Workspace's `environment`.
-    fn program(&self, root: &std::path::Path, id: u32, environment: Vec<(String, String)>) -> Program {
-        let mut program = Program::login_shell().cwd(root);
+    /// The user's login shell in `dir`, as Terminal `id`, with the Workspace's `environment`.
+    fn program(&self, dir: &Path, id: u32, environment: Vec<(String, String)>) -> Program {
+        let mut program = Program::login_shell().cwd(dir);
         for (key, value) in environment {
             program = program.env(key, value);
         }
@@ -85,11 +85,12 @@ impl From<&Overview> for OverviewInfo {
     }
 }
 
-/// Opens a Session running the user's login shell in the Workspace root, in a grid of `rows` by
-/// `cols`, and returns its id. With `run`, the shell runs that command line at its first prompt;
+/// Opens a Session running the user's login shell in `dir`, or in the Workspace root without one or
+/// when it's gone, in a grid of `rows` by `cols`, and returns its id. With `conversation`, it
+/// resumes that Conversation; with `run`, the shell runs that command line at its first prompt;
 /// with `prompt`, it starts the default Agent with that Prompt. Output goes to `output` as raw
 /// bytes, each new overview to `overview`, and `ended` gets the exit code (or `null`) once the Program
-/// exits; the page then closes its Terminal, and quits when it was the last.
+/// exits; the page then closes its Terminal.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn open_session(
@@ -98,6 +99,8 @@ pub(crate) async fn open_session(
     remote: State<'_, Arc<Remote>>,
     rows: u16,
     cols: u16,
+    dir: Option<PathBuf>,
+    conversation: Option<Conversation>,
     run: Option<String>,
     prompt: Option<String>,
     output: Channel<InvokeResponseBody>,
@@ -109,7 +112,9 @@ pub(crate) async fn open_session(
     for problem in problems {
         remote.notice(problem);
     }
-    let program = window.launch.program(window.workspace().root(), id, environment);
+    let workspace = window.workspace();
+    let dir = dir.filter(|dir| dir.is_dir()).unwrap_or_else(|| workspace.root().to_path_buf());
+    let program = window.launch.program(&dir, id, environment);
     let session = Session::start(
         &program,
         Size { rows, cols },
@@ -129,6 +134,9 @@ pub(crate) async fn open_session(
         // Best effort: the page is gone only while the app is quitting.
         let _ = overview.send(OverviewInfo::from(s));
     });
+    if let Some(conversation) = conversation {
+        session.resume(&conversation);
+    }
     if let Some(run) = run.filter(|r| !r.trim().is_empty()) {
         session.run(&run);
     }

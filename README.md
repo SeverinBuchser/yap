@@ -21,6 +21,8 @@ ditto target/release/bundle/macos/yap.app ~/Applications/yap.app
 
 Open yap, or run `yap .` in a folder to open it as the Workspace. Its Terminals run your login shell in the Workspace root, so start Claude Code in one with `claude`, or type a Prompt in any prompt bar: at a shell's prompt it starts your default Agent with it (`claude`, unless your Settings say otherwise), and while a Program runs it waits in the Terminal's queue.
 
+When you open a Workspace again, yap restores its Layout and its window. Each Terminal starts in the folder it was last in, and Claude Code resumes its Conversation.
+
 Agents drive yap with the `yap` command, which `yap help` lists:
 
 ```sh

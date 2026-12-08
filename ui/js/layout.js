@@ -4,9 +4,9 @@
 //
 // A node is { id, type: "leaf", card } or { id, type: "row" | "col" | "stack", kids, sizes }.
 // A card is a Terminal, a Viewer, the History or a Search:
-// { kind, el, closable(), label(), iconEl(), title(), badges?(), dispose?() }, kind being "terminal",
+// { kind, el, closable(), label(), iconEl(), title(), saved(), badges?(), dispose?() }, kind being "terminal",
 // "viewer", "history" or "search"; `badges()` gives what its tab shows after the name (an Agent's
-// dot, a mark while an Agent waits on it).
+// dot, a mark while an Agent waits on it), and `saved()` what's saved of it.
 
 import { h } from "./dom.js";
 
@@ -23,15 +23,30 @@ let nextId = 0;
 const leaf = (card) => ({ id: "c" + ++nextId, type: "leaf", card });
 const split = (type, kids, sizes) => ({ id: "n" + ++nextId, type, kids, sizes: sizes || kids.map(() => 1) });
 
-/** The Layout, and the Cards from most to least recently used. */
-export const L = { root: null, mru: [], termMin: { w: 520, h: 280 }, onChange: () => {}, newViewer: null };
+/** The Layout, and the Cards from most to least recently used. `lastCard()` makes the Card that
+ *  takes the place of the last one when it closes. */
+export const L = { root: null, mru: [], termMin: { w: 520, h: 280 }, onChange: () => {}, newViewer: null, lastCard: null };
 
-/** Starts the Layout with one Card (the first Terminal). Returns its node. */
-export function start(card) {
-  L.root = leaf(card);
-  L.mru = [L.root.id];
-  attach(L.root);
-  return L.root;
+/** Starts the Layout as `saved` (see `save`) had it, `make(card)` making each Card from what was
+ *  saved of it. */
+export function start(saved, make) {
+  const used = new Map();
+  const build = (s) => {
+    if (s.type !== "leaf") return split(s.type, s.kids.map(build), [...s.sizes]);
+    const n = leaf(make(s.card));
+    used.set(n.id, s.used);
+    attach(n);
+    return n;
+  };
+  L.root = normalize(build(saved));
+  L.mru = [...used.keys()].sort((a, b) => used.get(a) - used.get(b));
+}
+
+/** The Layout as it's saved: `{ type: "leaf", card, used }`, `used` counting the Cards used more
+ *  recently, or `{ type, kids, sizes }`. */
+export function save(n = L.root) {
+  if (n.type === "leaf") return { type: "leaf", card: n.card.saved(), used: Math.max(0, L.mru.indexOf(n.id)) };
+  return { type: n.type, kids: n.kids.map((k) => save(k)), sizes: n.sizes };
 }
 
 export const leaves = (n) => (n.type === "leaf" ? [n] : n.kids.flatMap(leaves));
@@ -150,9 +165,16 @@ export function replaceCard(n, card) {
   render();
 }
 
-/** Closes the Card of node `n`, unless it can't be closed (the last Terminal). */
+/** Closes the Card of node `n`, unless it can't be closed. A Search takes the place of the last
+ *  one. */
 export function closeCard(n) {
   if (!n.card.closable()) return;
+  if (n === L.root) {
+    n.card.el.remove();
+    replaceCard(n, L.lastCard());
+    n.card.focus?.();
+    return;
+  }
   remove(n);
   L.mru = L.mru.filter((x) => x !== n.id);
   n.card.dispose?.();
@@ -302,6 +324,7 @@ function gutter(n, i) {
       removeEventListener("mousemove", move);
       document.body.classList.remove("resizing-x", "resizing-y");
       g.classList.remove("on");
+      L.onChange();
     }, { once: true });
   });
   return g;
