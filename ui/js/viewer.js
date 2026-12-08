@@ -7,6 +7,7 @@ import { kindOf, icon, modesFor, defaultMode, visualView, codeView, diffView, ch
 import { addCard, closeCard, focusedViewer, nodeOfCard, touch, refresh } from "./layout.js";
 import { viewSwitch } from "./icons.js";
 import { W, badgeText, badgeEls } from "./workspace.js";
+import { highlightRanges, scrollTo, textOf } from "./find.js";
 import { promptBar, offerReference, waitBadge, endWaits } from "./promptbar.js";
 
 /** What main.js provides: the buttons for a Card's top bar (`headButtons(card)`), and
@@ -106,6 +107,31 @@ export class Viewer {
     this.load();
   }
 
+  /** Shows `match` (`{ line, start, end }`) in the source, highlighted. */
+  reveal(match) {
+    this.target = { file: this.file, match };
+    // Before the file is read, it's shown once it is.
+    if (this.data && fileKey(this.data) === fileKey(this.file)) this.setMode("code");
+    else chosenMode.set(fileKey(this.file), "code");
+  }
+
+  /** Scrolls to the match to reveal, once the source it's in is drawn. */
+  showTarget() {
+    const source = this.body.querySelector("pre.hl");
+    if (!this.target || !this.data || !source) return;
+    const { file, match } = this.target;
+    this.target = null;
+    if (file !== this.file) return;
+    const page = textOf(source), lines = page.text.split("\n", match.line);
+    if (lines.length < match.line) return;
+    const start = lines.slice(0, -1).reduce((sum, l) => sum + l.length + 1, 0);
+    // The file may have changed since it was found.
+    const end = start + Math.min(match.end, lines.at(-1).length), from = Math.min(start + match.start, end);
+    const range = page.range(from, end);
+    highlightRanges("found", [range]);
+    scrollTo(range, this.body);
+  }
+
   /** Goes back (`-1`) or forward (`1`) in the history. */
   nav(step) {
     const i = this.hi + step;
@@ -176,6 +202,7 @@ export class Viewer {
       const s = this.body.querySelector(".viz, .code, .diff");
       if (s) [s.scrollTop, s.scrollLeft] = scroll;
     }
+    this.showTarget();
     refresh();
   }
 

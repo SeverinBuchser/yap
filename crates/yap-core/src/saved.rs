@@ -91,6 +91,8 @@ pub enum Card {
         path: Option<String>,
     },
     Search,
+    /// The Find Card.
+    Find,
 }
 
 /// A file, as the page names it: the root of its Place, and its path in it.

@@ -41,7 +41,7 @@ A Workspace file lists several Folders, and holds the Workspace's environment va
 
 Your [Settings](docs/settings.md) (the font, its size, the zoom and the default Agent) are in `~/.config/yap/settings.json`, which ⌘, opens. ⌘+, ⌘− and ⌘0 zoom the window.
 
-⌘F finds text in the Card you're in.
+⌘F finds text in the Card you're in, and ⇧⌘F in all files of the Workspace.
 
 A Claude Code started in yap learns these from yap's skill (`/yap:yap`, or `yap agent-help`), and shows its state as a dot on its Terminal (Claude Code 2.1.295 or later).
 

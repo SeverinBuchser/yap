@@ -291,3 +291,17 @@ fn a_reference_to_a_file_elsewhere_is_absolute() {
 
     assert_eq!(path, "/code/lib/main.rs");
 }
+
+#[test]
+fn a_worktree_named_like_the_root_is_told_apart_from_it() {
+    let repo = Folder::repo(&[("x", "")]);
+    let elsewhere = Folder::new();
+    let tree = elsewhere.path().join(repo.path().file_name().unwrap());
+    add_worktree(&repo, &tree);
+
+    let scopes = workspace(&[repo.path()]).places().scopes();
+
+    let root = repo.path().iter().rev().take(2).map(|p| p.to_str().unwrap()).collect::<Vec<_>>();
+    assert_eq!(scopes[0].name, format!("{}/{}", root[1], root[0]));
+    assert_eq!(scopes[1].name, root[0]);
+}

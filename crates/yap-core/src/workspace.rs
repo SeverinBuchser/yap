@@ -55,7 +55,7 @@ pub struct Scope {
 
 /// A file of a Workspace: the root of its Place, its path inside it, and its Change.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceFile {
+pub struct ListedFile {
     pub root: PathBuf,
     pub path: String,
     pub change: Option<Change>,
@@ -109,7 +109,7 @@ impl Places {
     }
 
     /// The Place whose root is `root`.
-    fn at(&self, root: &Path) -> Option<&Member> {
+    pub(crate) fn at(&self, root: &Path) -> Option<&Member> {
         self.members.iter().find(|m| m.place.root() == root)
     }
 }
@@ -171,7 +171,7 @@ impl Workspace {
     }
 
     /// The Workspace's Places right now.
-    pub fn look_again(&self) -> Arc<Places> {
+    fn look_again(&self) -> Arc<Places> {
         // Without the lock: git takes a moment, and the Places known so far still answer others.
         let places = Arc::new(find_places(&self.folders));
         *self.places.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), Arc::clone(&places)));
@@ -196,7 +196,7 @@ impl Workspace {
 
     /// Every file in the Workspace, once each, with its Change: main checkouts first, then
     /// Worktrees, each Place's files sorted by path.
-    pub fn files(&self) -> Vec<WorkspaceFile> {
+    pub fn files(&self) -> Vec<ListedFile> {
         let places = self.look_again();
         let listed: Vec<_> = std::thread::scope(|scope| {
             let listing: Vec<_> =
@@ -278,7 +278,7 @@ fn inside(full: &Path, root: &Path) -> Option<String> {
 
 /// The files of `member`, without those of the Places inside it. Best effort: a Place that can't
 /// be listed (a Worktree removed just now) doesn't hide the files of the others.
-fn list(member: &Member, all: &[Member]) -> Vec<WorkspaceFile> {
+fn list(member: &Member, all: &[Member]) -> Vec<ListedFile> {
     let root = member.place.root();
     let nested: Vec<String> =
         all.iter().filter_map(|m| inside(m.place.root(), root)).filter(|path| !path.is_empty()).collect();
@@ -294,7 +294,7 @@ fn list(member: &Member, all: &[Member]) -> Vec<WorkspaceFile> {
     files
         .into_iter()
         .filter(|f| !in_nested(&f.path))
-        .map(|f| WorkspaceFile { root: root.to_path_buf(), path: f.path, change: f.change })
+        .map(|f| ListedFile { root: root.to_path_buf(), path: f.path, change: f.change })
         .collect()
 }
 
@@ -342,9 +342,14 @@ fn find_places(folders: &[Folder]) -> Places {
     }
     let root_name = folders.first().and_then(|f| f.name.clone());
     let badges = badges_of(&found);
+    let named: HashSet<String> = badges.iter().map(|b| b.join(" ")).collect();
     let members = found.into_iter().zip(badges).map(|(f, badges)| {
         let name = if badges.is_empty() {
-            root_name.clone().unwrap_or_else(|| name_of(f.place.root()))
+            // The root has no Badge, but the pickers name it too.
+            let root = f.place.root();
+            let longer = (2..=root.components().count()).map(|depth| last_parts(root, depth));
+            let mut names = std::iter::once(root_name.clone().unwrap_or_else(|| name_of(root))).chain(longer);
+            names.find(|name| !named.contains(name)).unwrap_or_else(|| name_of(root))
         } else {
             badges.join(" ")
         };

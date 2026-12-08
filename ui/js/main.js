@@ -1,5 +1,5 @@
 // The window: a title bar with the search, and Cards in a Layout you arrange: Terminals, Viewers,
-// the History and Searches. It shows what the CLI asks for (ADR 0005), keeps the Target, and tells
+// the History, Searches and the Find Card. It shows what the CLI asks for (ADR 0005), keeps the Target, and tells
 // you when an Agent is done or blocked where you can't see it.
 
 import { h, base, toast, notice } from "./dom.js";
@@ -8,10 +8,11 @@ import { L, start, save, render, refresh, focused, nodeOfCard, closeCard, addCar
 import { Viewer, openFile, hooks } from "./viewer.js";
 import { barHooks, paintBars, addWait, wireReferences } from "./promptbar.js";
 import { Search } from "./search.js";
+import { FindCard } from "./findcard.js";
 import { History } from "./history.js";
 import { splitButton, closeFan, fanOpen } from "./splitmenu.js";
 import { openPalette, closePalette, paletteOpen } from "./palette.js";
-import { openFind, findKey, checkFind } from "./find.js";
+import { openFind, findKey, checkFind, selectedText } from "./find.js";
 import { showPeek, peekSoon, peekLeave, hidePeek, expandPeek, peekShown } from "./peek.js";
 import { listenRemote, seenSession, notify, zoom, editSettings, savedLayout, saveLayout } from "./backend.js";
 import { W, fontStack, inGit, badgeText, historyPlaces, onWorkspace, refreshWorkspace } from "./workspace.js";
@@ -90,15 +91,33 @@ async function startTerminal(card, focus = true) {
   }, focus);
   // A Terminal's minimum depends on its font, so it's measured once one is drawn.
   const min = measured ? null : card.minimum();
-  if (min && nodeOfCard(card)) { measured = true; L.termMin = min; render(); }
+  if (!min || !nodeOfCard(card)) return;
+  measured = true;
+  L.termMin = min;
+  // Drawing again takes the focus from where it was.
+  const had = document.activeElement;
+  render();
+  had?.focus();
 }
 /** Whether `L.termMin` was measured. */
 let measured = false;
+
+/** The Find Card, if it's open. */
+const findCard = () => leaves(L.root).find((l) => l.card.kind === "find")?.card;
+
+/** Shows the Find Card, there being one at most: `text` is looked for in it, if any. */
+function showFind(text = "") {
+  const card = findCard() ?? addTab(new FindCard()).card;
+  touch(nodeOfCard(card).id);
+  if (text) card.look(text);
+  card.focus();
+}
 
 /** Opens what was picked in ⌘P's search: `{ file }` or `{ view }`. */
 function openPicked(what) {
   if (what.file) showFile(what.file);
   else if (what.view === "history") openHistory(historyPlaces()[0].root);
+  else if (what.view === "find") showFind();
   else { const card = newTerminal(); addTab(card); startTerminal(card); }
 }
 
@@ -113,6 +132,12 @@ hooks.headButtons = (card) => [
 hooks.replaceWith = (node, what) => {
   if (what.file) { replaceCard(node, new Viewer(what.file)); return; }
   if (what.view === "history") { replaceCard(node, new History(historyPlaces()[0].root)); return; }
+  if (what.view === "find") {
+    if (findCard()) closeCard(node);
+    else replaceCard(node, new FindCard());
+    showFind();
+    return;
+  }
   const card = newTerminal();
   replaceCard(node, card);
   startTerminal(card);
@@ -261,6 +286,7 @@ onWorkspace(applyWorkspace);
 function restoreCard(saved) {
   if (saved.kind === "viewer") return Viewer.restore(saved);
   if (saved.kind === "history") return new History(saved.root, { filter: saved.path });
+  if (saved.kind === "find") return new FindCard();
   if (saved.kind === "search") return new Search("center", { focus: false });
   return newTerminal({ dir: saved.dir, conversation: saved.conversation });
 }
@@ -271,7 +297,7 @@ wireReferences();
 listenRemote(showRemote);
 const inUse = focused().card;
 for (const card of terminals()) startTerminal(card, card === inUse);
-if (inUse.kind === "search") inUse.focus();
+if (inUse.kind === "search" || inUse.kind === "find") inUse.focus();
 
 /** The Card the cursor is in, else the one used last. */
 const cardInUse = () => (leaves(L.root).find((l) => l.card.el.contains(document.activeElement)) ?? focused()).card;
@@ -284,9 +310,10 @@ addEventListener("keydown", (e) => {
   const cmd = e.metaKey && !e.ctrlKey && !e.altKey;
   const take = () => { e.preventDefault(); e.stopPropagation(); };
   if (findKey(e)) { take(); return; }
-  if (cmd && e.key.toLowerCase() === "f" && !e.shiftKey) {
+  if (cmd && e.key.toLowerCase() === "f") {
     take();
-    if (!paletteOpen()) { hidePeek(); openFind(cardInUse()); }
+    if (e.shiftKey) { closePalette(); closeFan(true); hidePeek(); showFind(selectedText(cardInUse())); }
+    else if (!paletteOpen()) { hidePeek(); openFind(cardInUse()); }
     return;
   }
   if (cmd && e.key.toLowerCase() === "p") { take(); openSearch(); return; }

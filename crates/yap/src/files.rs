@@ -3,13 +3,14 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use tauri::ipc::{Channel, Response};
 
-use yap_core::{Change, Commit, CommitFile, FileWatch, Place, reference_path};
+use yap_core::{Change, Commit, CommitFile, FileWatch, FindQuery, FoundMatch, Place, reference_path};
 
 use crate::app::Window;
 use crate::terminals::Sessions;
@@ -266,4 +267,73 @@ pub(crate) async fn read_before(
 #[tauri::command]
 pub(crate) async fn history_branch(window: State<'_, Window>, root: String) -> Result<Option<String>, String> {
     Ok(place(&window, &root)?.branch())
+}
+
+/// The finds in the Workspace so far: a new one ends the one before.
+#[derive(Default)]
+pub(crate) struct Finds(AtomicU64);
+
+/// What was found in the Workspace, as the page shows it.
+#[derive(Serialize)]
+pub(crate) struct FoundInfo {
+    files: Vec<FoundFileInfo>,
+    more: bool,
+}
+
+/// A file with matches, as the page shows it.
+#[derive(Serialize)]
+struct FoundFileInfo {
+    root: String,
+    path: String,
+    change: Option<&'static str>,
+    matches: Vec<FoundMatchInfo>,
+}
+
+/// A match, as the page shows it: see `FoundMatch`.
+#[derive(Serialize)]
+struct FoundMatchInfo {
+    line: usize,
+    start: usize,
+    end: usize,
+    before: String,
+    text: String,
+    after: String,
+}
+
+/// Finds `text` in the Workspace's files, or in the Places at `roots` only.
+#[tauri::command]
+pub(crate) async fn find_text(
+    window: State<'_, Window>,
+    finds: State<'_, Arc<Finds>>,
+    text: String,
+    match_case: bool,
+    regex: bool,
+    roots: Option<Vec<PathBuf>>,
+) -> Result<FoundInfo, String> {
+    let (workspace, finds) = (window.workspace(), Arc::clone(&finds));
+    let this = finds.0.fetch_add(1, Ordering::Relaxed) + 1;
+    let query = FindQuery { text, match_case, regex, roots };
+    let cancelled = move || finds.0.load(Ordering::Relaxed) != this;
+    let found = tauri::async_runtime::spawn_blocking(move || workspace.find(&query, cancelled))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    let matches = |found: Vec<FoundMatch>| -> Vec<FoundMatchInfo> {
+        let info = |FoundMatch { line, start, end, before, text, after }| FoundMatchInfo {
+            line,
+            start,
+            end,
+            before,
+            text,
+            after,
+        };
+        found.into_iter().map(info).collect()
+    };
+    let files = found.files.into_iter().map(|f| FoundFileInfo {
+        root: f.root.to_string_lossy().into_owned(),
+        path: f.path,
+        change: f.change.map(change_name),
+        matches: matches(f.matches),
+    });
+    Ok(FoundInfo { files: files.collect(), more: found.more })
 }

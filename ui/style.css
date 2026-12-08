@@ -339,6 +339,22 @@ body.dragging, body.dragging * { cursor: grabbing !important; user-select: none;
 .searchview .it:hover { color: var(--fg); background: #ffffff08; }
 .searchview .it.on { background: #a277ff2a; color: var(--fg); }
 .searchview .it .p { font: 12px var(--mono); color: var(--muted); margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* The Find Card: matches under their file. */
+.searchview .qrow.bad { border-color: var(--red); }
+.searchview .qrow.bad input { color: var(--red); }
+.findcard .qrow { margin-bottom: 6px; }
+.findcard .qrow input { min-width: 60px; }
+.findcard .tg { flex: none; min-width: 26px; height: 24px; border-radius: 999px; font: 12px var(--mono); color: var(--dim); }
+.findcard .tg:not(.on):hover { background: #ffffff14; color: var(--fg); }
+.findcard .status { min-height: 18px; padding: 0 12px; color: var(--muted); font-size: 12px; }
+.findcard .status.bad { color: var(--red); }
+.findcard .it.file { position: sticky; top: -6px; background: var(--bg); color: var(--fg); padding: 4px 12px; gap: 8px; }
+.findcard .it .tw { width: 10px; color: var(--muted); }
+.findcard .it .cnt { font: 11px var(--mono); color: var(--purple); }
+.findcard .it.match { padding: 2px 12px 2px 30px; font: 12px/1.6 var(--mono); }
+.findcard .it .ln { flex: none; min-width: 4ch; text-align: right; color: #4a4855; }
+.findcard .it .tx { white-space: pre; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.findcard .it .tx b { color: var(--orange); font-weight: 600; }
 .card.born:has(> .searchview.z-right) { animation: gin-r .3s cubic-bezier(.2,.8,.2,1); }
 .card.born:has(> .searchview.z-bottom) { animation: gin-b .3s cubic-bezier(.2,.8,.2,1); }
 .card.born:has(> .searchview.z-center) { animation: gin-c .25s ease-out; }

@@ -4855,6 +4855,7 @@ dependencies = [
  "ignore",
  "notify",
  "portable-pty",
+ "regex",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

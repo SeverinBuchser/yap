@@ -68,6 +68,10 @@ export function listenRemote(onRequest) {
 /** Every file in the Workspace: `[{ root, path, change }]`. */
 export const workspaceFiles = () => invoke("workspace_files");
 
+/** Finds `text` in the Workspace's files, or in the Places at `roots` only: `{ files: [{ root, path,
+ *  change, matches: [{ line, start, end, before, text, after }] }], more }`. */
+export const findText = (text, { matchCase, regex }, roots) => invoke("find_text", { text, matchCase, regex, roots });
+
 /** A file as Viewers show it. */
 export class FileData {
   constructor(root, path, bytes, original, change) {

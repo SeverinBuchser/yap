@@ -15,7 +15,7 @@ use yap_core::{
     settings_file, step_zoom,
 };
 
-use crate::files::{self, Watched};
+use crate::files::{self, Finds, Watched};
 use crate::remote::{self, Remote};
 use crate::terminals::{self, Launch, Sessions};
 
@@ -101,6 +101,7 @@ pub(crate) fn run(path: Option<PathBuf>) {
         .manage(sessions)
         .manage(waits)
         .manage(Arc::new(Watched::default()))
+        .manage(Arc::new(Finds::default()))
         .invoke_handler(tauri::generate_handler![
             terminals::open_session,
             terminals::close_session,
@@ -121,6 +122,7 @@ pub(crate) fn run(path: Option<PathBuf>) {
             zoom,
             edit_settings,
             files::workspace_files,
+            files::find_text,
             files::file_change,
             files::read_file,
             files::read_original,

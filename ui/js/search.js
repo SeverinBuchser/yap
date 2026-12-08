@@ -1,5 +1,5 @@
 // A Search: a Card holding a search field over a Workspace's files and the other Cards it can open
-// (the History, a new Terminal). What you pick replaces it, in the same place. ⌘P's search shows
+// (the History, Find, a new Terminal). What you pick replaces it, in the same place. ⌘P's search shows
 // the same results.
 
 import { h, base, dir } from "./dom.js";
@@ -14,6 +14,7 @@ import { HISTORY, TERMINAL, search, iconOf } from "./icons.js";
 /** What a search offers besides files: `{ view, name, icon, words, meta }`. */
 const VIEWS = [
   { view: "history", name: "History", icon: HISTORY, words: "git history commits log changes", meta: "commits and uncommitted Changes", offered: () => historyPlaces().length > 0 },
+  { view: "find", name: "Find", icon: search(), words: "find text grep", meta: "text in the Workspace's files" },
   { view: "terminal", name: "Terminal", icon: TERMINAL, words: "terminal shell zsh console session", meta: "a new shell, in this folder" },
 ];
 

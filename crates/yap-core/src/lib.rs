@@ -7,6 +7,7 @@ mod agent;
 pub mod client;
 mod conversation;
 mod dotenv;
+mod find;
 mod history;
 mod jsonc;
 mod open_workspace;
@@ -23,8 +24,8 @@ mod workspace_file;
 
 pub use agent::{AgentReport, AgentState};
 pub use conversation::Conversation;
+pub use find::{FindError, FindQuery, Found, FoundFile, FoundMatch, MAX_MATCHES};
 pub use history::{Commit, CommitFile, MAX_COMMITS};
-
 pub use open_workspace::{OpenError, OpenWorkspace};
 pub use place::{Change, Place, PlaceError, PlaceFile};
 pub use reply::{CLOSED, Ending, Reference, Reply, WaitError, Waits};
@@ -33,7 +34,7 @@ pub use session::{Overview, Program, ReplyWait, Running, Sent, Session, SessionE
 pub use settings::{Settings, create_settings, settings_file, step_zoom};
 pub use shell::{IntegrationError, ShellIntegration};
 pub use watch::{FileWatch, WatchError};
-pub use workspace::{Folder, Member, Places, Scope, Workspace, WorkspaceFile, reference_path};
+pub use workspace::{Folder, ListedFile, Member, Places, Scope, Workspace, reference_path};
 pub use workspace_file::{WorkspaceFileError, is_workspace_file};
 
 /// yap's version, as the workspace declares it.

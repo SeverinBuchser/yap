@@ -95,7 +95,7 @@ A Card showing one file of a Workspace, with its modes (the rendered view, the s
 _Avoid_: Editor (Viewers don't save), preview
 
 **Search**:
-A Card holding a search field over a Workspace's files and the other Cards it can open (the History, a new Terminal). What you pick replaces it, in the same place. Picking a side of a Card's split button adds one there.
+A Card holding a search field over a Workspace's files and the other Cards it can open (the History, the Find Card, a new Terminal). What you pick replaces it, in the same place. Picking a side of a Card's split button adds one there.
 _Avoid_: Palette (that's ⌘P's search, which opens what you pick elsewhere), finder
 
 **Find**:
