@@ -36,16 +36,36 @@ _Avoid_: cwd (outside code that talks to the OS)
 
 ## Files
 
-**Project**:
-The folder a yap window works in: the git repository it was opened in, or that folder outside git. Its Cards open files from it, named by their path inside it, and new Terminals start in it. yap reads nothing outside it.
-_Avoid_: Workspace, repo (for the Project itself)
+**Workspace**:
+The Folders a yap window works in. Its Cards open files from all of them, and yap reads nothing outside them. A file is named by its path inside its Folder, with a Badge unless it's from the Workspace root.
+_Avoid_: Project, repo (for the Workspace itself)
+
+**Workspace file**:
+A file that lists a Workspace's Folders and holds its settings: yap's own (`.yap-workspace`), or one from Cursor or VS Code (`.code-workspace`). A Workspace doesn't need one.
+_Avoid_: project file, config (that's yap's global settings)
+
+**Folder**:
+One of the folders that make up a Workspace, anywhere on disk, in a git repository or not, with the submodules inside it. A file in nested Folders belongs to the innermost. Lowercase, a folder is any folder on disk.
+_Avoid_: Directory (a Working directory is a Session's), root
+
+**Workspace root**:
+The Folder new Terminals start in: the first one a Workspace file lists, or the only one without a file. Every Workspace has one.
+_Avoid_: main folder, Project root
+
+**Worktree**:
+Another checkout of a repository in a Workspace, made with git's worktrees. It isn't a Folder: it holds the same Folders at another commit, so a file keeps its name and gets a Badge. Worktrees join and leave the Workspace as they're created and removed. One you open yap in is a Folder like any other.
+_Avoid_: branch, copy, checkout (that can also be the main one)
+
+**Badge**:
+What says where a file is from when it isn't the Workspace root's main checkout: its Folder or submodule, its Worktree, or both. A Folder goes by the name its Workspace file gives it, else by its own.
+_Avoid_: prefix, label, tag
 
 **Change**:
-How a file in a Project differs from its last commit: added, modified or deleted. A Project outside git has none.
+How a file in a Workspace differs from its last commit: added, modified or deleted. A Folder outside git has none.
 _Avoid_: Diff (that's how a Change is shown), status
 
 **History**:
-A Project's commits, newest first, with its uncommitted Changes on top, and the files each commit changed. Narrowed to one file, it's that file's commits. Read from git; a Project outside git has none.
+The commits of one checkout in a Workspace (a repository, a submodule or a Worktree), newest first, with its uncommitted Changes on top, and the files each commit changed. Narrowed to one file, it's that file's commits; for a Folder below its repository's top, it's that Folder's. A Folder outside git has none, and yap doesn't offer to open one.
 _Avoid_: Log (that's git's command), timeline
 
 ## Window
@@ -59,11 +79,11 @@ A Card showing one Session, named after what runs in its foreground (`claude`, `
 _Avoid_: Shell (that's one Program a Terminal can run), console
 
 **Viewer**:
-A Card showing one file of a Project, with its modes (the rendered view, the source, and its Change), its own back and forward history, and a prompt bar that sends Prompts to the Target.
+A Card showing one file of a Workspace, with its modes (the rendered view, the source, and its Change), its own back and forward history, and a prompt bar that sends Prompts to the Target.
 _Avoid_: Editor (Viewers don't save), preview
 
 **Search**:
-A Card holding a search field over a Project's files and the other Cards it can open (the History, a new Terminal). What you pick replaces it, in the same place. Picking a side of a Card's split button adds one there.
+A Card holding a search field over a Workspace's files and the other Cards it can open (the History, a new Terminal). What you pick replaces it, in the same place. Picking a side of a Card's split button adds one there.
 _Avoid_: Palette (that's ⌘P's search, which opens what you pick elsewhere), finder
 
 **Split**:

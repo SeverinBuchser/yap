@@ -29,3 +29,10 @@ yap as the IDE that Claude Code's `/ide` connects to, so Claude knows what you'r
 - Leave out diagnostics and running notebook code: yap has no language server and no Jupyter kernel.
 - The protocol isn't a supported public API, so a Claude Code update could break it. [claudecode.nvim's notes](https://github.com/coder/claudecode.nvim/blob/main/PROTOCOL.md) are reverse-engineered, and untested with yap.
 - Open questions: does Claude still ask for edit approval in the terminal when the IDE doesn't offer `openDiff`? One port per Terminal, so only the Target gets the selection? Is a lock file in `~/.claude` fine, given that ADR 0006 leaves the Agent's configuration alone?
+
+## Commands
+
+A list of commands you search and run by name, as VS Code's Command Palette does.
+
+- The first command: source the Workspace's env file in every open Terminal, so they get its current variables. Without it, an edit reaches only Terminals opened afterwards (#10).
+- Open questions: is it part of ⌘P or a search of its own? What happens in a Terminal whose shell isn't at its prompt, such as one running an Agent? Can plugins (#14) add commands?
