@@ -18,6 +18,10 @@ _Avoid_: assistant, bot
 What an Agent is doing, in the words it reports: idle (free, waiting for a Prompt), working, blocked (it needs you: a permission, a question, a sign-in, or a Reply), done (its turn ended; idle once you've seen it), or error (its turn failed).
 _Avoid_: status, waiting, needs input
 
+**Conversation**:
+What you and an Agent have said to each other, which the Agent keeps and can resume in a new Session.
+_Avoid_: session (that's yap's), chat
+
 **Shell integration**:
 The scripts yap injects into zsh, bash and fish so a Session knows when its shell waits at its prompt and what command it runs, and so the shell can start an Agent with a Prompt (ADR 0003).
 _Avoid_: hooks (that's Claude Code's), shell plugin
@@ -75,7 +79,7 @@ One thing shown in the window: a Terminal, a Viewer, the History, or a Search.
 _Avoid_: Pane, panel, tab (a tab is how a Card shows in a Stack)
 
 **Terminal**:
-A Card showing one Session, named after what runs in its foreground (`claude`, `zsh`). There can be several; closing one ends its Session, and yap quits when the last one ends.
+A Card showing one Session, named after what runs in its foreground (`claude`, `zsh`). There can be several; closing one ends its Session.
 _Avoid_: Shell (that's one Program a Terminal can run), console
 
 **Viewer**:
