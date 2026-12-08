@@ -18,6 +18,8 @@ yap history src/auth.rs                   # the commits that changed one file
 yap history                               # the commits of the checkout you're in
 ```
 
+`yap open` shows files only: a folder, or a Workspace file to open as the Workspace, is for the user to open with `yap <path>`. `yap save <file>.yap-workspace` saves the Workspace as a Workspace file: run it only when the user asks.
+
 Open only what you point at, so the user's window doesn't fill with tabs. Each command prints nothing and exits 0; on failure it exits 1 and says why on stderr.
 
 ## Wait for the user's Reply

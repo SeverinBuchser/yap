@@ -5,6 +5,7 @@
 import { h, base } from "./dom.js";
 import { locatePaths, sessionRunning, cancelQueue } from "./backend.js";
 import { startDrag } from "./layout.js";
+import { W, fontStack } from "./workspace.js";
 import { TERMINAL, iconOf } from "./icons.js";
 
 const { invoke, Channel } = window.__TAURI__.core;
@@ -53,8 +54,8 @@ export function createTerminal(hooks, headExtras, { run = null, prompt = null } 
 
   const term = new Terminal({
     theme: AURA_DARK,
-    fontFamily: "Menlo, monospace",
-    fontSize: 13,
+    fontFamily: fontStack(),
+    fontSize: W.font.size,
     cursorBlink: true,
     scrollback: 10000,
     // Option stays Option: on Swiss and German layouts it types @, [, ], {, }, | and ~.
@@ -92,6 +93,13 @@ export function createTerminal(hooks, headExtras, { run = null, prompt = null } 
       term.dispose();
     },
     focus: () => term.focus(),
+    /** Draws it in the font the Settings choose. */
+    applyFont() {
+      if (term.options.fontFamily === fontStack() && term.options.fontSize === W.font.size) return;
+      term.options.fontFamily = fontStack();
+      term.options.fontSize = W.font.size;
+      if (card.id !== null) fit.fit();
+    },
     /** The fewest pixels the Card needs for `MIN_COLS` × `MIN_ROWS`, once it's on screen. */
     minimum() {
       const r = screen.querySelector(".xterm-screen")?.getBoundingClientRect();

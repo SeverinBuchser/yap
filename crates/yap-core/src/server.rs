@@ -10,6 +10,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use tiny_http::{Method, Request, Response};
 
+use crate::open_workspace::OpenWorkspace;
 use crate::place::PlaceError;
 use crate::reply::Waits;
 use crate::session::ReplyWait;
@@ -46,8 +47,8 @@ pub struct Wait {
 
 /// What the app does for the endpoint. Called on the request's own thread.
 pub trait App: Send + Sync {
-    /// The window's Workspace (ADR 0004).
-    fn workspace(&self) -> Arc<Workspace>;
+    /// The Workspace the window has open (ADR 0004).
+    fn open(&self) -> Arc<OpenWorkspace>;
     /// Shows `card`, as a tab on the Card used last; with `wait`, an Agent waits on it.
     fn show(&self, card: Show, wait: Option<Wait>);
     /// Brings the window to the front.
@@ -122,6 +123,8 @@ fn handle(mut request: Request, port: u16, app: &dyn App, waits: &Waits) {
         match read_body(&mut request) {
             Err(refusal) => refusal,
             Ok(raw) => match url.as_str() {
+                "/workspace" => parse(&raw).map_or_else(|e| e, |r| workspace(r, app)),
+                "/save" => parse(&raw).map_or_else(|e| e, |r| save(r, app)),
                 "/open" => parse(&raw).map_or_else(|e| e, |r| open(r, app, waits)),
                 "/history" => parse(&raw).map_or_else(|e| e, |r| history(r, app, waits)),
                 "/terminal" => parse(&raw).map_or_else(|e| e, |r| terminal(r, app)),
@@ -156,6 +159,20 @@ struct WaitRequest {
 }
 
 #[derive(Deserialize)]
+struct WorkspaceRequest {
+    /// A folder or a Workspace file, by its absolute path.
+    path: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct SaveRequest {
+    /// The Workspace file to write, by its absolute path.
+    path: PathBuf,
+    #[serde(default)]
+    force: bool,
+}
+
+#[derive(Deserialize)]
 struct OpenRequest {
     /// An absolute path: the CLI resolves it against its own working directory.
     path: PathBuf,
@@ -182,66 +199,88 @@ struct TerminalRequest {
     run: Option<String>,
 }
 
-/// `yap open`: a file of the Workspace as a Viewer, or, for a folder, the window that has it as its
-/// Workspace.
-fn open(request: OpenRequest, app: &dyn App, waits: &Waits) -> Answer {
-    let workspace = app.workspace();
-    if request.path.is_dir() {
-        if request.wait.wait {
-            return (400, "--wait shows a file or the History, not a folder".to_owned());
+/// `yap <path>`: the window that has that folder or Workspace file open comes to the front.
+fn workspace(request: WorkspaceRequest, app: &dyn App) -> Answer {
+    let open = app.open();
+    match open.is(&request.path) {
+        Ok(true) => {
+            app.focus();
+            (200, String::new())
         }
-        return match Workspace::of_folder(&request.path) {
-            Ok(found) if found.root() == workspace.root() => {
-                app.focus();
-                (200, String::new())
-            }
-            Ok(found) => (
-                409,
-                format!(
-                    "yap has another Workspace open ({}); open {} once several windows exist (#20)",
-                    workspace.root().display(),
-                    found.root().display()
-                ),
+        Ok(false) => (
+            409,
+            format!(
+                "yap has another Workspace open ({}); open {} once several windows exist (#20)",
+                open.identity().display(),
+                request.path.display()
             ),
-            Err(e) => (409, e.to_string()),
-        };
+        ),
+        Err(e) => (409, e.to_string()),
     }
-    if !request.path.is_file() {
-        return (409, format!("there's no file at {}", request.path.display()));
+}
+
+/// `yap save`: the Workspace as a Workspace file.
+fn save(request: SaveRequest, app: &dyn App) -> Answer {
+    match app.open().save(&request.path, request.force) {
+        Ok(()) => (200, String::new()),
+        Err(e) => (409, e.to_string()),
     }
-    match workspace.path_of(&request.path) {
-        Ok((place, path)) => show(app, waits, Show::File { root: place.root().to_path_buf(), path }, request.wait),
-        Err(e) => refused(&e, &workspace),
+}
+
+/// `yap open`: a file of the Workspace as a Viewer.
+fn open(request: OpenRequest, app: &dyn App, waits: &Waits) -> Answer {
+    match check_open(&request.path, &app.open().workspace()) {
+        Ok(card) => show(app, waits, card, request.wait),
+        Err(message) => (409, message),
     }
+}
+
+/// The Viewer that `yap open` shows for `path` in `workspace`, or why it shows none.
+pub fn check_open(path: &Path, workspace: &Workspace) -> Result<Show, String> {
+    if path.is_dir() {
+        return Err(format!("{path} is a folder: open it as the Workspace with `yap {path}`", path = path.display()));
+    }
+    if !path.is_file() {
+        return Err(format!("there's no file at {}", path.display()));
+    }
+    let (place, path) = workspace.path_of(path).map_err(|e| refusal(&e, workspace))?;
+    Ok(Show::File { root: place.root().to_path_buf(), path })
 }
 
 /// `yap history`: the History of a checkout in the Workspace, narrowed to a file and with a commit
 /// selected. Without a path, it's the checkout the command runs in, else the Workspace root's.
 fn history(request: HistoryRequest, app: &dyn App, waits: &Waits) -> Answer {
-    let workspace = app.workspace();
-    let (place, path) = match &request.path {
-        Some(path) => match workspace.path_of(path) {
-            Ok((place, _)) if !place.in_git() => return no_history(place.root()),
-            Ok((place, path)) => (place, Some(path).filter(|p| !p.is_empty())),
-            Err(e) => return refused(&e, &workspace),
-        },
-        None => {
-            let here = request.dir.as_deref().and_then(|dir| workspace.path_of(dir).ok()).map(|(place, _)| place);
-            match here.filter(|place| place.in_git()).or_else(|| workspace.history_place()) {
-                Some(place) => (place, None),
-                None => return no_history(workspace.root()),
-            }
-        }
-    };
-    let commit = match request.commit.as_deref().map(|c| place.commit(c)).transpose() {
-        Ok(commit) => commit,
-        Err(e) => return (409, e.to_string()),
-    };
-    show(app, waits, Show::History { root: place.root().to_path_buf(), path, commit }, request.wait)
+    let (path, commit, dir) = (request.path.as_deref(), request.commit.as_deref(), request.dir.as_deref());
+    match check_history(path, commit, dir, &app.open().workspace()) {
+        Ok(card) => show(app, waits, card, request.wait),
+        Err(message) => (409, message),
+    }
 }
 
-fn no_history(folder: &Path) -> Answer {
-    (409, format!("{} isn't in a git repository, so it has no History", folder.display()))
+/// The History that `yap history`, run in `dir`, shows in `workspace`, or why it shows none.
+pub fn check_history(
+    path: Option<&Path>,
+    commit: Option<&str>,
+    dir: Option<&Path>,
+    workspace: &Workspace,
+) -> Result<Show, String> {
+    let (place, path) = match path {
+        Some(path) => match workspace.path_of(path).map_err(|e| refusal(&e, workspace))? {
+            (place, _) if !place.in_git() => return Err(no_history(place.root())),
+            (place, path) => (place, Some(path).filter(|p| !p.is_empty())),
+        },
+        None => {
+            let here = dir.and_then(|dir| workspace.path_of(dir).ok()).map(|(place, _)| place);
+            let place = here.filter(|place| place.in_git()).or_else(|| workspace.history_place());
+            (place.ok_or_else(|| no_history(workspace.root()))?, None)
+        }
+    };
+    let commit = commit.map(|c| place.commit(c)).transpose().map_err(|e| e.to_string())?;
+    Ok(Show::History { root: place.root().to_path_buf(), path, commit })
+}
+
+fn no_history(folder: &Path) -> String {
+    format!("{} isn't in a git repository, so it has no History", folder.display())
 }
 
 /// `yap terminal`: a new Terminal in the Workspace root.
@@ -270,12 +309,12 @@ fn show(app: &dyn App, waits: &Waits, card: Show, request: WaitRequest) -> Answe
     }
 }
 
-fn refused(error: &PlaceError, workspace: &Workspace) -> Answer {
+fn refusal(error: &PlaceError, workspace: &Workspace) -> String {
     match error {
         PlaceError::Outside(path) => {
-            (409, format!("{path} is outside the Workspace yap has open ({})", workspace.root().display()))
+            format!("{path} is outside the Workspace ({})", workspace.root().display())
         }
-        e => (409, e.to_string()),
+        e => e.to_string(),
     }
 }
 

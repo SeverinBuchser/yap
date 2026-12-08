@@ -1,0 +1,93 @@
+# Workspace files
+
+A Workspace file lists the Folders of a Workspace and holds its settings. You don't need one to open a single folder.
+
+```sh
+yap save app.yap-workspace    # save the Workspace yap has open
+yap app.yap-workspace         # open it
+```
+
+`yap save` needs `--force` to write over an existing file.
+
+## Formats
+
+yap reads and writes two formats. The file's extension says which.
+
+`.yap-workspace` is yap's own:
+
+```jsonc
+{
+  "folders": [{ "path": "web", "name": "Deployment" }, { "path": "web/frontend" }],
+  "environment": {
+    "variables": { "LOG_LEVEL": "debug" },
+    "file": "secrets/dev.env"
+  },
+  "ignore": ["vendor/", "*.lock"],
+  "defaultAgent": "codex"
+}
+```
+
+`.code-workspace` is Cursor's and VS Code's. yap's settings go in its `settings` block, after `yap.`:
+
+```jsonc
+{
+  "folders": [{ "path": "web" }],
+  "settings": {
+    "editor.tabSize": 2,
+    "yap.environment": { "variables": { "LOG_LEVEL": "debug" } },
+    "yap.ignore": ["vendor/"],
+    "yap.defaultAgent": "codex"
+  }
+}
+```
+
+Both are JSON, with comments and trailing commas allowed. yap ignores keys it doesn't know. Paths are relative to the Workspace file, which can be anywhere.
+
+Saving over a `.code-workspace` keeps Cursor's own settings and tasks, but not comments. Saving a `.code-workspace` as a `.yap-workspace` leaves them behind; the original isn't touched.
+
+## Settings
+
+Only `folders` is required.
+
+| Key | What it sets |
+|---|---|
+| `folders` | The Workspace's Folders. The first is the Workspace root, where new Terminals start. `name` is the Folder's Badge, instead of its name on disk. |
+| `environment` | The environment variables of new Terminals: see [below](#environment). |
+| `ignore` | Files to hide from ⌘P, the Search and Find in the Workspace: patterns as in `.gitignore`, matched inside each Folder, its submodules and its Worktrees. A hidden file still opens from a link, the History or `yap open`. |
+| `font`, `zoom`, `defaultAgent` | Override your [Settings](settings.md), key by key. |
+
+## Environment
+
+The variables come from two places:
+
+- **`environment.variables`**, in the Workspace file itself.
+- **The env file.** That's the one `environment.file` names. Without it, yap loads the env file named after the Workspace file, next to it, if there is one: `sb.wat.env` for `sb.wat.yap-workspace` or `sb.wat.code-workspace`. Keep it out of git: it may hold secrets.
+
+The env file is plain dotenv:
+
+```sh
+# a comment
+API_URL=http://localhost:8000
+export TOKEN='taken as it is, $ and all'
+GREETING="hello\nthere"
+```
+
+Values aren't expanded: `$HOME` stays `$HOME`.
+
+yap reads the env file each time a Terminal opens. Terminals that are open already keep the variables they started with. If the file can't be read or has a bad line, the Terminal still opens, and yap says what's wrong.
+
+When several set the same variable, the later one in this list wins:
+
+1. the environment yap was started with
+2. the env file
+3. `environment.variables`
+4. yap's own variables, such as `YAP_TERMINAL`
+5. your shell's dotfiles, such as `.zshrc`
+
+yap adds its plugin to `CLAUDE_CODE_PLUGIN_DIRS`, after what you set.
+
+## Edits
+
+Edits to the Workspace file apply at once, except that open Terminals keep their environment and folder. If an edit breaks the file, yap keeps the last good version and says so.
+
+A Folder that doesn't exist is left out, and joins once it appears. If the root doesn't exist, the Workspace doesn't open.

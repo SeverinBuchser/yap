@@ -19,7 +19,7 @@ ditto target/release/bundle/macos/yap.app ~/Applications/yap.app
 
 ## Usage
 
-Open yap, or run `yap .` in a folder to open it as the Workspace. Its Terminals run your login shell in the Workspace root, so start Claude Code in one with `claude`, or type a Prompt in any prompt bar: at a shell's prompt it starts `claude` with it, and while a Program runs it waits in the Terminal's queue.
+Open yap, or run `yap .` in a folder to open it as the Workspace. Its Terminals run your login shell in the Workspace root, so start Claude Code in one with `claude`, or type a Prompt in any prompt bar: at a shell's prompt it starts your default Agent with it (`claude`, unless your Settings say otherwise), and while a Program runs it waits in the Terminal's queue.
 
 Agents drive yap with the `yap` command, which `yap help` lists:
 
@@ -29,6 +29,15 @@ yap history --commit 3f2a9c1                          # the History, with a comm
 yap open src/auth.rs --wait --message 'Like this?'    # show it, and print your Reply as JSON
 yap terminal --run 'npm run dev'                      # a new Terminal running a command
 ```
+
+```sh
+yap save app.yap-workspace                            # save the Workspace as a Workspace file
+yap app.yap-workspace                                 # open it
+```
+
+A Workspace file lists several Folders, and holds the Workspace's environment variables and settings: see [the guide to Workspace files](docs/workspace-file.md). yap also opens Cursor's and VS Code's `.code-workspace` files.
+
+Your [Settings](docs/settings.md) (the font, its size, the zoom and the default Agent) are in `~/.config/yap/settings.json`, which ⌘, opens. ⌘+, ⌘− and ⌘0 zoom the window.
 
 A Claude Code started in yap learns these from yap's skill (`/yap:yap`, or `yap agent-help`), and shows its state as a dot on its Terminal (Claude Code 2.1.295 or later).
 

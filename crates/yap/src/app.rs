@@ -3,13 +3,13 @@
 //! the CLI asked for).
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
 use yap_core::server::Server;
-use yap_core::{ShellIntegration, Waits, Workspace};
+use yap_core::{OpenWorkspace, ShellIntegration, Waits, Workspace, create_settings, settings_file, step_zoom};
 
 use crate::files::{self, Watched};
 use crate::remote::{self, Remote};
@@ -17,16 +17,30 @@ use crate::terminals::{self, Launch, Sessions};
 
 /// The window's Workspace, and how its Terminals start.
 pub(crate) struct Window {
-    pub(crate) workspace: Arc<Workspace>,
+    pub(crate) open: Arc<OpenWorkspace>,
     pub(crate) launch: Launch,
+    /// The zoom you chose with ⌘+ and ⌘−, in percent, until ⌘0 goes back to the Settings'.
+    zoom: Mutex<Option<f64>>,
 }
 
-/// Starts the app with `folder`'s Workspace and blocks until it quits. Without a folder, the
+impl Window {
+    /// The window's Workspace right now.
+    pub(crate) fn workspace(&self) -> Arc<Workspace> {
+        self.open.workspace()
+    }
+
+    /// The window's zoom, in percent.
+    fn zoom(&self) -> f64 {
+        self.zoom.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or_else(|| self.open.settings().zoom)
+    }
+}
+
+/// Starts the app with the folder or Workspace file `path` and blocks until it quits. Without one, the
 /// Workspace is the folder yap was started from, or your home folder when Finder or the Dock started
 /// it (in `/`).
-pub(crate) fn run(folder: Option<PathBuf>) {
-    let workspace = match open_workspace(folder) {
-        Ok(workspace) => Arc::new(workspace),
+pub(crate) fn run(path: Option<PathBuf>) {
+    let open = match open_workspace(path) {
+        Ok(open) => open,
         Err(e) => {
             eprintln!("yap: {e}");
             std::process::exit(1);
@@ -40,9 +54,11 @@ pub(crate) fn run(folder: Option<PathBuf>) {
             let (sessions, waits) = (Arc::clone(&sessions), Arc::clone(&waits));
             move |app| {
                 let launch = Launch { integration: integration(), plugin: plugin(app.handle()) };
-                app.manage(Window { workspace: Arc::clone(&workspace), launch });
-                let remote = Arc::new(Remote::new(app.handle().clone(), workspace, sessions));
+                app.manage(Window { open: Arc::clone(&open), launch, zoom: Mutex::default() });
+                let remote = Arc::new(Remote::new(app.handle().clone(), Arc::clone(&open), sessions));
                 app.manage(Arc::clone(&remote));
+                apply_zoom(app.handle());
+                follow(&open, app.handle(), &remote);
                 serve(remote, waits);
                 Ok(())
             }
@@ -66,6 +82,8 @@ pub(crate) fn run(folder: Option<PathBuf>) {
             remote::notify,
             quit,
             window_workspace,
+            zoom,
+            edit_settings,
             files::workspace_files,
             files::file_change,
             files::read_file,
@@ -89,15 +107,44 @@ pub(crate) fn run(folder: Option<PathBuf>) {
     }
 }
 
-/// The Workspace of `folder`, or of the folder yap started in, or of your home folder.
-fn open_workspace(folder: Option<PathBuf>) -> Result<Workspace, String> {
-    if let Some(folder) = folder {
-        return Workspace::of_folder(&folder).map_err(|e| e.to_string());
+/// The Workspace of `path`, or of the folder yap started in, or of your home folder.
+fn open_workspace(path: Option<PathBuf>) -> Result<Arc<OpenWorkspace>, String> {
+    let settings = settings_file(cfg!(debug_assertions), |key| std::env::var(key).ok());
+    if let Some(folder) = settings.as_deref().and_then(Path::parent) {
+        // Best effort: edits to your settings file can only be followed in a folder that's there.
+        let _ = std::fs::create_dir_all(folder);
     }
     let started_in = std::env::current_dir().ok().filter(|dir| dir.parent().is_some());
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let dir = started_in.or(home).ok_or("can't tell which folder to open: HOME isn't set")?;
-    Workspace::of_folder(&dir).map_err(|e| e.to_string())
+    let path = path.or(started_in).or(home).ok_or("can't tell which folder to open: HOME isn't set")?;
+    OpenWorkspace::open(&path, settings).map_err(|e| e.to_string())
+}
+
+/// Keeps the window on its Workspace and Settings as they change, and says what's wrong with them.
+fn follow(open: &Arc<OpenWorkspace>, app: &AppHandle, remote: &Arc<Remote>) {
+    let (app, remote, following) = (app.clone(), Arc::clone(remote), Arc::downgrade(open));
+    let before = Mutex::new(open.settings().zoom);
+    open.listen(move |notices| {
+        for notice in notices {
+            remote.notice(notice);
+        }
+        let Some(open) = following.upgrade() else { return };
+        let zoom = open.settings().zoom;
+        let before = std::mem::replace(&mut *before.lock().unwrap_or_else(|e| e.into_inner()), zoom);
+        // A new zoom in the Settings applies over one you chose.
+        if zoom != before {
+            *app.state::<Window>().zoom.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            apply_zoom(&app);
+        }
+        remote.workspace_changed();
+    });
+}
+
+/// Draws the window at its zoom.
+fn apply_zoom(app: &AppHandle) {
+    let Some(webview) = app.get_webview_window("main") else { return };
+    // Best effort: the window stays as it was.
+    let _ = webview.set_zoom(app.state::<Window>().zoom() / 100.0).inspect_err(|e| eprintln!("yap: can't zoom: {e}"));
 }
 
 /// Starts the CLI's endpoint on a thread of its own. Best effort: without it yap still works, only
@@ -137,17 +184,51 @@ fn quit(app: AppHandle) {
     app.exit(0);
 }
 
+/// Zooms the window `steps` steps in (out, when negative), or back to the Settings' zoom when 0.
+#[tauri::command]
+fn zoom(app: AppHandle, window: State<'_, Window>, steps: i32) {
+    let zoom = (steps != 0).then(|| step_zoom(window.zoom(), steps));
+    *window.zoom.lock().unwrap_or_else(|e| e.into_inner()) = zoom;
+    apply_zoom(&app);
+}
+
+/// Opens your settings file in the system's default text editor, creating it first if needed.
+#[tauri::command]
+async fn edit_settings() -> Result<(), String> {
+    let file = settings_file(cfg!(debug_assertions), |key| std::env::var(key).ok()).ok_or("HOME isn't set")?;
+    let error = |e: std::io::Error| format!("can't open {}: {e}", file.display());
+    create_settings(&file).map_err(error)?;
+    let mut editor = if cfg!(target_os = "macos") {
+        let mut open = std::process::Command::new("/usr/bin/open");
+        open.arg("-t");
+        open
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    let status = editor.arg(&file).status().map_err(error)?;
+    if status.success() { Ok(()) } else { Err(format!("no text editor opened {}", file.display())) }
+}
+
 /// The Workspace, as the page sees it.
 #[derive(Serialize)]
 pub(crate) struct WorkspaceInfo {
     /// The Workspace root.
     root: String,
-    /// The Workspace's name, which is its root's.
     name: String,
     /// The Agent a Prompt starts at a shell's prompt.
-    agent: &'static str,
+    agent: String,
+    font: FontInfo,
+    /// The window's zoom, in percent.
+    zoom: f64,
     places: Vec<PlaceInfo>,
     scopes: Vec<ScopeInfo>,
+}
+
+/// The font the Settings choose, its size being Terminals' only.
+#[derive(Serialize)]
+struct FontInfo {
+    family: String,
+    size: f64,
 }
 
 /// A Place, as the page sees it: its `root` names it in every other command.
@@ -170,7 +251,8 @@ struct ScopeInfo {
 /// The window's Workspace and its Places, and the Agent its Prompts start.
 #[tauri::command]
 pub(crate) async fn window_workspace(window: State<'_, Window>) -> Result<WorkspaceInfo, String> {
-    let workspace = &window.workspace;
+    let workspace = window.workspace();
+    let settings = window.open.settings();
     let places = workspace.places();
     let text = |path: &Path| path.to_string_lossy().into_owned();
     let infos = places.members().iter().map(|m| PlaceInfo {
@@ -183,8 +265,10 @@ pub(crate) async fn window_workspace(window: State<'_, Window>) -> Result<Worksp
     let scopes = places.scopes().into_iter();
     Ok(WorkspaceInfo {
         root: text(workspace.root()),
-        name: workspace.name(),
-        agent: yap_core::DEFAULT_AGENT,
+        name: window.open.name(),
+        agent: settings.default_agent,
+        font: FontInfo { family: settings.font_family, size: settings.font_size },
+        zoom: window.zoom(),
         places: infos.collect(),
         scopes: scopes.map(|s| ScopeInfo { name: s.name, roots: s.roots.iter().map(|r| text(r)).collect() }).collect(),
     })

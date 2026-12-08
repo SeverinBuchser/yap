@@ -16,7 +16,7 @@ use crate::terminals::Sessions;
 
 /// The Place at `root`, if it's in the window's Workspace.
 fn place(window: &Window, root: &str) -> Result<Place, String> {
-    window.workspace.place(Path::new(root)).map_err(|e| e.to_string())
+    window.workspace().place(Path::new(root)).map_err(|e| e.to_string())
 }
 
 /// A file of the Workspace, as the page sees it.
@@ -30,7 +30,7 @@ pub(crate) struct FileInfo {
 /// Every file in the Workspace, with its Change, for the file search.
 #[tauri::command]
 pub(crate) async fn workspace_files(window: State<'_, Window>) -> Result<Vec<FileInfo>, String> {
-    let files = window.workspace.files().into_iter();
+    let files = window.workspace().files().into_iter();
     Ok(files
         .map(|f| FileInfo {
             root: f.root.to_string_lossy().into_owned(),
@@ -130,7 +130,7 @@ pub(crate) async fn resolve_file(
     path: String,
 ) -> Result<(PathBuf, String), String> {
     let from = place(&window, &root)?;
-    let (place, path) = window.workspace.path_of(&from.root().join(path)).map_err(|e| e.to_string())?;
+    let (place, path) = window.workspace().path_of(&from.root().join(path)).map_err(|e| e.to_string())?;
     Ok((place.root().to_path_buf(), path))
 }
 
@@ -146,7 +146,7 @@ pub(crate) async fn reference_paths(
     files: Vec<WatchedFile>,
 ) -> Result<Vec<String>, String> {
     let dir = if fresh {
-        Some(window.workspace.root().to_path_buf())
+        Some(window.workspace().root().to_path_buf())
     } else {
         session.and_then(|id| sessions.get(id).ok()?.working_dir())
     };

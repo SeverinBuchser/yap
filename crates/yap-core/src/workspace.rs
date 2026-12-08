@@ -6,6 +6,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
+
 use crate::place::{Change, Place, PlaceError, git, path_in, split_nul};
 
 /// How long yap trusts which Places a Workspace has before it looks again: Worktrees and
@@ -117,6 +119,8 @@ pub struct Workspace {
     folders: Vec<Folder>,
     /// The root's path, with every link resolved.
     root: PathBuf,
+    /// What the search leaves out, in each Place.
+    ignore: Gitignore,
     places: Mutex<Option<(Instant, Arc<Places>)>>,
 }
 
@@ -132,7 +136,19 @@ impl Workspace {
     pub fn new(folders: Vec<Folder>) -> Result<Self, PlaceError> {
         let first = folders.first().ok_or(PlaceError::NoFolders)?;
         let root = Place::at(&first.path)?.root().to_path_buf();
-        Ok(Self { folders, root, places: Mutex::default() })
+        Ok(Self { folders, root, ignore: Gitignore::empty(), places: Mutex::default() })
+    }
+
+    /// The Workspace with the files that `patterns` match (as in `.gitignore`, inside each Place)
+    /// left out of `files`. Patterns that can't be read match nothing.
+    pub fn ignoring(mut self, patterns: &[String]) -> Self {
+        let mut builder = GitignoreBuilder::new("");
+        for pattern in patterns {
+            // Best effort: the Workspace file's reader has already said which ones are bad.
+            let _ = builder.add_line(None, pattern);
+        }
+        self.ignore = builder.build().unwrap_or_else(|_| Gitignore::empty());
+        self
     }
 
     /// The Folders, as they were listed.
@@ -143,11 +159,6 @@ impl Workspace {
     /// The Workspace root: where new Terminals start.
     pub fn root(&self) -> &Path {
         &self.root
-    }
-
-    /// The Workspace's name: its root's.
-    pub fn name(&self) -> String {
-        self.folders[0].name.clone().unwrap_or_else(|| name_of(&self.root))
     }
 
     /// The Workspace's Places, at most `PLACES_TTL` old.
@@ -192,7 +203,11 @@ impl Workspace {
                 places.members.iter().map(|member| scope.spawn(|| list(member, &places.members))).collect();
             listing.into_iter().map(|thread| thread.join().unwrap_or_default()).collect()
         });
-        listed.into_iter().flatten().collect()
+        listed
+            .into_iter()
+            .flatten()
+            .filter(|f| !self.ignore.matched_path_or_any_parents(&f.path, false).is_ignore())
+            .collect()
     }
 
     /// The Place and path of `printed`, a path a Program printed while in `from`, if it names a

@@ -2,7 +2,7 @@
 // the History and Searches. It shows what the CLI asks for (ADR 0005), keeps the Target, and tells
 // you when an Agent is done or blocked where you can't see it.
 
-import { h, base, toast } from "./dom.js";
+import { h, base, toast, notice } from "./dom.js";
 import { createTerminal, stateDot, stateTitle } from "./terminal.js";
 import { L, start, render, refresh, focused, nodeOfCard, closeCard, addCard, replaceCard, leaves, lastUsed, touch } from "./layout.js";
 import { Viewer, openFile, hooks } from "./viewer.js";
@@ -12,8 +12,8 @@ import { History } from "./history.js";
 import { splitButton, closeFan, fanOpen } from "./splitmenu.js";
 import { openPalette, closePalette, paletteOpen } from "./palette.js";
 import { showPeek, peekSoon, peekLeave, hidePeek, expandPeek, peekShown } from "./peek.js";
-import { listenRemote, seenSession, notify } from "./backend.js";
-import { inGit, badgeText, historyPlaces, onWorkspace, refreshWorkspace } from "./workspace.js";
+import { listenRemote, seenSession, notify, zoom, editSettings } from "./backend.js";
+import { W, fontStack, inGit, badgeText, historyPlaces, onWorkspace, refreshWorkspace } from "./workspace.js";
 import { HISTORY, search } from "./icons.js";
 
 const { invoke } = window.__TAURI__.core;
@@ -218,6 +218,7 @@ document.querySelector("#titlebar .barsearch").addEventListener("click", openSea
 
 // ---------- what the CLI asks for ----------
 async function showRemote(request) {
+  if (request.kind === "notice") { notice(request.text); return; }
   // The Place may have joined just now: its Badge is shown right away.
   await refreshWorkspace().catch((e) => console.error("yap:", e));
   let card = null;
@@ -233,7 +234,21 @@ async function showRemote(request) {
 
 // ---------- start ----------
 await refreshWorkspace().catch((e) => console.error("yap:", e));
-onWorkspace(() => refresh());
+/** Shows the Workspace and the Settings as they are now. */
+function applyWorkspace() {
+  const style = document.documentElement.style;
+  style.setProperty("--mono", fontStack());
+  style.setProperty("--zoom", W.zoom / 100);
+  if (!L.root) return;
+  const roots = new Set(W.places.map((p) => p.root));
+  for (const { card } of leaves(L.root)) {
+    card.workspaceChanged?.(roots);
+    card.applyFont?.();
+  }
+  refresh();
+}
+applyWorkspace();
+onWorkspace(applyWorkspace);
 const first = newTerminal();
 start(first);
 render();
@@ -253,6 +268,12 @@ addEventListener("keydown", (e) => {
   const cmd = e.metaKey && !e.ctrlKey && !e.altKey;
   const take = () => { e.preventDefault(); e.stopPropagation(); };
   if (cmd && e.key.toLowerCase() === "p") { take(); openSearch(); return; }
+  if (cmd && ["+", "=", "-", "0"].includes(e.key)) {
+    take();
+    zoom(e.key === "0" ? 0 : e.key === "-" ? -1 : 1).then(refreshWorkspace).catch((err) => console.error("yap:", err));
+    return;
+  }
+  if (cmd && e.key === ",") { take(); editSettings().catch((err) => toast(String(err))); return; }
   if (cmd && e.key.toLowerCase() === "d") {
     take();
     const n = focused();

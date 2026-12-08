@@ -7,9 +7,13 @@ import { windowWorkspace } from "./backend.js";
 /** How often the page looks for Worktrees and Folders that joined or left. */
 const POLL_MS = 4000;
 
-/** The Workspace: its root, its name, the Agent a Prompt starts, its Places (`[{ root, name, badges,
+/** The Workspace: its root, its name, the Agent a Prompt starts, the font (its size being
+ *  Terminals'), the window's zoom in percent, its Places (`[{ root, name, badges,
  *  git, worktree }]`), and what a search can be narrowed to (`[{ name, roots }]`). */
-export const W = { root: null, name: "", agent: "claude", places: [], scopes: [] };
+export const W = { root: null, name: "", agent: "claude", font: { family: "Menlo", size: 13 }, zoom: 100, places: [], scopes: [] };
+
+/** The font as CSS takes it, with Menlo where it isn't installed. */
+export const fontStack = () => `${JSON.stringify(W.font.family)}, Menlo, ui-monospace, monospace`;
 
 /** Every Place seen so far, by its root: a Viewer keeps its Badge when its Place leaves. */
 const seen = new Map();

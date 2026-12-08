@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use yap_core::server::{App, Server, Show, Wait};
-use yap_core::{Reference, Reply, ReplyWait, Waits, Workspace};
+use yap_core::{OpenWorkspace, Reference, Reply, ReplyWait, Waits};
 
 const YAP: &str = env!("CARGO_BIN_EXE_yap");
 
@@ -19,13 +19,13 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 struct FakeApp {
-    workspace: Mutex<Option<Arc<Workspace>>>,
+    open: Mutex<Option<Arc<OpenWorkspace>>>,
     shown: Mutex<Vec<(Show, Option<Wait>)>>,
 }
 
 impl App for FakeApp {
-    fn workspace(&self) -> Arc<Workspace> {
-        self.workspace.lock().unwrap().clone().unwrap()
+    fn open(&self) -> Arc<OpenWorkspace> {
+        self.open.lock().unwrap().clone().unwrap()
     }
 
     fn show(&self, card: Show, wait: Option<Wait>) {
@@ -88,7 +88,7 @@ struct Running {
 fn start() -> Running {
     let repo = Repo::new();
     let app = Arc::new(FakeApp::default());
-    *app.workspace.lock().unwrap() = Some(Arc::new(Workspace::of_folder(&repo.0).unwrap()));
+    *app.open.lock().unwrap() = Some(OpenWorkspace::open(&repo.0, None).unwrap());
     let server = Server::bind(0).unwrap();
     let port = server.port();
     let waits = Arc::new(Waits::new());
@@ -223,6 +223,65 @@ fn terminal_runs_the_command_it_is_given() {
     assert_eq!(running.shown(), vec![(Show::Terminal { run: Some("npm run dev".into()) }, None)]);
 }
 
+/// A port nothing listens on.
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+#[test]
+fn a_folder_or_a_workspace_file_is_opened_as_the_workspace() {
+    let running = start();
+    std::fs::write(running.repo.0.join("other.yap-workspace"), r#"{ "folders": [{ "path": "src" }] }"#).unwrap();
+
+    let same = yap(running.port, &running.repo.0, &["src"]).output().unwrap();
+    let other = yap(running.port, &running.repo.0, &["other.yap-workspace"]).output().unwrap();
+    let file = yap(running.port, &running.repo.0, &["src/auth.rs"]).output().unwrap();
+
+    assert_eq!(same.status.code(), Some(0), "{}", stderr(&same));
+    assert_eq!(other.status.code(), Some(1));
+    assert!(stderr(&other).contains("another Workspace"), "{}", stderr(&other));
+    assert_eq!(file.status.code(), Some(1));
+    assert!(stderr(&file).contains("yap open"), "{}", stderr(&file));
+}
+
+#[test]
+fn save_writes_a_workspace_file_named_from_the_working_directory() {
+    let running = start();
+    let save = |args: &[&str]| yap(running.port, &running.repo.0, args).output().unwrap().status.code();
+
+    let codes = [
+        save(&["save", "app.yap-workspace"]),
+        save(&["save", "app.yap-workspace"]),
+        save(&["save", "app.yap-workspace", "--force"]),
+        save(&["save", "app.json"]),
+    ];
+
+    assert_eq!(codes, [Some(0), Some(1), Some(0), Some(1)]);
+    assert!(running.repo.0.join("app.yap-workspace").is_file());
+}
+
+#[test]
+fn what_cant_be_shown_doesnt_start_yap() {
+    let (here, elsewhere) = (Repo::new(), Repo::new());
+    std::fs::write(here.0.join("bad.yap-workspace"), "{").unwrap();
+    let outside = elsewhere.0.join("src/auth.rs");
+
+    for (args, why) in [
+        (&["open", outside.to_str().unwrap()][..], "outside the Workspace"),
+        (&["open", "src"], "open it as the Workspace with `yap "),
+        (&["open", "missing.rs"], "there's no file"),
+        (&["history", outside.to_str().unwrap()], "outside the Workspace"),
+        (&["bad.yap-workspace"], "isn't valid JSON"),
+        (&["gone.yap-workspace"], "there's nothing at"),
+        (&["src/auth.rs"], "show a file with `yap open "),
+        (&["save", "app.yap-workspace"], "yap isn't running"),
+    ] {
+        let output = yap(free_port(), &here.0, args).output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "yap {args:?}");
+        assert!(stderr(&output).contains(why), "yap {args:?}: {}", stderr(&output));
+    }
+}
+
 #[test]
 fn bad_arguments_exit_2_without_reaching_the_app() {
     let running = start();
@@ -246,7 +305,7 @@ fn help_lists_the_commands() {
     let output = yap(1, Path::new("/"), &["help"]).output().unwrap();
 
     assert_eq!(output.status.code(), Some(0));
-    for command in ["yap open", "yap history", "yap terminal", "yap agent-help"] {
+    for command in ["yap save", "yap open", "yap history", "yap terminal", "yap agent-help"] {
         assert!(stdout(&output).contains(command), "help doesn't list {command}");
     }
 }

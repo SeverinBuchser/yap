@@ -7,6 +7,12 @@ const { invoke, Channel } = window.__TAURI__.core;
 /** The window's Workspace, as `W` in workspace.js holds it. */
 export const windowWorkspace = () => invoke("window_workspace");
 
+/** Zooms the window `steps` steps in (out, when negative), or back to the Settings' zoom when 0. */
+export const zoom = (steps) => invoke("zoom", { steps });
+
+/** Opens your settings file in the system's text editor. */
+export const editSettings = () => invoke("edit_settings");
+
 /** Which of `paths`, as Session `id` printed them, name files in the Workspace: for each,
  *  `{ root, path }`, or null. */
 export const locatePaths = (id, paths) => invoke("locate_paths", { id, paths }).then((found) => found.map((f) => f && { root: f[0], path: f[1] }));
@@ -43,7 +49,8 @@ export const closeWait = (id) => invoke("close_wait", { id });
 /** Shows a system notification. */
 export const notify = (title, body) => invoke("notify", { title, body }).catch((e) => console.error("yap:", e));
 
-/** Calls `onRequest(request)` with each Card the CLI asks for: `{ kind: "file", root, path, wait }`,
+/** Calls `onRequest(request)` with each thing to show: `{ kind: "notice", text }` to tell you,
+ *  `{ kind: "workspace" }` when the Workspace or the Settings changed, and the Cards the CLI asks for: `{ kind: "file", root, path, wait }`,
  *  `{ kind: "history", root, path, commit, wait }` or `{ kind: "terminal", run }`, `wait` being
  *  `{ id, terminal, message }` or null. */
 export function listenRemote(onRequest) {

@@ -25,7 +25,10 @@ thiserror = "2"
 notify = "9"
 # The Tauri commands' arguments and results, and the endpoint's JSON; Tauri depends on it already.
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# With `preserve_order`, so saving a Workspace file keeps Cursor's settings in their order.
+serde_json = { version = "1", features = ["preserve_order"] }
+# A Workspace file's `ignore` patterns (#10), read as git reads them: from the ripgrep project.
+ignore = "0.4"
 # The CLI's endpoint (ADR 0005): a small blocking HTTP server, one thread per request, as in wat.
 tiny_http = "0.12"
 # Tells you an Agent is done or blocked while you can't see its Terminal (#7), as in wat.

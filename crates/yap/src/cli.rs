@@ -1,6 +1,6 @@
-//! The CLI Agents (and you) drive the running app with (ADR 0005, issue #5): `yap open`,
-//! `yap history` and `yap terminal` post to its endpoint, starting the app when it isn't running;
-//! with `--wait` they block until you reply and print the Reply (issue #6).
+//! The CLI Agents (and you) drive the running app with (ADR 0005, issue #5): `yap <path>`,
+//! `yap open`, `yap history` and `yap terminal` post to its endpoint, starting the app when it isn't
+//! running, and `yap save` saves the Workspace it has open (issue #10); with `--wait` they block until you reply and print the Reply (issue #6).
 
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use yap_core::client::{self, ClientError};
-use yap_core::server;
+use yap_core::{OpenWorkspace, Workspace, is_workspace_file, server};
 
 /// The skill `agent-help` prints: the one the plugin gives Claude Code inside yap (ADR 0006).
 const AGENT_HELP: &str = include_str!("../../../plugin/skills/yap/SKILL.md");
@@ -19,10 +19,14 @@ const LAUNCH_TIMEOUT: Duration = Duration::from_secs(15);
 /// How often the CLI tries to reach an app it started.
 const LAUNCH_POLL: Duration = Duration::from_millis(250);
 
-const USAGE: &str = "usage: yap                      start yap in your home folder
-       yap <folder>             start yap with that Workspace, or bring its window to the front
+const USAGE: &str = "usage: yap                      start yap in this folder
+       yap <folder>             open that folder as the Workspace
+       yap <file>.yap-workspace, yap <file>.code-workspace
+                                open that Workspace file as the Workspace
+       yap save <file> [--force]
+                                save the Workspace as a Workspace file; --force overwrites one
        yap open <path> [--wait [--message <text>]]
-                                show a file as a Viewer, or a folder as yap's Workspace
+                                show a file of the Workspace as a Viewer
        yap history [<path>] [--commit <sha>] [--wait [--message <text>]]
                                 show the History, narrowed to a file, with a commit selected
        yap terminal [--run <command>]
@@ -37,6 +41,8 @@ const USAGE: &str = "usage: yap                      start yap in your home fold
 /// A command line the CLI understood.
 #[derive(Debug, PartialEq)]
 enum Request {
+    Workspace { path: PathBuf },
+    Save { path: PathBuf, force: bool },
     Open { path: PathBuf, wait: Option<String> },
     History { path: Option<PathBuf>, commit: Option<String>, wait: Option<String> },
     Terminal { run: Option<String> },
@@ -70,12 +76,13 @@ pub(crate) fn run(args: &[String]) -> i32 {
 fn parse(args: &[String]) -> Result<Request, String> {
     let (command, rest) = args.split_first().ok_or("no command")?;
     let mut words = Vec::new();
-    let (mut wait, mut message, mut commit, mut run) = (false, None, None, None);
+    let (mut wait, mut force, mut message, mut commit, mut run) = (false, false, None, None, None);
     let mut rest = rest.iter();
     while let Some(arg) = rest.next() {
         let mut value = |flag: &str| rest.next().cloned().ok_or(format!("{flag} needs a value"));
         match arg.as_str() {
             "--wait" => wait = true,
+            "--force" => force = true,
             "--message" | "-m" => message = Some(value(arg)?),
             "--commit" => commit = Some(value(arg)?),
             "--run" => run = Some(value(arg)?),
@@ -93,27 +100,42 @@ fn parse(args: &[String]) -> Result<Request, String> {
     };
     match command.as_str() {
         "open" => {
-            only(&[("--commit", commit.is_some()), ("--run", run.is_some())])?;
+            only(&[("--commit", commit.is_some()), ("--run", run.is_some()), ("--force", force)])?;
             let [path] = <[PathBuf; 1]>::try_from(words).map_err(|_| "open takes one path".to_owned())?;
             Ok(Request::Open { path, wait })
         }
         "history" => {
-            only(&[("--run", run.is_some())])?;
+            only(&[("--run", run.is_some()), ("--force", force)])?;
             if words.len() > 1 {
                 return Err("history takes one path at most".to_owned());
             }
             Ok(Request::History { path: words.pop(), commit, wait })
         }
         "terminal" => {
-            only(&[("--commit", commit.is_some()), ("--wait", wait.is_some())])?;
+            only(&[("--commit", commit.is_some()), ("--wait", wait.is_some()), ("--force", force)])?;
             if !words.is_empty() {
                 return Err("terminal takes no path: give the command with --run".to_owned());
             }
             Ok(Request::Terminal { run })
         }
-        // `yap .`, `yap ~/code/app`: open that folder (or file).
-        path if words.is_empty() && commit.is_none() && run.is_none() && Path::new(path).exists() => {
-            Ok(Request::Open { path: PathBuf::from(path), wait })
+        "save" => {
+            only(&[("--commit", commit.is_some()), ("--run", run.is_some()), ("--wait", wait.is_some())])?;
+            let [path] = <[PathBuf; 1]>::try_from(words).map_err(|_| "save takes one path".to_owned())?;
+            Ok(Request::Save { path, force })
+        }
+        // `yap .`, `yap ~/code/app`, `yap app.yap-workspace`: open it as the Workspace.
+        path if Path::new(path).exists() || path.contains('/') || is_workspace_file(Path::new(path)) => {
+            let flags = [
+                ("--commit", commit.is_some()),
+                ("--run", run.is_some()),
+                ("--wait", wait.is_some()),
+                ("--force", force),
+            ];
+            only(&flags)?;
+            if !words.is_empty() {
+                return Err("give one folder or Workspace file".to_owned());
+            }
+            Ok(Request::Workspace { path: PathBuf::from(path) })
         }
         other => Err(format!("unknown command {other}")),
     }
@@ -123,35 +145,33 @@ fn parse(args: &[String]) -> Result<Request, String> {
 fn send(request: Request) -> i32 {
     let here = std::env::current_dir().unwrap_or_default();
     let text = |path: &Path| path.to_string_lossy().into_owned();
-    let (route, body, near) = match request {
+    let port = port();
+    let mut stream = match connect(port, &request, &here) {
+        Ok(stream) => stream,
+        Err(e) => return fail(&e),
+    };
+    let (route, body) = match request {
+        Request::Workspace { path } => {
+            ("/workspace", serde_json::json!({ "path": text(&server::absolute(&path, &here)) }))
+        }
+        Request::Save { path, force } => {
+            ("/save", serde_json::json!({ "path": text(&server::absolute(&path, &here)), "force": force }))
+        }
         Request::Open { path, wait } => {
             let path = server::absolute(&path, &here);
-            let body = with_wait(serde_json::json!({ "path": text(&path) }), wait);
-            ("/open", body, Some(path))
+            ("/open", with_wait(serde_json::json!({ "path": text(&path) }), wait))
         }
         Request::History { path, commit, wait } => {
-            let path = path.map(|p| server::absolute(&p, &here));
             let mut body = serde_json::json!({ "dir": text(&here) });
-            if let Some(path) = &path {
-                body["path"] = text(path).into();
+            if let Some(path) = path {
+                body["path"] = text(&server::absolute(&path, &here)).into();
             }
             if let Some(commit) = commit {
                 body["commit"] = commit.into();
             }
-            ("/history", with_wait(body, wait), path)
+            ("/history", with_wait(body, wait))
         }
-        Request::Terminal { run } => ("/terminal", serde_json::json!({ "run": run }), None),
-    };
-    // An app started for this command opens the Workspace the command is about.
-    let workspace = match near {
-        Some(path) if path.is_dir() => path,
-        Some(path) => path.parent().map_or_else(|| here.clone(), Path::to_path_buf),
-        None => here,
-    };
-    let port = port();
-    let mut stream = match connect(port, &workspace) {
-        Ok(stream) => stream,
-        Err(e) => return fail(&e),
+        Request::Terminal { run } => ("/terminal", serde_json::json!({ "run": run })),
     };
     match client::post(&mut stream, port, route, &body.to_string()) {
         Ok(printed) => {
@@ -184,13 +204,15 @@ pub(crate) fn port() -> u16 {
     std::env::var("YAP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(server::PORT)
 }
 
-/// Connects to the running app, or starts it with `workspace` and waits for it to listen.
-fn connect(port: u16, workspace: &Path) -> Result<TcpStream, String> {
+/// Connects to the running app, or starts it for `request`, run in `here`, and waits for it to
+/// listen.
+fn connect(port: u16, request: &Request, here: &Path) -> Result<TcpStream, String> {
     let addr = ("127.0.0.1", port);
     if let Ok(stream) = TcpStream::connect(addr) {
         return Ok(stream);
     }
-    launch(workspace).map_err(|e| format!("can't start the yap app: {e}"))?;
+    let workspace = workspace_for(request, here)?;
+    launch(&workspace).map_err(|e| format!("can't start the yap app: {e}"))?;
     let deadline = Instant::now() + LAUNCH_TIMEOUT;
     while Instant::now() < deadline {
         std::thread::sleep(LAUNCH_POLL);
@@ -199,6 +221,27 @@ fn connect(port: u16, workspace: &Path) -> Result<TcpStream, String> {
         }
     }
     Err(format!("the yap app didn't start listening on port {port}"))
+}
+
+/// What the app opens when it's started for `request`, run in `here`: what `yap <path>` names, else
+/// `here`. Checked first, so yap doesn't start only to refuse.
+fn workspace_for(request: &Request, here: &Path) -> Result<PathBuf, String> {
+    let there = |path: &PathBuf| server::absolute(path, here);
+    let in_here = || Workspace::of_folder(here).map_err(|e| e.to_string());
+    match request {
+        Request::Workspace { path } => {
+            OpenWorkspace::check(&there(path)).map_err(|e| e.to_string())?;
+            return Ok(there(path));
+        }
+        Request::Save { .. } => return Err("yap isn't running, so there's no Workspace to save".to_owned()),
+        Request::Open { path, .. } => drop(server::check_open(&there(path), &in_here()?)?),
+        Request::History { path, commit, .. } => {
+            let path = path.as_ref().map(there);
+            server::check_history(path.as_deref(), commit.as_deref(), Some(here), &in_here()?)?;
+        }
+        Request::Terminal { .. } => {}
+    }
+    Ok(here.to_path_buf())
 }
 
 /// Starts the app this binary belongs to with `workspace`: its macOS bundle through `open`, else the

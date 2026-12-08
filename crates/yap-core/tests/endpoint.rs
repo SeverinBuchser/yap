@@ -12,7 +12,7 @@ use common::Folder;
 use common::session::{Home, Running, wait_until};
 use yap_core::client::{self, ClientError};
 use yap_core::server::{App, Server, Show, Wait};
-use yap_core::{Program, Reference, Reply, ReplyWait, Waits, Workspace};
+use yap_core::{OpenWorkspace, Program, Reference, Reply, ReplyWait, Waits};
 
 #[derive(Default)]
 struct Shown {
@@ -22,15 +22,15 @@ struct Shown {
 }
 
 struct FakeApp {
-    workspace: Arc<Workspace>,
+    open: Arc<OpenWorkspace>,
     shown: Mutex<Shown>,
     /// The Session standing in for Terminal 7.
     terminal: Option<Arc<Running>>,
 }
 
 impl App for FakeApp {
-    fn workspace(&self) -> Arc<Workspace> {
-        Arc::clone(&self.workspace)
+    fn open(&self) -> Arc<OpenWorkspace> {
+        Arc::clone(&self.open)
     }
 
     fn show(&self, card: Show, wait: Option<Wait>) {
@@ -64,7 +64,7 @@ fn start_with(terminal: Option<Arc<Running>>) -> Endpoint {
     let server = Server::bind(0).unwrap();
     let port = server.port();
     let app = Arc::new(FakeApp {
-        workspace: Arc::new(Workspace::of_folder(folder.path()).unwrap()),
+        open: OpenWorkspace::open(folder.path(), None).unwrap(),
         shown: Mutex::default(),
         terminal,
     });
@@ -177,23 +177,70 @@ fn opening_a_file_that_doesnt_exist_is_refused() {
 }
 
 #[test]
-fn opening_the_workspaces_folder_brings_its_window_forward() {
+fn showing_a_folder_as_a_file_is_refused_naming_the_right_command() {
     let endpoint = start();
 
-    endpoint.post("/open", serde_json::json!({ "path": endpoint.file("src") })).unwrap();
+    let result = endpoint.post("/open", serde_json::json!({ "path": endpoint.file("src") }));
+
+    let Err(ClientError::Refused(message)) = result else { panic!("{result:?}") };
+    assert!(message.contains("open it as the Workspace with `yap "), "{message}");
+}
+
+#[test]
+fn showing_a_workspace_file_shows_its_text() {
+    let endpoint = start();
+    endpoint.folder.write("app.yap-workspace", "{}");
+
+    endpoint.post("/open", serde_json::json!({ "path": endpoint.file("app.yap-workspace") })).unwrap();
+
+    let expected = Show::File { root: endpoint.folder.path().into(), path: "app.yap-workspace".into() };
+    assert_eq!(endpoint.cards(), vec![(expected, None)]);
+}
+
+#[test]
+fn opening_the_workspace_again_brings_its_window_forward() {
+    let endpoint = start();
+
+    endpoint.post("/workspace", serde_json::json!({ "path": endpoint.file("src") })).unwrap();
 
     assert_eq!(endpoint.app.shown.lock().unwrap().focused, 1);
 }
 
 #[test]
-fn opening_another_folder_is_refused_while_a_workspace_is_open() {
+fn opening_another_workspace_is_refused_while_one_is_open() {
     let endpoint = start();
     let other = Folder::new();
+    other.write("app.yap-workspace", &format!("{{ \"folders\": [{{ \"path\": {:?} }}] }}", endpoint.folder.path()));
 
-    let result = endpoint.post("/open", serde_json::json!({ "path": other.path() }));
+    for path in [other.path().to_path_buf(), other.path().join("app.yap-workspace")] {
+        let result = endpoint.post("/workspace", serde_json::json!({ "path": path }));
+
+        let Err(ClientError::Refused(message)) = result else { panic!("{result:?}") };
+        assert!(message.contains("another Workspace"), "{message}");
+    }
+}
+
+#[test]
+fn opening_a_file_as_the_workspace_is_refused_naming_the_right_command() {
+    let endpoint = start();
+
+    let result = endpoint.post("/workspace", serde_json::json!({ "path": endpoint.file("README.md") }));
 
     let Err(ClientError::Refused(message)) = result else { panic!("{result:?}") };
-    assert!(message.contains("another Workspace"), "{message}");
+    assert!(message.contains("show a file with `yap open "), "{message}");
+}
+
+#[test]
+fn saving_the_workspace_writes_a_workspace_file() {
+    let endpoint = start();
+    let file = endpoint.folder.path().join("app.yap-workspace");
+
+    endpoint.post("/save", serde_json::json!({ "path": file })).unwrap();
+    let again = endpoint.post("/save", serde_json::json!({ "path": file }));
+
+    assert_eq!(endpoint.app.open.file(), Some(file));
+    let Err(ClientError::Refused(message)) = again else { panic!("{again:?}") };
+    assert!(message.contains("--force"), "{message}");
 }
 
 #[test]

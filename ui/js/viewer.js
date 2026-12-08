@@ -45,6 +45,17 @@ export class Viewer {
     return true;
   }
 
+  /** Reads the file again if its Place joined or left the Workspace. */
+  workspaceChanged(roots) {
+    const there = roots.has(this.file.root);
+    if (this.there !== undefined && this.there !== there) {
+      // The watch ended with the Place.
+      this.watching = null;
+      this.load({ keepScroll: true });
+    } else if (this.there === undefined) this.paintHead();
+    this.there = there;
+  }
+
   /** The keys a Viewer takes while it's the Card used last: Esc closes it, Tab shows the next
    *  mode, ← and → go through its history. Returns whether it took `e`. */
   onKey(e) {

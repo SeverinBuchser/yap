@@ -10,9 +10,10 @@ use serde::Serialize;
 use tauri::State;
 use tauri::ipc::{Channel, InvokeResponseBody};
 
-use yap_core::{DEFAULT_AGENT, Overview, Program, Running, Sent, Session, ShellIntegration, Size};
+use yap_core::{Overview, Program, Running, Sent, Session, ShellIntegration, Size};
 
 use crate::app::Window;
+use crate::remote::Remote;
 
 /// The open Sessions, by the id the page knows them by, which is also their Terminal's
 /// `YAP_TERMINAL` and its number in the reply bar ("Terminal 2"), so it counts from 1.
@@ -43,9 +44,14 @@ pub(crate) struct Launch {
 }
 
 impl Launch {
-    /// The user's login shell in `root`, as Terminal `id`.
-    fn program(&self, root: &std::path::Path, id: u32) -> Program {
-        let mut program = Program::login_shell().cwd(root).env("YAP_TERMINAL", id.to_string());
+    /// The user's login shell in `root`, as Terminal `id`, with the Workspace's `environment`.
+    fn program(&self, root: &std::path::Path, id: u32, environment: Vec<(String, String)>) -> Program {
+        let mut program = Program::login_shell().cwd(root);
+        for (key, value) in environment {
+            program = program.env(key, value);
+        }
+        // yap's own variables go last, over the Workspace's.
+        program = program.env("YAP_TERMINAL", id.to_string());
         if let Some(plugin) = &self.plugin {
             program = program.with_plugin(plugin);
         }
@@ -89,6 +95,7 @@ impl From<&Overview> for OverviewInfo {
 pub(crate) async fn open_session(
     sessions: State<'_, Arc<Sessions>>,
     window: State<'_, Window>,
+    remote: State<'_, Arc<Remote>>,
     rows: u16,
     cols: u16,
     run: Option<String>,
@@ -98,7 +105,11 @@ pub(crate) async fn open_session(
     ended: Channel<Option<u32>>,
 ) -> Result<u32, String> {
     let id = sessions.next_id.fetch_add(1, Ordering::Relaxed);
-    let program = window.launch.program(window.workspace.root(), id);
+    let (environment, problems) = window.open.environment();
+    for problem in problems {
+        remote.notice(problem);
+    }
+    let program = window.launch.program(window.workspace().root(), id, environment);
     let session = Session::start(
         &program,
         Size { rows, cols },
@@ -122,7 +133,7 @@ pub(crate) async fn open_session(
         session.run(&run);
     }
     if let Some(prompt) = prompt.filter(|p| !p.trim().is_empty()) {
-        session.start_agent(&prompt, DEFAULT_AGENT);
+        session.start_agent(&prompt, &window.open.settings().default_agent);
     }
     sessions.open.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Arc::new(session));
     Ok(id)
@@ -172,10 +183,16 @@ pub(crate) struct SentInfo {
 
 /// Sends `text` as a Prompt to Session `id` (see `Session::send_prompt`).
 #[tauri::command]
-pub(crate) async fn send_prompt(sessions: State<'_, Arc<Sessions>>, id: u32, text: String) -> Result<SentInfo, String> {
+pub(crate) async fn send_prompt(
+    sessions: State<'_, Arc<Sessions>>,
+    window: State<'_, Window>,
+    id: u32,
+    text: String,
+) -> Result<SentInfo, String> {
     let session = sessions.get(id)?;
+    let agent = window.open.settings().default_agent;
     // The shell may take a moment to answer the send key: off the main thread.
-    let sent = tauri::async_runtime::spawn_blocking(move || session.send_prompt(&text, DEFAULT_AGENT))
+    let sent = tauri::async_runtime::spawn_blocking(move || session.send_prompt(&text, &agent))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
@@ -241,5 +258,5 @@ pub(crate) async fn locate_paths(
     paths: Vec<String>,
 ) -> Result<Vec<Option<(PathBuf, String)>>, String> {
     let dir = sessions.get(id)?.working_dir().ok_or("can't tell which folder the Session is in")?;
-    Ok(paths.iter().map(|printed| window.workspace.locate(printed, &dir)).collect())
+    Ok(paths.iter().map(|printed| window.workspace().locate(printed, &dir)).collect())
 }

@@ -8,17 +8,34 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
 use yap_core::server::{App, Show, Wait};
-use yap_core::{Reference, Reply, ReplyWait, Waits, Workspace};
+use yap_core::{OpenWorkspace, Reference, Reply, ReplyWait, Waits};
 
 use crate::terminals::Sessions;
 
-/// A Card the CLI asked for, as the page takes it.
+/// What the page is asked to show: a Card for the CLI, or something to tell you.
 #[derive(Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Request {
-    File { root: String, path: String, wait: Option<WaitInfo> },
-    History { root: String, path: Option<String>, commit: Option<String>, wait: Option<WaitInfo> },
-    Terminal { run: Option<String> },
+    File {
+        root: String,
+        path: String,
+        wait: Option<WaitInfo>,
+    },
+    History {
+        root: String,
+        path: Option<String>,
+        commit: Option<String>,
+        wait: Option<WaitInfo>,
+    },
+    Terminal {
+        run: Option<String>,
+    },
+    /// Something you should know, shown until you dismiss it.
+    Notice {
+        text: String,
+    },
+    /// The Workspace or the Settings changed.
+    Workspace,
 }
 
 /// An Agent waiting on a Card, as the page shows it in the reply bar.
@@ -44,14 +61,24 @@ enum Page {
 /// The window, as the endpoint sees it.
 pub(crate) struct Remote {
     app: AppHandle,
-    workspace: Arc<Workspace>,
+    open: Arc<OpenWorkspace>,
     sessions: Arc<Sessions>,
     page: Mutex<Page>,
 }
 
 impl Remote {
-    pub(crate) fn new(app: AppHandle, workspace: Arc<Workspace>, sessions: Arc<Sessions>) -> Self {
-        Self { app, workspace, sessions, page: Mutex::new(Page::Loading(Vec::new())) }
+    pub(crate) fn new(app: AppHandle, open: Arc<OpenWorkspace>, sessions: Arc<Sessions>) -> Self {
+        Self { app, open, sessions, page: Mutex::new(Page::Loading(Vec::new())) }
+    }
+
+    /// Tells you `text` in the window.
+    pub(crate) fn notice(&self, text: String) {
+        self.send(Request::Notice { text });
+    }
+
+    /// Makes the page read the Workspace and the Settings again.
+    pub(crate) fn workspace_changed(&self) {
+        self.send(Request::Workspace);
     }
 
     fn send(&self, request: Request) {
@@ -67,8 +94,8 @@ impl Remote {
 }
 
 impl App for Remote {
-    fn workspace(&self) -> Arc<Workspace> {
-        Arc::clone(&self.workspace)
+    fn open(&self) -> Arc<OpenWorkspace> {
+        Arc::clone(&self.open)
     }
 
     fn show(&self, card: Show, wait: Option<Wait>) {

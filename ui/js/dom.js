@@ -21,6 +21,15 @@ export const base = (path) => path.split("/").pop();
 /** The folder part of a path, or "" at the root. */
 export const dir = (path) => path.split("/").slice(0, -1).join("/");
 
+/** Shows `message` at the foot of the window until you dismiss it. */
+export function notice(message) {
+  const box = document.getElementById("notices");
+  // Said once: an env file's problems come up with every new Terminal.
+  if ([...box.children].some((x) => x.firstChild.textContent === message)) return;
+  const el = h("div", { class: "notice" }, h("span", {}, message), h("button", { title: "Dismiss", onclick: () => el.remove() }, "✕"));
+  box.append(el);
+}
+
 /** Shows `message` briefly at the top of the window. */
 export function toast(message) {
   const el = document.getElementById("toast");

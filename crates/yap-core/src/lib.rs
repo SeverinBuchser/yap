@@ -5,24 +5,32 @@
 
 mod agent;
 pub mod client;
+mod dotenv;
 mod history;
+mod jsonc;
+mod open_workspace;
 mod place;
 mod reply;
 pub mod server;
 mod session;
+mod settings;
 mod shell;
 mod watch;
 mod workspace;
+mod workspace_file;
 
-pub use agent::{AgentReport, AgentState, DEFAULT_AGENT};
+pub use agent::{AgentReport, AgentState};
 pub use history::{Commit, CommitFile, MAX_COMMITS};
 
+pub use open_workspace::{OpenError, OpenWorkspace};
 pub use place::{Change, Place, PlaceError, PlaceFile};
 pub use reply::{CLOSED, Ending, Reference, Reply, WaitError, Waits};
 pub use session::{Overview, Program, ReplyWait, Running, Sent, Session, SessionError, Size};
+pub use settings::{Settings, create_settings, settings_file, step_zoom};
 pub use shell::{IntegrationError, ShellIntegration};
 pub use watch::{FileWatch, WatchError};
 pub use workspace::{Folder, Member, Places, Scope, Workspace, WorkspaceFile, reference_path};
+pub use workspace_file::{WorkspaceFileError, is_workspace_file};
 
 /// yap's version, as the workspace declares it.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

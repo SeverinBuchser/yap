@@ -1,0 +1,138 @@
+//! yap's Settings (#13): the font, its size, the zoom and the default Agent, from your
+//! `settings.json`, with what a Workspace file sets over them key by key.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::jsonc;
+
+/// How much one step zooms, in percent.
+const ZOOM_STEP: f64 = 10.0;
+
+/// The smallest and largest zoom, in percent.
+const ZOOM_RANGE: std::ops::RangeInclusive<f64> = 50.0..=200.0;
+
+/// The font sizes that still draw a usable terminal.
+const FONT_SIZES: std::ops::RangeInclusive<f64> = 4.0..=100.0;
+
+/// The Settings as they apply now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    /// The font of Terminals and all other monospaced text.
+    pub font_family: String,
+    /// The font size of Terminals.
+    pub font_size: f64,
+    /// The window's zoom, in percent.
+    pub zoom: f64,
+    /// The Agent a Prompt starts when none runs: a command name.
+    pub default_agent: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { font_family: "Menlo".to_owned(), font_size: 13.0, zoom: 100.0, default_agent: "claude".to_owned() }
+    }
+}
+
+/// What one file sets: your `settings.json`, or a Workspace file.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Layer {
+    font_family: Option<String>,
+    font_size: Option<f64>,
+    zoom: Option<f64>,
+    default_agent: Option<String>,
+}
+
+/// The keys of a Layer in the file it's read from.
+pub(crate) const KEYS: &[&str] = &["font", "zoom", "defaultAgent"];
+
+impl Layer {
+    /// What `get` finds under each key. A bad value sets nothing, and `problems` says so.
+    pub(crate) fn read<'a>(get: impl Fn(&str) -> Option<&'a Value>, problems: &mut Vec<String>) -> Self {
+        let font = get("font").and_then(|font| {
+            let object = font.as_object();
+            if object.is_none() {
+                problems.push(format!("font should be an object such as {{ \"size\": 14 }}, not {font}"));
+            }
+            object
+        });
+        let font = |key: &str| font.and_then(|font| font.get(key));
+        let mut number = |key: &str, value: Option<&Value>, range: &std::ops::RangeInclusive<f64>| {
+            let value = value?;
+            let number = value.as_f64().filter(|n| range.contains(n));
+            if number.is_none() {
+                problems.push(format!(
+                    "{key} should be a number from {} to {}, not {value}",
+                    range.start(),
+                    range.end()
+                ));
+            }
+            number
+        };
+        let font_size = number("font.size", font("size"), &FONT_SIZES);
+        let zoom = number("zoom", get("zoom"), &ZOOM_RANGE);
+        let mut text = |key: &str, value: Option<&Value>, what: &str, good: fn(&str) -> bool| {
+            let value = value?;
+            let text = value.as_str().filter(|text| good(text));
+            if text.is_none() {
+                problems.push(format!("{key} should be {what}, not {value}"));
+            }
+            text.map(str::to_owned)
+        };
+        let named = |name: &str| !name.trim().is_empty() && !name.contains(char::is_control);
+        let command = |name: &str| !name.is_empty() && !name.contains(char::is_whitespace) && !name.starts_with('-');
+        Self {
+            font_size,
+            zoom,
+            font_family: text("font.family", font("family"), "the name of a font", named),
+            default_agent: text("defaultAgent", get("defaultAgent"), "a command name, without flags", command),
+        }
+    }
+
+    /// The Settings with this Layer over `below`.
+    pub(crate) fn over(&self, below: Settings) -> Settings {
+        Settings {
+            font_family: self.font_family.clone().unwrap_or(below.font_family),
+            font_size: self.font_size.unwrap_or(below.font_size),
+            zoom: self.zoom.unwrap_or(below.zoom),
+            default_agent: self.default_agent.clone().unwrap_or(below.default_agent),
+        }
+    }
+}
+
+/// What a settings file's `text` sets, and the bad values in it; or why it can't be read at all.
+pub(crate) fn parse(text: &str) -> Result<(Layer, Vec<String>), String> {
+    let object = jsonc::parse_object(text)?;
+    let mut problems = Vec::new();
+    let layer = Layer::read(|key| object.get(key), &mut problems);
+    Ok((layer, problems))
+}
+
+/// Where your Settings are: the file `YAP_SETTINGS` names, else `~/.config/yap/settings.json`, or
+/// `~/.config/yap-dev/settings.json` for a `debug` build.
+pub fn settings_file(debug: bool, env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    if let Some(file) = env("YAP_SETTINGS").filter(|f| !f.is_empty()) {
+        return Some(PathBuf::from(file));
+    }
+    let folder = if debug { ".config/yap-dev" } else { ".config/yap" };
+    Some(Path::new(&env("HOME")?).join(folder).join("settings.json"))
+}
+
+/// Creates the settings file `file`, setting nothing, unless it's there already: yap never changes
+/// one that is.
+pub fn create_settings(file: &Path) -> std::io::Result<()> {
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(file) {
+        Ok(mut new) => std::io::Write::write_all(&mut new, b"{}\n"),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// The zoom `steps` steps in (or out, when negative) from `zoom`, in percent.
+pub fn step_zoom(zoom: f64, steps: i32) -> f64 {
+    (zoom + f64::from(steps) * ZOOM_STEP).clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end())
+}

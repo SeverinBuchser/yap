@@ -8,9 +8,6 @@ pub(crate) const OSC: &str = "7501";
 /// does, with the default states and kinds.
 pub(crate) const QUERY_ANSWER: &[u8] = b"\x1b]7501;?\x1b\\";
 
-/// The Agent a Prompt starts when none runs, until Settings choose another (#13).
-pub const DEFAULT_AGENT: &str = "claude";
-
 /// Agents yap knows by the name their process runs as, for when the shell integration can't say.
 const KNOWN_AGENTS: &[&str] =
     &["claude", "codex", "gemini", "opencode", "aider", "amp", "cursor-agent", "goose", "crush"];
