@@ -36,3 +36,7 @@ A list of commands you search and run by name, as VS Code's Command Palette does
 
 - The first command: source the Workspace's env file in every open Terminal, so they get its current variables. Without it, an edit reaches only Terminals opened afterwards (#10).
 - Open questions: is it part of ⌘P or a search of its own? What happens in a Terminal whose shell isn't at its prompt, such as one running an Agent? Can plugins (#14) add commands?
+
+## Recent Workspaces in the Dock
+
+Right-clicking yap's Dock icon lists the Workspaces you opened most recently. Picking one opens it.
