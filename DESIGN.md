@@ -171,4 +171,4 @@ Other names considered: ttyl, hmm, ngl, brb.
 3. ~~Copying xterm.js into the page, or adding a build step.~~ Settled: copied into `ui/vendor/xterm` (ADR 0001).
 4. Shift+Enter and Cmd shortcuts inside WKWebView. For now Shift+Enter sends ESC CR (what Option+Enter sends), because xterm.js 6.0 has no kitty keyboard protocol.
 5. ~~The order of work in wat: the session tag and local endpoint first.~~ Settled: wat needs neither (issue #14).
-6. Whether the name is free.
+6. ~~Whether the name is free.~~ Settled: yap keeps its name (#15). crates.io has a `yap` parser library, which doesn't matter, and Homebrew has a `yap` transcription tool whose command is also `yap`.
