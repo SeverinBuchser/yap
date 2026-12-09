@@ -49,7 +49,7 @@ A file that lists a Workspace's Folders and holds its settings: yap's own (`.yap
 _Avoid_: project file, config, settings file (that's where yap's Settings are)
 
 **Settings**:
-What you choose for yap in every Workspace. A Workspace file can override any of them.
+What you choose for yap in every Workspace. A Workspace file can override any of them except whether yap checks for updates.
 _Avoid_: config, preferences, options
 
 **Folder**:
@@ -141,3 +141,9 @@ _Avoid_: answer, response, feedback
 **Peek**:
 A small preview of a file, shown when you hover its path in the terminal, before it becomes a Card.
 _Avoid_: Tooltip, popover, quick look
+
+## App
+
+**Self-update**:
+yap replacing its own install with a newer release, checked against the release's checksums, then restarting into it when you say so.
+_Avoid_: upgrade, auto-update
