@@ -93,6 +93,8 @@ Things to watch:
 
 ## 6. wat as a plugin
 
+> Replaced by ADR 0009 and issue #14: a Plugin draws a Card in a sandbox, behind one interface. There's no process per plugin, no JSON-RPC and no permissions.
+
 ### First idea: wat built into yap (rejected)
 
 wat's logic lives in `wat-core`, which has no Tauri dependency (wat ADR 0001), and the `wat` command posts Rounds to `127.0.0.1` on a port that `WAT_PORT` can change (`crates/wat/src/main.rs`). So yap could use `wat-core` directly, give each tab its own endpoint, and set `WAT_PORT` in each tab's PTY.
@@ -164,9 +166,9 @@ Other names considered: ttyl, hmm, ngl, brb.
 
 ## Open questions
 
-1. The plugin protocol: the exact events, calls, permission names and manifest format. Settle this before writing code; it's a candidate for yap's first ADR.
-2. Per-web-view permissions in Tauri 2, or sandboxed iframes.
+1. ~~The plugin protocol: the exact events, calls, permission names and manifest format.~~ Settled: ADR 0009.
+2. ~~Per-web-view permissions in Tauri 2, or sandboxed iframes.~~ Settled: sandboxed iframes (ADR 0009).
 3. ~~Copying xterm.js into the page, or adding a build step.~~ Settled: copied into `ui/vendor/xterm` (ADR 0001).
 4. Shift+Enter and Cmd shortcuts inside WKWebView. For now Shift+Enter sends ESC CR (what Option+Enter sends), because xterm.js 6.0 has no kitty keyboard protocol.
-5. The order of work in wat: the session tag and local endpoint first, since they're useful on their own.
+5. ~~The order of work in wat: the session tag and local endpoint first.~~ Settled: wat needs neither (issue #14).
 6. Whether the name is free.

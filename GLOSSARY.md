@@ -86,6 +86,10 @@ _Avoid_: Log (that's git's command), timeline
 One thing shown in the window: a Terminal, a Viewer, the History, a Search, or the Find Card.
 _Avoid_: Pane, panel, tab (a tab is how a Card shows in a Stack)
 
+**Plugin**:
+What draws one kind of Card and responds to whoever opened it. It can do only what yap's plugin interface allows.
+_Avoid_: extension, add-on
+
 **Terminal**:
 A Card showing one Session, named after what runs in its foreground (`claude`, `zsh`). There can be several; closing one ends its Session.
 _Avoid_: Shell (that's one Program a Terminal can run), console
