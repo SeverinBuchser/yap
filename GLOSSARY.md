@@ -41,7 +41,7 @@ _Avoid_: cwd (outside code that talks to the OS)
 ## Files
 
 **Workspace**:
-The Folders a yap window works in. Its Cards open files from all of them, and yap reads nothing outside them. A file is named by its path inside its Folder, with a Badge unless it's from the Workspace root.
+The Folders a yap window works in: the Search, ⌘P and the History cover them, and its Terminals start in them. A Card can show any file, but a file in the Workspace is named by its path inside its Folder, with a Badge unless it's from the Workspace root. A window opened only to show a file has no Workspace.
 _Avoid_: Project, repo (for the Workspace itself)
 
 **Workspace file**:
