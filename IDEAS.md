@@ -44,3 +44,7 @@ Right-clicking yap's Dock icon lists the Workspaces you opened most recently. Pi
 ## Plugin Cards in the Search
 
 Open a Plugin's Card by hand, from the Search, as you open the History. At first only `yap plugin open` opens one (#14), because wat's Card needs a Round to show.
+
+## Other apps' themes
+
+Read a theme from VS Code, iTerm2 or Ghostty as a yap Theme (#22). They'd give the Terminal's colours but not the window's, so those would come from Aura's Theme of the same kind, or by hand.

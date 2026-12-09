@@ -52,6 +52,10 @@ _Avoid_: project file, config, settings file (that's where yap's Settings are)
 What you choose for yap in every Workspace. A Workspace file can override any of them except whether yap checks for updates.
 _Avoid_: config, preferences, options
 
+**Theme**:
+A named set of colours for the window, its Cards and its Terminals, made for light or for dark. Your Settings name one Theme, or one for light and one for dark to follow the system.
+_Avoid_: colour scheme, skin, palette, appearance
+
 **Folder**:
 One of the folders that make up a Workspace, anywhere on disk, in a git repository or not, with the submodules inside it. A file in nested Folders belongs to the innermost. Lowercase, a folder is any folder on disk.
 _Avoid_: Directory (a Working directory is a Session's), root
