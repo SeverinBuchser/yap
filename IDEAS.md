@@ -48,3 +48,7 @@ Open a Plugin's Card by hand, from the Search, as you open the History. At first
 ## Other apps' themes
 
 Read a theme from VS Code, iTerm2 or Ghostty as a yap Theme (#22). They'd give the Terminal's colours but not the window's, so those would come from Aura's Theme of the same kind, or by hand.
+
+## A text editor
+
+Edit a file in yap, in its Viewer, instead of opening another editor: the settings file (#23), a Workspace file, a file an Agent showed you. Open questions: how much of an editor it is (syntax colours, find and replace, several cursors), and what happens when an Agent changes the file while you edit it.
