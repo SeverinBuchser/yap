@@ -10,5 +10,6 @@ ADR 0002 made the Project the git repository of the Session's Working directory,
 ## Consequences
 
 - `cd` in a Terminal changes only that Terminal. A path it prints (a link, a Peek) still resolves against its own Working directory, and only inside the Project.
-- Opening another folder needs another window (#20). Until then `yap <folder>` with another Project open says so and fails. Only bare `yap` opens a folder; `yap open` shows files (#10).
+- Opening another folder opens another window (#20). A Workspace is open in one window at most, so opening it again brings that window forward. Only bare `yap` opens a folder; `yap open` shows files (#10).
+- A command run in a Terminal acts on that Terminal's window. Run elsewhere, it acts on the window whose Workspace holds its path, else the window used last (#20). #24 may change this, letting yap open any file.
 - Workspaces (#9) replace the Project with several Folders, still owned by the window.
