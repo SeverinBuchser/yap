@@ -4,7 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use yap_core::{OpenError, OpenWorkspace, Settings, WorkspaceFileError, create_settings, settings_file, step_zoom};
+use yap_core::{
+    OpenError, OpenWorkspace, Settings, WorkspaceFileError, checks_for_updates, create_settings, settings_file,
+    step_zoom,
+};
 
 mod common;
 
@@ -499,6 +502,18 @@ fn yap_checks_for_updates_unless_your_settings_say_not() {
     let off = with_settings(&home, r#"{ "checkForUpdates": false }"#);
 
     assert_eq!((default.settings().check_for_updates, off.settings().check_for_updates), (true, false));
+}
+
+#[test]
+fn the_update_check_follows_your_settings_file_without_any_window_open() {
+    let home = home();
+    home.write("off.json", r#"{ "checkForUpdates": false }"#);
+    home.write("broken.json", "{ nope");
+
+    let read = |file: &str| checks_for_updates(Some(&home.path().join(file)));
+
+    assert_eq!((read("off.json"), read("missing.json"), read("broken.json")), (false, true, true));
+    assert!(checks_for_updates(None));
 }
 
 #[test]

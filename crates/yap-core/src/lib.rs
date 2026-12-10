@@ -43,7 +43,7 @@ pub use plugin::{INTERFACE, Installed, Listed, Plugin, PluginError, PluginEvent,
 pub use reply::{CLOSED, Ending, Reference, Reply, WaitError, Waits};
 pub use saved::{Card, FileName, Frame, Node, RestorePoint, Saved, SavedError, Saver, Store, data_folder};
 pub use session::{Overview, Program, ReplyWait, Running, Sent, Session, SessionError, Size};
-pub use settings::{Settings, create_settings, settings_file, step_zoom};
+pub use settings::{Settings, checks_for_updates, create_settings, settings_file, step_zoom};
 pub use settings_edit::{ScopeView, SettingInfo, SettingState, SettingsError, SettingsScope, SettingsView};
 pub use shell::{IntegrationError, ShellIntegration};
 pub use theme::{Appearance, COLORS, DEFAULT_THEME, Mode, Theme, ThemeSetting, builtin_themes, themes_folder};

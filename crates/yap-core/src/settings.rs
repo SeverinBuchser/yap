@@ -155,6 +155,13 @@ pub fn settings_file(debug: bool, env: impl Fn(&str) -> Option<String>) -> Optio
     Some(config.join(if debug { "yap-dev" } else { "yap" }).join("settings.json"))
 }
 
+/// Whether yap looks for updates, as your settings `file` says (ADR 0010): it's yours alone, so no
+/// window is needed to tell. On when there's no file, or it can't be read.
+pub fn checks_for_updates(file: Option<&Path>) -> bool {
+    let layer = file.and_then(|file| std::fs::read_to_string(file).ok()).and_then(|text| parse(&text).ok());
+    layer.and_then(|(layer, _)| layer.check_for_updates).unwrap_or(true)
+}
+
 /// The folder the variable `xdg` names on Linux when it's an absolute path (the spec ignores a
 /// relative one, as `dirs` does), else `fallback` in the home folder. macOS ignores `xdg`.
 pub(crate) fn xdg_folder(env: &impl Fn(&str) -> Option<String>, xdg: &str, fallback: &str) -> Option<PathBuf> {

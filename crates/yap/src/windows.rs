@@ -12,7 +12,7 @@ use tauri::ipc::{CommandArg, CommandItem, InvokeError};
 use tauri::window::Color;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
 
-use yap_core::{Appearance, Frame, Node, OpenWorkspace, Saved, Saver, Settings, Store, WindowId, Windows, Workspace};
+use yap_core::{Appearance, Frame, Node, OpenWorkspace, Saved, Saver, Store, WindowId, Windows, Workspace};
 
 use crate::files::Watched;
 use crate::remote::Remote;
@@ -272,12 +272,6 @@ pub(crate) fn focus(app: &AppHandle, id: WindowId) {
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();
-}
-
-/// The Settings of the window used last, else the defaults: what applies to yap as a whole.
-pub(crate) fn settings(app: &AppHandle) -> Settings {
-    let front = app.state::<Arc<Windows>>().ids().into_iter().next();
-    front.and_then(|id| app.state::<Arc<Registry>>().get(id)).map(|w| w.open.settings()).unwrap_or_default()
 }
 
 /// Opens `path`, a folder or a Workspace file, in its window: the one that has it open, else a new one.
