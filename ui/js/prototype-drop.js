@@ -1,8 +1,7 @@
 // PROTOTYPE (#29), throwaway: dropping a dragged Card on markers. While dragging, five markers
 // (the split button's pictures) sit on the Card under the pointer: its four sides and a tab. Four
 // more at the window's edges put it beside everything. Only a drop on a marker counts. Beside a
-// Card in a folded Split, a drop targets the outermost folded Split. Every Card then glides to
-// where the drop put it. Lives on the branch prototype/29-drop-designs only.
+// Card in a folded Split, a drop targets the outermost folded Split.  Lives on the branch prototype/29-drop-designs only.
 
 import { h } from "./dom.js";
 import { L, find, parentOf, leaves, wouldFit } from "./layout.js";
@@ -85,99 +84,4 @@ export function protoDropAt(x, y, moving) {
 export function protoDragEnd() {
   markers?.remove();
   markers = null;
-}
-
-// ---------- the drop, animated: variants, switched from a bar at the bottom ----------
-//   1 Glide:  every Card glides and stretches from where it was to where it is now.
-//   2 Slide:  every Card slides (no stretching) and fades in at its new size.
-//   3 Trace:  the Layout changes at once; a pink outline flies from the dropped Card's old place
-//             to its new one, and outlines show where the other Cards went.
-//   4 Land:   the Layout changes at once; the dropped Card springs in from the pointer.
-// The dropped Card flashes the highlight colour as it lands in all of them.
-
-const ANIMS = { glide: "Glide", slide: "Slide", trace: "Trace", land: "Land" };
-const A = { anim: localStorage.getItem("proto29.anim") || "glide", slow: localStorage.getItem("proto29.slow") === "1" };
-const ms = (n) => (A.slow ? n * 3 : n);
-const SPRING = "cubic-bezier(.2,.9,.25,1.08)", POP = "cubic-bezier(.34,1.56,.64,1)";
-
-export function mountSwitcher() {
-  const keys = Object.keys(ANIMS), label = h("span", { class: "p29-label" }), slow = h("button", { class: "p29-fold" });
-  const paint = () => { label.textContent = `${keys.indexOf(A.anim) + 1} · ${ANIMS[A.anim]}`; slow.textContent = A.slow ? "slow ×3" : "normal speed"; };
-  const step = (d) => { A.anim = keys[(keys.indexOf(A.anim) + d + keys.length) % keys.length]; localStorage.setItem("proto29.anim", A.anim); paint(); };
-  slow.onclick = () => { A.slow = !A.slow; localStorage.setItem("proto29.slow", A.slow ? "1" : "0"); paint(); };
-  paint();
-  document.body.append(h("div", { class: "p29-bar" },
-    h("button", { onclick: () => step(-1), title: "Previous animation" }, "‹"), label,
-    h("button", { onclick: () => step(1), title: "Next animation" }, "›"), slow));
-}
-
-/** Where every Card is on screen now. */
-export function protoSnapshot() {
-  const at = new Map();
-  for (const l of leaves(L.root)) at.set(l.card.el, l.card.el.getBoundingClientRect());
-  return at;
-}
-const shown = (r) => r && r.width > 0 && r.height > 0;
-const same = (a, b) => Math.abs(a.left - b.left) < 1 && Math.abs(a.top - b.top) < 1 && Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1;
-const fromPointer = (up) => ({ left: up.clientX - 60, top: up.clientY - 40, width: 120, height: 80 });
-
-/** Plays the move from `before` to now; `moved` is the dropped Card's node, `up` the mouseup. */
-export function protoFlip(before, moved, up) {
-  const moves = [];
-  for (const l of leaves(L.root)) {
-    const el = l.card.el, to = el.getBoundingClientRect(), isMoved = l === moved;
-    if (!shown(to)) continue;
-    let from = before.get(el);
-    if (!shown(from)) { if (!isMoved) continue; from = fromPointer(up); }
-    if (!isMoved && same(from, to)) continue;
-    moves.push({ el, from, to, isMoved });
-  }
-  ({ glide, slide, trace, land })[A.anim](moves, moved, up);
-  flash(moved.card.el);
-}
-function flash(el) {
-  const ring = "0 0 0 2px var(--yap-highlight), 0 0 24px color-mix(in srgb, var(--yap-highlight) 50%, transparent)";
-  el.animate([{ boxShadow: ring }, { boxShadow: ring, offset: 0.6 }, { boxShadow: "0 0 0 0 transparent" }], { duration: ms(820), easing: "ease-out" });
-}
-function lift(el, isMoved, anim) {
-  el.style.transformOrigin = "0 0";
-  if (isMoved) { el.style.position = "relative"; el.style.zIndex = "50"; }
-  anim.onfinish = anim.oncancel = () => { el.style.transformOrigin = ""; el.style.zIndex = ""; el.style.position = ""; };
-}
-function glide(moves) {
-  for (const { el, from, to, isMoved } of moves) {
-    const t = `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})`;
-    lift(el, isMoved, el.animate([{ transform: t }, { transform: "none" }], { duration: ms(320), easing: SPRING }));
-  }
-}
-function slide(moves) {
-  for (const { el, from, to, isMoved } of moves) {
-    // Centre to centre, no stretching; a resized Card fades up at its new size.
-    const dx = from.left + from.width / 2 - (to.left + to.width / 2), dy = from.top + from.height / 2 - (to.top + to.height / 2);
-    const resized = Math.abs(from.width - to.width) > 1 || Math.abs(from.height - to.height) > 1;
-    lift(el, isMoved, el.animate([
-      { transform: `translate(${dx}px, ${dy}px)`, opacity: resized ? 0.35 : 1 },
-      { transform: "none", opacity: 1 },
-    ], { duration: ms(340), easing: SPRING }));
-  }
-}
-function outline(from, to, strong, delay) {
-  const o = h("div", { class: "p29-trace" + (strong ? " strong" : "") });
-  document.body.append(o);
-  const box = (r) => ({ left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
-  const a = o.animate([{ ...box(from), opacity: strong ? 1 : 0.8 }, { ...box(to), opacity: 1, offset: 0.75 }, { ...box(to), opacity: 0 }],
-    { duration: ms(strong ? 520 : 440), delay: ms(delay), easing: "cubic-bezier(.2,.8,.2,1)", fill: "backwards" });
-  a.onfinish = a.oncancel = () => o.remove();
-}
-function trace(moves) {
-  for (const { from, to, isMoved } of moves) if (!isMoved) outline(from, to, false, 0);
-  for (const { from, to, isMoved } of moves) if (isMoved) outline(from, to, true, 60);
-}
-function land(moves, moved, up) {
-  const m = moves.find((x) => x.isMoved);
-  if (!m) return;
-  const { el, to } = m;
-  el.style.transformOrigin = `${up.clientX - to.left}px ${up.clientY - to.top}px`;
-  const a = el.animate([{ transform: "scale(.2)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: ms(380), easing: POP });
-  a.onfinish = a.oncancel = () => { el.style.transformOrigin = ""; };
 }
