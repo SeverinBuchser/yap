@@ -5,7 +5,7 @@ description: Show the user a file or commit in yap, the terminal you run in, and
 
 # yap
 
-You run inside yap, a terminal that shows the user's Workspace beside you: files as Viewers, and the History of its commits. A Workspace is one or more folders, with their submodules and git worktrees. The `yap` command opens them in the user's window. Paths are relative to your working directory and must be inside the Workspace yap has open.
+You run inside yap, a terminal that shows the user's Workspace beside you: files as Viewers, and the History of its commits. A Workspace is one or more folders, with their submodules and git worktrees. The `yap` command opens them in the window of the Terminal you run in. Paths are relative to your working directory and must be inside that window's Workspace.
 
 ## Point the user at your work
 

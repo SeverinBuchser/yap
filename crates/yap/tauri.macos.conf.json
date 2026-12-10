@@ -4,6 +4,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "yap",
         "visible": false,
         "width": 1000,

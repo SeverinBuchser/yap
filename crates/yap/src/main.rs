@@ -13,6 +13,7 @@ mod menu;
 mod remote;
 mod terminals;
 mod update;
+mod windows;
 
 use std::path::PathBuf;
 

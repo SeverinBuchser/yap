@@ -11,7 +11,7 @@ use tauri::{AppHandle, Manager, State, Wry};
 
 use yap_core::update::{Action, Announced, Release, Releases, Status, Updater, Version, restart_warning};
 
-use crate::app::{self, Window};
+use crate::app;
 use crate::remote::Remote;
 use crate::terminals::Sessions;
 
@@ -74,7 +74,7 @@ pub(crate) fn start_checking(app: &AppHandle) {
     std::thread::spawn(move || {
         loop {
             // Read each time, since edits to the Settings apply at once.
-            if app.state::<Window>().open.settings().check_for_updates {
+            if crate::windows::settings(&app).check_for_updates {
                 check(&app, true);
             }
             std::thread::sleep(CHECK_INTERVAL);
@@ -171,9 +171,9 @@ pub(crate) fn restart(app: &AppHandle) {
     });
 }
 
-/// Saves the window's state, so it comes back, and relaunches.
+/// Saves the windows' state, so every window comes back, and relaunches.
 fn restart_now(app: &AppHandle) {
-    app::save_and_close(app);
+    app::save_and_close_all(app);
     app.restart();
 }
 

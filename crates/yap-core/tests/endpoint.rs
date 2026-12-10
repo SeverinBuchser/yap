@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::{Arc, Mutex};
@@ -13,34 +14,45 @@ use common::session::{Home, Running, wait_until};
 use yap_core::client::{self, ClientError};
 use yap_core::server::{App, Server, Show, Wait};
 use yap_core::update::Version;
-use yap_core::{OpenWorkspace, Program, Reference, Reply, ReplyWait, Waits};
+use yap_core::{Program, Reference, Reply, ReplyWait, Store, Waits, WindowId, Windows};
 
 #[derive(Default)]
 struct Shown {
-    cards: Vec<(Show, Option<Wait>)>,
-    focused: usize,
+    cards: Vec<(WindowId, Show, Option<Wait>)>,
+    focused: Vec<WindowId>,
+    made: Vec<WindowId>,
     waiting: Vec<(u32, String)>,
     updated: Vec<Version>,
 }
 
 struct FakeApp {
-    open: Arc<OpenWorkspace>,
+    windows: Windows,
     shown: Mutex<Shown>,
+    /// Which window each Terminal is in.
+    terminals: Mutex<HashMap<u32, WindowId>>,
     /// The Session standing in for Terminal 7.
     terminal: Option<Arc<Running>>,
 }
 
 impl App for FakeApp {
-    fn open(&self) -> Arc<OpenWorkspace> {
-        Arc::clone(&self.open)
+    fn windows(&self) -> &Windows {
+        &self.windows
     }
 
-    fn show(&self, card: Show, wait: Option<Wait>) {
-        self.shown.lock().unwrap().cards.push((card, wait));
+    fn terminal_window(&self, terminal: u32) -> Option<WindowId> {
+        self.terminals.lock().unwrap().get(&terminal).copied()
     }
 
-    fn focus(&self) {
-        self.shown.lock().unwrap().focused += 1;
+    fn open_window(&self, window: WindowId) {
+        self.shown.lock().unwrap().made.push(window);
+    }
+
+    fn show(&self, window: WindowId, card: Show, wait: Option<Wait>) {
+        self.shown.lock().unwrap().cards.push((window, card, wait));
+    }
+
+    fn focus(&self, window: WindowId) {
+        self.shown.lock().unwrap().focused.push(window);
     }
 
     fn waiting(&self, terminal: u32, message: &str) -> Option<ReplyWait> {
@@ -59,6 +71,10 @@ struct Endpoint {
     app: Arc<FakeApp>,
     waits: Arc<Waits>,
     folder: Folder,
+    /// The window of `folder`.
+    window: WindowId,
+    /// Where yap's own data is, as the windows remember themselves.
+    _data: Folder,
 }
 
 fn start() -> Endpoint {
@@ -69,15 +85,14 @@ fn start_with(terminal: Option<Arc<Running>>) -> Endpoint {
     let folder = Folder::repo(&[("src/auth.rs", "fn login() {}\n"), ("README.md", "# hi\n")]);
     let server = Server::bind(0).unwrap();
     let port = server.port();
-    let app = Arc::new(FakeApp {
-        open: OpenWorkspace::open(folder.path(), None).unwrap(),
-        shown: Mutex::default(),
-        terminal,
-    });
+    let data = Folder::new();
+    let windows = Windows::new(None, Store::new(data.path().join("yap")));
+    let window = windows.open(folder.path()).unwrap().id;
+    let app = Arc::new(FakeApp { windows, shown: Mutex::default(), terminals: Mutex::default(), terminal });
     let waits = Arc::new(Waits::new());
     let (a, w) = (Arc::clone(&app), Arc::clone(&waits));
     std::thread::spawn(move || server.serve(a, w));
-    Endpoint { port, app, waits, folder }
+    Endpoint { port, app, waits, folder, window, _data: data }
 }
 
 impl Endpoint {
@@ -100,7 +115,20 @@ impl Endpoint {
     }
 
     fn cards(&self) -> Vec<(Show, Option<Wait>)> {
+        self.shown().into_iter().map(|(_, card, wait)| (card, wait)).collect()
+    }
+
+    /// What the app was asked to show, and in which window.
+    fn shown(&self) -> Vec<(WindowId, Show, Option<Wait>)> {
         self.app.shown.lock().unwrap().cards.clone()
+    }
+
+    /// Opens another Workspace, as `yap <folder>` would, and returns it with its window.
+    fn another_window(&self) -> (Folder, WindowId) {
+        let other = Folder::repo(&[("lib/mod.rs", "fn other() {}\n")]);
+        self.post("/workspace", serde_json::json!({ "path": other.path() })).unwrap();
+        let id = *self.app.windows.ids().first().unwrap();
+        (other, id)
     }
 
     /// The wait the app was handed, once it has been.
@@ -209,21 +237,121 @@ fn opening_the_workspace_again_brings_its_window_forward() {
 
     endpoint.post("/workspace", serde_json::json!({ "path": endpoint.file("src") })).unwrap();
 
-    assert_eq!(endpoint.app.shown.lock().unwrap().focused, 1);
+    let shown = endpoint.app.shown.lock().unwrap();
+    assert_eq!((shown.focused.clone(), shown.made.len()), (vec![endpoint.window], 0));
 }
 
 #[test]
-fn opening_another_workspace_is_refused_while_one_is_open() {
+fn opening_another_workspace_opens_a_new_window_and_opening_it_again_brings_it_forward() {
     let endpoint = start();
-    let other = Folder::new();
-    other.write("app.yap-workspace", &format!("{{ \"folders\": [{{ \"path\": {:?} }}] }}", endpoint.folder.path()));
+    let other = Folder::repo(&[("lib/mod.rs", "fn other() {}\n")]);
 
-    for path in [other.path().to_path_buf(), other.path().join("app.yap-workspace")] {
-        let result = endpoint.post("/workspace", serde_json::json!({ "path": path }));
+    endpoint.post("/workspace", serde_json::json!({ "path": other.path() })).unwrap();
+    endpoint.post("/workspace", serde_json::json!({ "path": other.path().join("lib") })).unwrap();
+
+    let shown = endpoint.app.shown.lock().unwrap();
+    assert_eq!(shown.made.len(), 1);
+    assert_eq!(shown.focused, shown.made);
+    assert_ne!(shown.made[0], endpoint.window);
+}
+
+#[test]
+fn a_workspace_that_doesnt_open_makes_no_window() {
+    let endpoint = start();
+
+    let result = endpoint.post("/workspace", serde_json::json!({ "path": endpoint.file("gone") }));
+
+    assert!(matches!(result, Err(ClientError::Refused(_))), "{result:?}");
+    assert!(endpoint.app.shown.lock().unwrap().made.is_empty());
+}
+
+#[test]
+fn a_command_in_a_terminal_acts_on_that_terminals_window() {
+    let endpoint = start();
+    let (_other, in_other) = endpoint.another_window();
+    endpoint.app.terminals.lock().unwrap().insert(4, endpoint.window);
+
+    endpoint.post("/terminal", serde_json::json!({ "terminal": 4 })).unwrap();
+    endpoint.post("/history", serde_json::json!({ "terminal": 4 })).unwrap();
+
+    let windows: Vec<_> = endpoint.shown().into_iter().map(|(window, ..)| window).collect();
+    assert_eq!(windows, [endpoint.window, endpoint.window]);
+    assert_ne!(in_other, endpoint.window);
+}
+
+#[test]
+fn a_command_in_a_terminal_cant_open_a_file_outside_its_windows_workspace_even_when_another_has_it() {
+    let endpoint = start();
+    let (other, _) = endpoint.another_window();
+    endpoint.app.terminals.lock().unwrap().insert(4, endpoint.window);
+
+    let result = endpoint.post("/open", serde_json::json!({ "path": other.path().join("lib/mod.rs"), "terminal": 4 }));
+
+    let Err(ClientError::Refused(message)) = result else { panic!("{result:?}") };
+    assert!(message.contains("outside the Workspace"), "{message}");
+    assert!(endpoint.cards().is_empty());
+}
+
+#[test]
+fn a_command_elsewhere_opens_a_file_in_the_window_whose_workspace_holds_it() {
+    let endpoint = start();
+    let (other, in_other) = endpoint.another_window();
+    endpoint.app.windows.used(endpoint.window);
+
+    endpoint.post("/open", serde_json::json!({ "path": other.path().join("lib/mod.rs") })).unwrap();
+    endpoint.post("/open", serde_json::json!({ "path": endpoint.file("README.md") })).unwrap();
+
+    let windows: Vec<_> = endpoint.shown().into_iter().map(|(window, ..)| window).collect();
+    assert_eq!(windows, [in_other, endpoint.window]);
+}
+
+#[test]
+fn a_command_elsewhere_with_a_path_no_window_holds_fails() {
+    let endpoint = start();
+    let elsewhere = Folder::new();
+    elsewhere.write("notes.md", "hi");
+
+    let result = endpoint.post("/history", serde_json::json!({ "path": elsewhere.path().join("notes.md") }));
+
+    assert!(matches!(result, Err(ClientError::Refused(_))), "{result:?}");
+    assert!(endpoint.cards().is_empty());
+}
+
+#[test]
+fn a_command_elsewhere_without_a_path_acts_on_the_window_used_last() {
+    let endpoint = start();
+    let (_other, in_other) = endpoint.another_window();
+
+    endpoint.post("/terminal", serde_json::json!({})).unwrap();
+    endpoint.app.windows.used(endpoint.window);
+    endpoint.post("/terminal", serde_json::json!({})).unwrap();
+
+    let windows: Vec<_> = endpoint.shown().into_iter().map(|(window, ..)| window).collect();
+    assert_eq!(windows, [in_other, endpoint.window]);
+}
+
+#[test]
+fn with_no_window_open_the_history_and_a_terminal_fail_saying_how_to_open_one() {
+    let endpoint = start();
+    endpoint.app.windows.closed(endpoint.window);
+
+    for route in ["/history", "/terminal"] {
+        let result = endpoint.post(route, serde_json::json!({}));
 
         let Err(ClientError::Refused(message)) = result else { panic!("{result:?}") };
-        assert!(message.contains("another Workspace"), "{message}");
+        assert_eq!(message, "No yap window is open: open a Workspace with `yap <folder>`.");
     }
+    assert!(endpoint.cards().is_empty());
+}
+
+#[test]
+fn opening_a_workspace_with_no_window_open_opens_a_window() {
+    let endpoint = start();
+    endpoint.app.windows.closed(endpoint.window);
+
+    endpoint.post("/workspace", serde_json::json!({ "path": endpoint.folder.path() })).unwrap();
+
+    assert_eq!(endpoint.app.shown.lock().unwrap().made.len(), 1);
 }
 
 #[test]
@@ -244,7 +372,7 @@ fn saving_the_workspace_writes_a_workspace_file() {
     endpoint.post("/save", serde_json::json!({ "path": file })).unwrap();
     let again = endpoint.post("/save", serde_json::json!({ "path": file }));
 
-    assert_eq!(endpoint.app.open.file(), Some(file));
+    assert_eq!(endpoint.app.windows.get(endpoint.window).unwrap().file(), Some(file));
     let Err(ClientError::Refused(message)) = again else { panic!("{again:?}") };
     assert!(message.contains("--force"), "{message}");
 }

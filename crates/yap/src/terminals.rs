@@ -12,14 +12,17 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 
 use yap_core::{Conversation, Overview, Program, Running, Sent, Session, ShellIntegration, Size};
 
-use crate::app::Window;
+use yap_core::WindowId;
+
 use crate::remote::Remote;
+use crate::windows::Win;
 
 /// The open Sessions, by the id the page knows them by, which is also their Terminal's
 /// `YAP_TERMINAL` and its number in the reply bar ("Terminal 2"), so it counts from 1.
 pub(crate) struct Sessions {
     next_id: AtomicU32,
-    open: Mutex<HashMap<u32, Arc<Session>>>,
+    /// Each Session with the window its Terminal is in.
+    open: Mutex<HashMap<u32, (WindowId, Arc<Session>)>>,
 }
 
 impl Default for Sessions {
@@ -31,8 +34,13 @@ impl Default for Sessions {
 impl Sessions {
     /// What restarting yap would stop, as `(Terminal number, what runs)`, in Terminal order.
     pub(crate) fn stopping(&self) -> Vec<(u32, String)> {
-        let sessions: Vec<_> =
-            self.open.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(id, s)| (*id, Arc::clone(s))).collect();
+        let sessions: Vec<_> = self
+            .open
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(id, (_, s))| (*id, Arc::clone(s)))
+            .collect();
         let mut stopping: Vec<_> = sessions.iter().filter_map(|(id, s)| Some((*id, s.stops_on_restart()?))).collect();
         stopping.sort();
         stopping
@@ -41,7 +49,23 @@ impl Sessions {
     /// Session `id`, taken out of the map so the lock is held only for the lookup.
     pub(crate) fn get(&self, id: u32) -> Result<Arc<Session>, String> {
         let open = self.open.lock().unwrap_or_else(|e| e.into_inner());
-        open.get(&id).cloned().ok_or_else(|| format!("there is no Session {id}"))
+        open.get(&id).map(|(_, session)| Arc::clone(session)).ok_or_else(|| format!("there is no Session {id}"))
+    }
+
+    /// The window Session `id`'s Terminal is in.
+    pub(crate) fn window(&self, id: u32) -> Option<WindowId> {
+        self.open.lock().unwrap_or_else(|e| e.into_inner()).get(&id).map(|(window, _)| *window)
+    }
+
+    /// Ends the Sessions of the Terminals in `window`, which closed.
+    pub(crate) fn close_window(&self, window: WindowId) {
+        // Dropping a Session kills its Program, which can take a moment: not under the lock.
+        let ended: Vec<_> = {
+            let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+            let ids: Vec<u32> = open.iter().filter(|(_, (w, _))| *w == window).map(|(id, _)| *id).collect();
+            ids.iter().filter_map(|id| open.remove(id)).collect()
+        };
+        drop(ended);
     }
 }
 
@@ -104,7 +128,7 @@ impl From<&Overview> for OverviewInfo {
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn open_session(
     sessions: State<'_, Arc<Sessions>>,
-    window: State<'_, Window>,
+    window: Win,
     remote: State<'_, Arc<Remote>>,
     rows: u16,
     cols: u16,
@@ -119,7 +143,7 @@ pub(crate) async fn open_session(
     let id = sessions.next_id.fetch_add(1, Ordering::Relaxed);
     let (environment, problems) = window.open.environment();
     for problem in problems {
-        remote.notice(problem);
+        remote.notice(window.id, problem);
     }
     let workspace = window.workspace();
     let dir = dir.filter(|dir| dir.is_dir()).unwrap_or_else(|| workspace.root().to_path_buf());
@@ -152,7 +176,7 @@ pub(crate) async fn open_session(
     if let Some(prompt) = prompt.filter(|p| !p.trim().is_empty()) {
         session.start_agent(&prompt, &window.open.settings().default_agent);
     }
-    sessions.open.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Arc::new(session));
+    sessions.open.lock().unwrap_or_else(|e| e.into_inner()).insert(id, (window.id, Arc::new(session)));
     Ok(id)
 }
 
@@ -202,7 +226,7 @@ pub(crate) struct SentInfo {
 #[tauri::command]
 pub(crate) async fn send_prompt(
     sessions: State<'_, Arc<Sessions>>,
-    window: State<'_, Window>,
+    window: Win,
     id: u32,
     text: String,
 ) -> Result<SentInfo, String> {
@@ -270,7 +294,7 @@ pub(crate) fn resize_session(sessions: State<'_, Arc<Sessions>>, id: u32, rows: 
 #[tauri::command]
 pub(crate) async fn locate_paths(
     sessions: State<'_, Arc<Sessions>>,
-    window: State<'_, Window>,
+    window: Win,
     id: u32,
     paths: Vec<String>,
 ) -> Result<Vec<Option<(PathBuf, String)>>, String> {

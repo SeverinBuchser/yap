@@ -78,6 +78,14 @@ Open yap, or run `yap .` in a folder to open it as the Workspace. Its Terminals 
 
 When you open a Workspace again, yap restores its Layout and its window. Each Terminal starts in the folder it was last in, and Claude Code resumes its Conversation.
 
+### Windows
+
+Each Workspace has a window of its own, with its own Layout and zoom, and a Workspace is open in one window at most. `yap <folder>` or `yap <file>.yap-workspace` opens a new window, or brings forward the one that has it. ⌘O (Ctrl+Shift+O on Linux) asks for a folder, or on macOS a `.yap-workspace` or `.code-workspace` file, and opens it the same way. There's no ⌘N.
+
+A command Agents run in a yap Terminal acts on that Terminal's window. Run elsewhere, `yap open` and `yap history` act on the window whose Workspace holds their path (the one used last if several do), and `yap terminal` on the window used last. With no window open, `yap history` and `yap terminal` fail: open one with `yap <folder>`.
+
+On macOS, closing the last window leaves yap running until ⌘Q, and clicking its Dock icon then reopens the Workspace whose window closed last, else your home folder. On Linux, closing the last window quits yap. Starting yap from the Dock, Finder or a launcher brings back every window that was open when it quit, each with its Layout and Terminals; a command such as `yap <folder>` opens just that Workspace.
+
 Agents drive yap with the `yap` command, which `yap help` lists:
 
 ```sh
@@ -104,6 +112,7 @@ On Linux, plain Ctrl is the Terminal's and Super the desktop's, so yap's ⌘ is 
 
 | macOS | Linux | What |
 |---|---|---|
+| ⌘O | Ctrl+Shift+O | Open a folder in a window |
 | ⌘P | Ctrl+Shift+P | Search |
 | ⌘F / ⌘G / ⇧⌘G | Ctrl+Shift+F / G / Ctrl+Shift+Alt+G | Find in a Card, next and previous match |
 | ⇧⌘F | Ctrl+Shift+Alt+F | Find in the Workspace |
@@ -113,7 +122,7 @@ On Linux, plain Ctrl is the Terminal's and Super the desktop's, so yap's ⌘ is 
 | ⌘⌫ | Ctrl+Shift+Backspace | Delete the line in a Terminal |
 | ⌘-click | Ctrl+click | Open a path in a new Card, the fan in a prompt bar |
 
-The Settings open in your default text editor (the default app for `text/plain` on Linux, else `xdg-open`). A launcher entry starts yap with the Workspace open last, as the Dock does on macOS, and so does `yap --last`.
+The Settings open in your default text editor (the default app for `text/plain` on Linux, else `xdg-open`). A launcher entry starts yap with the windows open at quit, as the Dock does on macOS, and so does `yap --last`.
 
 A Claude Code started in yap learns these from yap's skill (`/yap:yap`, or `yap agent-help`), and shows its state as a dot on its Terminal (Claude Code 2.1.295 or later).
 

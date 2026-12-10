@@ -11,29 +11,39 @@ use std::time::{Duration, Instant};
 
 use yap_core::server::{App, Server, Show, Wait};
 use yap_core::update::Version;
-use yap_core::{OpenWorkspace, Reference, Reply, ReplyWait, Waits};
+use yap_core::{Reference, Reply, ReplyWait, Store, Waits, WindowId, Windows};
 
 const YAP: &str = env!("CARGO_BIN_EXE_yap");
 
 /// How long a test waits for the CLI before it fails.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-#[derive(Default)]
 struct FakeApp {
-    open: Mutex<Option<Arc<OpenWorkspace>>>,
+    windows: Windows,
     shown: Mutex<Vec<(Show, Option<Wait>)>>,
+    /// The Terminals the commands said they run in.
+    terminals: Mutex<Vec<u32>>,
+    /// Where it keeps what the windows remember.
+    _data: Repo,
 }
 
 impl App for FakeApp {
-    fn open(&self) -> Arc<OpenWorkspace> {
-        self.open.lock().unwrap().clone().unwrap()
+    fn windows(&self) -> &Windows {
+        &self.windows
     }
 
-    fn show(&self, card: Show, wait: Option<Wait>) {
+    fn terminal_window(&self, terminal: u32) -> Option<WindowId> {
+        self.terminals.lock().unwrap().push(terminal);
+        None
+    }
+
+    fn open_window(&self, _window: WindowId) {}
+
+    fn show(&self, _window: WindowId, card: Show, wait: Option<Wait>) {
         self.shown.lock().unwrap().push((card, wait));
     }
 
-    fn focus(&self) {}
+    fn focus(&self, _window: WindowId) {}
 
     fn waiting(&self, _terminal: u32, _message: &str) -> Option<ReplyWait> {
         None
@@ -90,8 +100,10 @@ struct Running {
 
 fn start() -> Running {
     let repo = Repo::new();
-    let app = Arc::new(FakeApp::default());
-    *app.open.lock().unwrap() = Some(OpenWorkspace::open(&repo.0, None).unwrap());
+    let data = Repo::new();
+    let windows = Windows::new(None, Store::new(data.0.join("yap")));
+    windows.open(&repo.0).unwrap();
+    let app = Arc::new(FakeApp { windows, shown: Mutex::default(), terminals: Mutex::default(), _data: data });
     let server = Server::bind(0).unwrap();
     let port = server.port();
     let waits = Arc::new(Waits::new());
@@ -236,6 +248,18 @@ fn terminal_runs_the_command_it_is_given() {
     assert_eq!(running.shown(), vec![(Show::Terminal { run: Some("npm run dev".into()) }, None)]);
 }
 
+#[test]
+fn a_command_run_in_a_yap_terminal_says_which_one() {
+    let running = start();
+
+    for args in [&["terminal"][..], &["history"], &["open", "src/auth.rs"]] {
+        let output = yap(running.port, &running.repo.0, args).env("YAP_TERMINAL", "5").output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "yap {args:?}: {}", stderr(&output));
+    }
+
+    assert_eq!(*running.app.terminals.lock().unwrap(), [5, 5, 5]);
+}
+
 /// A port nothing listens on.
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
@@ -251,8 +275,7 @@ fn a_folder_or_a_workspace_file_is_opened_as_the_workspace() {
     let file = yap(running.port, &running.repo.0, &["src/auth.rs"]).output().unwrap();
 
     assert_eq!(same.status.code(), Some(0), "{}", stderr(&same));
-    assert_eq!(other.status.code(), Some(1));
-    assert!(stderr(&other).contains("another Workspace"), "{}", stderr(&other));
+    assert_eq!(other.status.code(), Some(0), "{}", stderr(&other));
     assert_eq!(file.status.code(), Some(1));
     assert!(stderr(&file).contains("yap open"), "{}", stderr(&file));
 }

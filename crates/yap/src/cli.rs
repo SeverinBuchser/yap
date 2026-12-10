@@ -1,6 +1,6 @@
 //! The CLI Agents (and you) drive the running app with (ADR 0005, issue #5): `yap <path>`,
 //! `yap open`, `yap history` and `yap terminal` post to its endpoint, starting the app when it isn't
-//! running, `yap update` installs the newest release (issue #17), and `yap save` saves the Workspace it has open (issue #10); with `--wait` they block until you reply and print the Reply (issue #6).
+//! running (in a new window for `yap <path>` when another is open, #20), `yap update` installs the newest release (issue #17), and `yap save` saves the Workspace it has open (issue #10); with `--wait` they block until you reply and print the Reply (issue #6).
 
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -167,11 +167,11 @@ fn send(request: Request) -> i32 {
             ("/workspace", serde_json::json!({ "path": text(&server::absolute(&path, &here)) }))
         }
         Request::Save { path, force } => {
-            ("/save", serde_json::json!({ "path": text(&server::absolute(&path, &here)), "force": force }))
+            ("/save", in_terminal(serde_json::json!({ "path": text(&server::absolute(&path, &here)), "force": force })))
         }
         Request::Open { path, wait } => {
             let path = server::absolute(&path, &here);
-            ("/open", with_wait(serde_json::json!({ "path": text(&path) }), wait))
+            ("/open", with_wait(in_terminal(serde_json::json!({ "path": text(&path) })), wait))
         }
         Request::History { path, commit, wait } => {
             let mut body = serde_json::json!({ "dir": text(&here) });
@@ -181,9 +181,9 @@ fn send(request: Request) -> i32 {
             if let Some(commit) = commit {
                 body["commit"] = commit.into();
             }
-            ("/history", with_wait(body, wait))
+            ("/history", with_wait(in_terminal(body), wait))
         }
-        Request::Terminal { run } => ("/terminal", serde_json::json!({ "run": run })),
+        Request::Terminal { run } => ("/terminal", in_terminal(serde_json::json!({ "run": run }))),
     };
     match client::post(&mut stream, port, route, &body.to_string()) {
         Ok(printed) => {
@@ -197,15 +197,20 @@ fn send(request: Request) -> i32 {
     }
 }
 
-/// `body` with what `--wait` asks for, and the Terminal the CLI runs in (`YAP_TERMINAL`), so the
-/// reply bar names the Agent that waits.
+/// `body` with the Terminal the CLI runs in (`YAP_TERMINAL`): the app acts on that Terminal's
+/// window, and the reply bar names the Agent that waits (#20).
+fn in_terminal(mut body: serde_json::Value) -> serde_json::Value {
+    if let Some(terminal) = std::env::var("YAP_TERMINAL").ok().and_then(|t| t.parse::<u32>().ok()) {
+        body["terminal"] = terminal.into();
+    }
+    body
+}
+
+/// `body` with what `--wait` asks for.
 fn with_wait(mut body: serde_json::Value, wait: Option<String>) -> serde_json::Value {
     if let Some(message) = wait {
         body["wait"] = true.into();
         body["message"] = message.into();
-        if let Some(terminal) = std::env::var("YAP_TERMINAL").ok().and_then(|t| t.parse::<u32>().ok()) {
-            body["terminal"] = terminal.into();
-        }
     }
     body
 }

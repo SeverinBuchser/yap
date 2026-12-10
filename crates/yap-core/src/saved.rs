@@ -211,18 +211,29 @@ impl Store {
         }
     }
 
-    /// The Workspace open last.
-    pub fn last(&self) -> Option<PathBuf> {
-        serde_json::from_str(&std::fs::read_to_string(self.last_file()).ok()?).ok()
+    /// The Workspace whose window closed last (#20).
+    pub fn closed_last(&self) -> Option<PathBuf> {
+        serde_json::from_str(&std::fs::read_to_string(self.closed_last_file()).ok()?).ok()
+    }
+
+    /// The Workspaces that have a window open, the one used last first.
+    pub fn windows(&self) -> Vec<PathBuf> {
+        let read = || serde_json::from_str(&std::fs::read_to_string(self.windows_file()).ok()?).ok();
+        read().unwrap_or_default()
+    }
+
+    /// Remembers which Workspaces have a window open, the one used last first.
+    pub fn set_windows(&self, workspaces: &[PathBuf]) -> Result<(), SavedError> {
+        self.write(&self.windows_file(), &workspaces)
     }
 
     fn save(&self, workspace: &Path, saved: &Saved) -> Result<(), SavedError> {
         self.write(&self.entry(workspace), &Entry { workspace: workspace.to_path_buf(), saved })
     }
 
-    /// Remembers `workspace` as the one open last.
-    fn set_last(&self, workspace: &Path) -> Result<(), SavedError> {
-        self.write(&self.last_file(), &workspace)
+    /// Remembers `workspace` as the one whose window closed last.
+    pub fn set_closed_last(&self, workspace: &Path) -> Result<(), SavedError> {
+        self.write(&self.closed_last_file(), &workspace)
     }
 
     /// Writes `value` to `path` as a whole, so a crash never leaves half of it.
@@ -236,8 +247,12 @@ impl Store {
             .map_err(|e| error(e.to_string()))
     }
 
-    fn last_file(&self) -> PathBuf {
+    fn closed_last_file(&self) -> PathBuf {
         self.dir.join("last.json")
+    }
+
+    fn windows_file(&self) -> PathBuf {
+        self.dir.join("windows.json")
     }
 
     fn entry(&self, workspace: &Path) -> PathBuf {
@@ -328,9 +343,6 @@ impl Saver {
         let before = written.as_ref().filter(|(of, _)| of == workspace);
         if before.is_some_and(|(_, saved)| *saved == now) {
             return Ok(());
-        }
-        if before.is_none() {
-            self.store.set_last(workspace)?;
         }
         self.store.save(workspace, &now)?;
         *written = Some((workspace.to_path_buf(), now));

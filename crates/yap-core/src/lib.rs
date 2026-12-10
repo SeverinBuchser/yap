@@ -21,6 +21,7 @@ mod settings;
 mod shell;
 pub mod update;
 mod watch;
+mod windows;
 mod workspace;
 mod workspace_file;
 
@@ -37,6 +38,7 @@ pub use session::{Overview, Program, ReplyWait, Running, Sent, Session, SessionE
 pub use settings::{Settings, create_settings, settings_file, step_zoom};
 pub use shell::{IntegrationError, ShellIntegration};
 pub use watch::{FileWatch, WatchError};
+pub use windows::{Opened, RouteError, Routed, WindowId, Windows};
 pub use workspace::{Folder, ListedFile, Member, Places, Scope, Workspace, reference_path};
 pub use workspace_file::{WorkspaceFileError, is_workspace_file};
 

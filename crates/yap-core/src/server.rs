@@ -1,7 +1,7 @@
 //! The CLI's endpoint on `127.0.0.1` (ADR 0005): `yap open`, `yap history` and `yap terminal` post
 //! here, and a command run with `--wait` holds its request open until you reply on the Card it
-//! opened (issue #6). The endpoint checks every request against the window's Workspace before the app
-//! shows anything.
+//! opened (issue #6). The endpoint picks the window a command acts on (#20), and checks the request
+//! against that window's Workspace before the app shows anything.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -10,11 +10,11 @@ use std::sync::Arc;
 use serde::Deserialize;
 use tiny_http::{Method, Request, Response};
 
-use crate::open_workspace::OpenWorkspace;
 use crate::place::PlaceError;
 use crate::reply::Waits;
 use crate::session::ReplyWait;
 use crate::update::Version;
+use crate::windows::{Routed, WindowId, Windows};
 use crate::workspace::Workspace;
 
 /// The port the app listens on and the CLI connects to, unless `YAP_PORT` says otherwise.
@@ -48,12 +48,16 @@ pub struct Wait {
 
 /// What the app does for the endpoint. Called on the request's own thread.
 pub trait App: Send + Sync {
-    /// The Workspace the window has open (ADR 0004).
-    fn open(&self) -> Arc<OpenWorkspace>;
-    /// Shows `card`, as a tab on the Card used last; with `wait`, an Agent waits on it.
-    fn show(&self, card: Show, wait: Option<Wait>);
-    /// Brings the window to the front.
-    fn focus(&self);
+    /// The windows that are open, each with its Workspace (ADR 0004).
+    fn windows(&self) -> &Windows;
+    /// The window Terminal `terminal` is in, or `None` when there's no such Terminal.
+    fn terminal_window(&self, terminal: u32) -> Option<WindowId>;
+    /// Makes the window `window`, which `windows` just opened.
+    fn open_window(&self, window: WindowId);
+    /// Shows `card` in `window`, as a tab on the Card used last; with `wait`, an Agent waits on it.
+    fn show(&self, window: WindowId, card: Show, wait: Option<Wait>);
+    /// Brings `window` to the front.
+    fn focus(&self, window: WindowId);
     /// Shows Terminal `terminal`'s Agent as blocked while the guard lives; `None` when there's no
     /// such Terminal.
     fn waiting(&self, terminal: u32, message: &str) -> Option<ReplyWait>;
@@ -174,6 +178,9 @@ struct SaveRequest {
     path: PathBuf,
     #[serde(default)]
     force: bool,
+    /// The Terminal the CLI runs in (`YAP_TERMINAL`).
+    #[serde(default)]
+    terminal: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -201,52 +208,74 @@ struct HistoryRequest {
 struct TerminalRequest {
     #[serde(default)]
     run: Option<String>,
+    /// The Terminal the CLI runs in (`YAP_TERMINAL`).
+    #[serde(default)]
+    terminal: Option<u32>,
 }
 
-/// `yap <path>`: the window that has that folder or Workspace file open comes to the front.
+/// The window a command acts on (#20): that of the Terminal it runs in, else the one whose
+/// Workspace holds `path`, else the one used last.
+fn route(app: &dyn App, terminal: Option<u32>, path: Option<&Path>) -> Result<Routed, Answer> {
+    let terminal = terminal.and_then(|t| app.terminal_window(t));
+    app.windows().route(terminal, path).map_err(|e| (409, e.to_string()))
+}
+
+/// `yap <path>`: the window that has that folder or Workspace file open comes to the front, else it
+/// opens in a new one.
 fn workspace(request: WorkspaceRequest, app: &dyn App) -> Answer {
-    let open = app.open();
-    match open.is(&request.path) {
-        Ok(true) => {
-            app.focus();
+    match app.windows().open(&request.path) {
+        Ok(opened) if opened.created => app.open_window(opened.id),
+        Ok(opened) => app.focus(opened.id),
+        Err(e) => return (409, e.to_string()),
+    }
+    (200, String::new())
+}
+
+/// `yap save`: the Workspace of the window the command acts on, as a Workspace file.
+fn save(request: SaveRequest, app: &dyn App) -> Answer {
+    let routed = match route(app, request.terminal, None) {
+        Ok(routed) => routed,
+        Err(answer) => return answer,
+    };
+    match routed.open.save(&request.path, request.force) {
+        Ok(()) => {
+            app.windows().changed();
             (200, String::new())
         }
-        Ok(false) => (
-            409,
-            format!(
-                "yap has another Workspace open ({}); open {} once several windows exist (#20)",
-                open.identity().display(),
-                request.path.display()
-            ),
-        ),
-        Err(e) => (409, e.to_string()),
-    }
-}
-
-/// `yap save`: the Workspace as a Workspace file.
-fn save(request: SaveRequest, app: &dyn App) -> Answer {
-    match app.open().save(&request.path, request.force) {
-        Ok(()) => (200, String::new()),
         Err(e) => (409, e.to_string()),
     }
 }
 
 /// `yap open`: a file of the Workspace as a Viewer.
 fn open(request: OpenRequest, app: &dyn App, waits: &Waits) -> Answer {
-    match check_open(&request.path, &app.open().workspace()) {
-        Ok(card) => show(app, waits, card, request.wait),
+    // No window shows a file that isn't there, whichever it is routed to.
+    if let Err(message) = check_file(&request.path) {
+        return (409, message);
+    }
+    let routed = match route(app, request.wait.terminal, Some(&request.path)) {
+        Ok(routed) => routed,
+        Err(answer) => return answer,
+    };
+    match check_open(&request.path, &routed.open.workspace()) {
+        Ok(card) => show(app, waits, routed.id, card, request.wait),
         Err(message) => (409, message),
     }
 }
 
-/// The Viewer that `yap open` shows for `path` in `workspace`, or why it shows none.
-pub fn check_open(path: &Path, workspace: &Workspace) -> Result<Show, String> {
+/// Why `path` isn't a file `yap open` can show, if it isn't.
+fn check_file(path: &Path) -> Result<(), String> {
     if path.is_dir() {
         return Err(format!("{path} is a folder: open it as the Workspace with `yap {path}`", path = path.display()));
     }
     if !path.is_file() {
         return Err(format!("there's no file at {}", path.display()));
     }
+    Ok(())
+}
+
+/// The Viewer that `yap open` shows for `path` in `workspace`, or why it shows none.
+pub fn check_open(path: &Path, workspace: &Workspace) -> Result<Show, String> {
+    check_file(path)?;
     let (place, path) = workspace.path_of(path).map_err(|e| refusal(&e, workspace))?;
     Ok(Show::File { root: place.root().to_path_buf(), path })
 }
@@ -255,8 +284,12 @@ pub fn check_open(path: &Path, workspace: &Workspace) -> Result<Show, String> {
 /// selected. Without a path, it's the checkout the command runs in, else the Workspace root's.
 fn history(request: HistoryRequest, app: &dyn App, waits: &Waits) -> Answer {
     let (path, commit, dir) = (request.path.as_deref(), request.commit.as_deref(), request.dir.as_deref());
-    match check_history(path, commit, dir, &app.open().workspace()) {
-        Ok(card) => show(app, waits, card, request.wait),
+    let routed = match route(app, request.wait.terminal, path) {
+        Ok(routed) => routed,
+        Err(answer) => return answer,
+    };
+    match check_history(path, commit, dir, &routed.open.workspace()) {
+        Ok(card) => show(app, waits, routed.id, card, request.wait),
         Err(message) => (409, message),
     }
 }
@@ -304,23 +337,28 @@ fn updated(request: UpdatedRequest, app: &dyn App) -> Answer {
     }
 }
 
-/// `yap terminal`: a new Terminal in the Workspace root.
+/// `yap terminal`: a new Terminal in the Workspace root of the window the command acts on.
 fn terminal(request: TerminalRequest, app: &dyn App) -> Answer {
-    app.show(Show::Terminal { run: request.run.filter(|r| !r.trim().is_empty()) }, None);
-    (200, String::new())
+    match route(app, request.terminal, None) {
+        Ok(routed) => {
+            app.show(routed.id, Show::Terminal { run: request.run.filter(|r| !r.trim().is_empty()) }, None);
+            (200, String::new())
+        }
+        Err(answer) => answer,
+    }
 }
 
 /// Shows `card`, and with `--wait` holds the request until you reply or close it.
-fn show(app: &dyn App, waits: &Waits, card: Show, request: WaitRequest) -> Answer {
+fn show(app: &dyn App, waits: &Waits, window: WindowId, card: Show, request: WaitRequest) -> Answer {
     if !request.wait {
-        app.show(card, None);
+        app.show(window, card, None);
         return (200, String::new());
     }
     let (id, ending) = waits.open();
     let message = request.message.unwrap_or_default();
     // Blocked while it waits: the Agent itself reports working while its command runs.
     let _blocked = request.terminal.and_then(|t| app.waiting(t, &message));
-    app.show(card, Some(Wait { id, terminal: request.terminal, message }));
+    app.show(window, card, Some(Wait { id, terminal: request.terminal, message }));
     match ending.recv() {
         Ok(ending) => (200, ending.output()),
         Err(_) => {

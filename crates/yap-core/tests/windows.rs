@@ -1,0 +1,240 @@
+//! Seam A: the windows, one per Workspace, in-process in real folders: which one opens, which one a
+//! command acts on, and which come back when yap starts again.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+
+use common::Folder;
+use yap_core::{RouteError, Store, WindowId, Windows};
+
+/// A fresh Windows over a store in `home`, as yap has it at each start.
+fn windows(home: &Folder) -> Windows {
+    Windows::new(None, Store::new(home.path().join("yap")))
+}
+
+fn workspace() -> Folder {
+    Folder::repo(&[("src/lib.rs", "fn main() {}\n")])
+}
+
+fn identity(windows: &Windows, id: WindowId) -> PathBuf {
+    windows.get(id).unwrap().identity()
+}
+
+#[test]
+fn opening_a_workspace_again_brings_its_window_forward_instead_of_opening_another() {
+    let (home, app) = (Folder::new(), workspace());
+    let windows = windows(&home);
+    let first = windows.open(app.path()).unwrap();
+
+    let again = windows.open(&app.path().join("src")).unwrap();
+
+    assert!(first.created && !again.created);
+    assert_eq!(first.id, again.id);
+    assert_eq!(windows.ids(), vec![first.id]);
+}
+
+#[test]
+fn a_workspace_file_and_its_folder_are_two_workspaces_with_a_window_each() {
+    let (home, app) = (Folder::new(), workspace());
+    app.write("app.yap-workspace", r#"{ "folders": [{ "path": "src" }] }"#);
+    let windows = windows(&home);
+
+    let folder = windows.open(app.path()).unwrap();
+    let file = windows.open(&app.path().join("app.yap-workspace")).unwrap();
+    let file_again = windows.open(&app.path().join("app.yap-workspace")).unwrap();
+
+    assert_ne!(folder.id, file.id);
+    assert_eq!((file.id, file_again.created), (file_again.id, false));
+}
+
+#[test]
+fn a_command_in_a_terminal_acts_on_that_terminals_window() {
+    let (home, (a, b)) = (Folder::new(), (workspace(), workspace()));
+    let windows = windows(&home);
+    let in_a = windows.open(a.path()).unwrap().id;
+    windows.open(b.path()).unwrap();
+
+    // Even for a path another window holds: whether it is inside is for the command to say.
+    let routed = windows.route(Some(in_a), Some(&b.path().join("src/lib.rs"))).unwrap();
+
+    assert_eq!(routed.id, in_a);
+}
+
+#[test]
+fn a_command_elsewhere_acts_on_the_window_whose_workspace_holds_its_path() {
+    let (home, (a, b)) = (Folder::new(), (workspace(), workspace()));
+    let windows = windows(&home);
+    let in_a = windows.open(a.path()).unwrap().id;
+    windows.open(b.path()).unwrap();
+
+    let routed = windows.route(None, Some(&a.path().join("src/lib.rs"))).unwrap();
+
+    assert_eq!(routed.id, in_a);
+}
+
+#[test]
+fn a_path_two_windows_hold_goes_to_the_one_used_last() {
+    let (home, a) = (Folder::new(), workspace());
+    a.write("app.yap-workspace", r#"{ "folders": [{ "path": "src" }] }"#);
+    let windows = windows(&home);
+    let folder = windows.open(a.path()).unwrap().id;
+    let file = windows.open(&a.path().join("app.yap-workspace")).unwrap().id;
+    let path = a.path().join("src/lib.rs");
+
+    let before = windows.route(None, Some(&path)).unwrap().id;
+    windows.used(folder);
+    let after = windows.route(None, Some(&path)).unwrap().id;
+
+    assert_eq!((before, after), (file, folder));
+}
+
+#[test]
+fn a_path_no_window_holds_fails() {
+    let (home, (a, elsewhere)) = (Folder::new(), (workspace(), workspace()));
+    let windows = windows(&home);
+    windows.open(a.path()).unwrap();
+
+    let result = windows.route(None, Some(&elsewhere.path().join("src/lib.rs")));
+
+    assert!(matches!(result, Err(RouteError::NoneHolds(_))), "{:?}", result.err());
+}
+
+#[test]
+fn a_command_without_a_path_acts_on_the_window_used_last() {
+    let (home, (a, b)) = (Folder::new(), (workspace(), workspace()));
+    let windows = windows(&home);
+    let in_a = windows.open(a.path()).unwrap().id;
+    let in_b = windows.open(b.path()).unwrap().id;
+
+    let before = windows.route(None, None).unwrap().id;
+    windows.used(in_a);
+    let after = windows.route(None, None).unwrap().id;
+
+    assert_eq!((before, after), (in_b, in_a));
+}
+
+#[test]
+fn a_terminal_whose_window_is_gone_is_treated_as_a_command_elsewhere() {
+    let (home, a) = (Folder::new(), workspace());
+    let windows = windows(&home);
+    let id = windows.open(a.path()).unwrap().id;
+
+    let routed = windows.route(Some(WindowId(99)), None).unwrap();
+
+    assert_eq!(routed.id, id);
+}
+
+#[test]
+fn with_no_window_a_command_fails_saying_how_to_open_one() {
+    let home = Folder::new();
+    let windows = windows(&home);
+
+    let result = windows.route(None, None);
+
+    let Err(error) = result else { panic!("routed") };
+    assert_eq!(error.to_string(), "No yap window is open: open a Workspace with `yap <folder>`.");
+}
+
+#[test]
+fn a_closed_window_takes_no_more_commands() {
+    let (home, (a, b)) = (Folder::new(), (workspace(), workspace()));
+    let windows = windows(&home);
+    let in_a = windows.open(a.path()).unwrap().id;
+    let in_b = windows.open(b.path()).unwrap().id;
+
+    windows.closed(in_b);
+
+    assert_eq!(windows.route(None, None).unwrap().id, in_a);
+    assert!(matches!(windows.route(None, Some(&b.path().join("src/lib.rs"))), Err(RouteError::NoneHolds(_))));
+}
+
+#[test]
+fn every_window_open_at_quit_comes_back_the_one_used_last_first() {
+    let (home, (a, b)) = (Folder::new(), (workspace(), workspace()));
+    let before = windows(&home);
+    before.open(a.path()).unwrap();
+    before.open(b.path()).unwrap();
+    before.quit();
+    for id in before.ids() {
+        before.closed(id);
+    }
+
+    let after = windows(&home);
+    let restored = after.restore(None);
+
+    assert_eq!(restored.len(), 2);
+    assert!(restored.iter().all(|w| w.created));
+    assert_eq!(identity(&after, after.ids()[0]), b.path().canonicalize().unwrap());
+    assert_eq!(identity(&after, after.ids()[1]), a.path().canonicalize().unwrap());
+}
+
+#[test]
+fn a_window_you_closed_doesnt_come_back_but_its_workspace_is_the_one_to_reopen() {
+    let (home, (a, b)) = (Folder::new(), (workspace(), workspace()));
+    let before = windows(&home);
+    before.open(a.path()).unwrap();
+    let in_b = before.open(b.path()).unwrap().id;
+    before.closed(in_b);
+
+    let after = windows(&home);
+    let restored = after.restore(None);
+
+    assert_eq!(restored.len(), 1);
+    assert_eq!(identity(&after, restored[0].id), a.path().canonicalize().unwrap());
+    let reopened = windows(&home).reopen(None).unwrap();
+    assert_eq!(reopened.open.identity(), b.path().canonicalize().unwrap());
+}
+
+#[test]
+fn with_no_window_open_at_quit_the_workspace_closed_last_opens_else_home() {
+    let (home, a, user_home) = (Folder::new(), workspace(), workspace());
+    let first = windows(&home);
+    let none = first.restore(Some(user_home.path()));
+    assert_eq!(none[0].open.identity(), user_home.path().canonicalize().unwrap());
+    first.closed(none[0].id);
+    let second = windows(&home);
+    let id = second.open(a.path()).unwrap().id;
+    second.closed(id);
+
+    let restored = windows(&home).restore(Some(user_home.path()));
+
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].open.identity(), a.path().canonicalize().unwrap());
+}
+
+#[test]
+fn a_workspace_that_no_longer_opens_gives_way_to_home() {
+    let (home, user_home) = (Folder::new(), workspace());
+    let gone = Folder::new();
+    let before = windows(&home);
+    before.open(gone.path()).unwrap();
+    drop(gone);
+
+    let restored = windows(&home).restore(Some(user_home.path()));
+
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].open.identity(), user_home.path().canonicalize().unwrap());
+}
+
+#[test]
+fn a_workspace_saved_as_a_file_comes_back_as_that_file() {
+    let (home, a) = (Folder::new(), workspace());
+    let before = windows(&home);
+    let opened = before.open(a.path()).unwrap();
+    let file = a.path().join("app.yap-workspace");
+    opened.open.save(&file, false).unwrap();
+    before.changed();
+
+    let restored = windows(&home).restore(None);
+
+    assert_eq!(restored[0].open.identity(), file.canonicalize().unwrap());
+}
+
+#[test]
+fn restoring_with_nothing_remembered_and_no_home_opens_nothing() {
+    let home = Folder::new();
+
+    assert!(windows(&home).restore(None).is_empty());
+    assert!(windows(&home).reopen(Some(Path::new("/definitely/not/here"))).is_none());
+}

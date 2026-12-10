@@ -87,7 +87,7 @@ fn a_terminal_that_hasnt_started_keeps_what_it_would_pick_up() {
 }
 
 #[test]
-fn each_workspace_has_an_entry_of_its_own_and_the_last_is_remembered() {
+fn each_workspace_has_an_entry_of_its_own() {
     let folder = Folder::new();
     let (store, saver) = saver(&folder);
     saver.set_layout(leaf(Card::Search)).unwrap();
@@ -100,7 +100,6 @@ fn each_workspace_has_an_entry_of_its_own_and_the_last_is_remembered() {
     assert_eq!(load(&store).layout, Some(leaf(Card::Search)));
     let new = store.load(Path::new("/code/new.yap-workspace")).unwrap().unwrap();
     assert_eq!(new.layout, Some(leaf(terminal(None, None, None))));
-    assert_eq!(store.last(), Some("/code/new.yap-workspace".into()));
 }
 
 #[test]
@@ -133,7 +132,7 @@ fn a_workspace_that_was_never_open_has_nothing_saved() {
 
     let (store, _) = saver(&folder);
 
-    assert_eq!((store.load(Path::new(WORKSPACE)).unwrap(), store.last()), (None, None));
+    assert_eq!((store.load(Path::new(WORKSPACE)).unwrap(), store.windows()), (None, vec![]));
 }
 
 #[test]

@@ -16,6 +16,9 @@ export const saveLayout = (layout) => invoke("save_layout", { layout });
 /** Zooms the window `steps` steps in (out, when negative), or back to the Settings' zoom when 0. */
 export const zoom = (steps) => invoke("zoom", { steps });
 
+/** Asks which folder to open in a window of its own (⌘O). */
+export const openWorkspaceDialog = () => invoke("open_workspace_dialog").catch((e) => console.error("yap:", e));
+
 /** Opens your settings file in the system's text editor. */
 export const editSettings = () => invoke("edit_settings");
 
