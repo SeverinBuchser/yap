@@ -126,6 +126,10 @@ _Avoid_: Tab group, deck
 The Splits and Stacks you arranged. A Split folding into a Stack never changes it, so it comes back when there's room.
 _Avoid_: Arrangement, tree (outside code)
 
+**Focus**:
+The one Card your keys and ⌘ shortcuts go to, shown highlighted: the Card you used last. Closing it passes Focus to the Card that fills its place in the Layout.
+_Avoid_: active Card, current Card, selected Card
+
 **Prompt**:
 What you send to an Agent from a prompt bar, with the references waiting in it. It goes to the Target, or waits in its queue.
 _Avoid_: message, query
