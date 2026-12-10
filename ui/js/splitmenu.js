@@ -4,6 +4,7 @@
 import { h } from "./dom.js";
 import { SPLIT } from "./icons.js";
 import { keys } from "./keys.js";
+import { protoFanPreview, protoFanPreviewEnd } from "./prototype-drop.js"; // PROTOTYPE (#29)
 
 /** The choices, in the order they fan out. */
 const CHOICES = [
@@ -24,7 +25,7 @@ export function splitButton(card, onPick) {
   button.addEventListener("click", (e) => {
     e.stopPropagation();
     if (open?.button === button) closeFan();
-    else openFan(button, (zone) => onPick(card, zone));
+    else openFan(button, (zone) => onPick(card, zone), card);
   });
   return h("div", { class: "splits" }, button);
 }
@@ -33,12 +34,14 @@ export function splitButton(card, onPick) {
  *  a tab. */
 const picture = (zone) => h("span", { class: `pic z-${zone}` }, h("i", { class: "old" }), h("i", { class: "new" }), h("i", { class: "tabs" }, h("b"), h("b")));
 
-function openFan(button, pick) {
+function openFan(button, pick, card) {
   closeFan(true);
   const r = button.getBoundingClientRect();
   // The fan sits on the button's centre; its pictures spring out in an arc clear of the top bar.
   const el = h("div", { class: "smenu s-fan opening", style: `left:${r.left + r.width / 2}px; top:${r.top + r.height / 2}px` },
-    CHOICES.map((c, i) => h("button", { class: "smi", style: `--i:${i}`, onclick: () => { closeFan(true); pick(c.zone); } }, picture(c.zone), h("span", { class: "sml" }, c.label))));
+    CHOICES.map((c, i) => h("button", { class: "smi", style: `--i:${i}`, onclick: () => { closeFan(true); pick(c.zone); },
+      // PROTOTYPE (#29): hovering a choice outlines where every Card will be.
+      onmouseenter: () => protoFanPreview(card, c.zone), onmouseleave: protoFanPreviewEnd }, picture(c.zone), h("span", { class: "sml" }, c.label))));
   document.body.append(el);
   button.classList.add("on");
   open = { el, button };
@@ -52,6 +55,7 @@ export function closeFan(now = false) {
   if (!open) return;
   const { el, button } = open;
   open = null;
+  protoFanPreviewEnd(); // PROTOTYPE (#29)
   button.classList.remove("on");
   if (now) { el.remove(); return; }
   el.classList.add("closing");

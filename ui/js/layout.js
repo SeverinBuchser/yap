@@ -9,7 +9,7 @@
 // dot, a mark while an Agent waits on it), and `saved()` what's saved of it, or null when it doesn't come back.
 
 import { h } from "./dom.js";
-import { protoDropAt, protoDragEnd, protoHalves } from "./prototype-drop.js"; // PROTOTYPE (#29)
+import { protoDropAt, protoDragEnd } from "./prototype-drop.js"; // PROTOTYPE (#29)
 
 /** The gap between Cards, in px, as in style.css (`--gap`). */
 export const GAP = 8;
@@ -124,7 +124,7 @@ function place(m, target, zone) {
     replaceNode(target, split(type, after ? [target, m] : [m, target]));
   }
   L.root = normalize(L.root);
-  if (!protoHalves()) makeRoom(m); // PROTOTYPE (#29): with halves, a drop takes half its target, nothing else moves
+  makeRoom(m);
 }
 /** Gives the branch `m` joined a bigger share in each Split around it, one Card's worth, so room
  *  is shared by how many Cards each side holds and a new Split doesn't fold while the window has
@@ -284,15 +284,15 @@ export function wouldFit(moving, target, zone, kind = "viewer") {
 const treeRoom = () => { const r = document.getElementById("tree").getBoundingClientRect(); return { w: r.width, h: r.height }; };
 
 // ---------- PROTOTYPE (#29): previewing a drop ----------
-/** Where every shown Card would be if `moving` (a node, or a new Viewer when null) dropped on side
+/** Where every shown Card would be if `moving` (a node, or a new Card `fresh` when null) went on side
  *  `zone` of `target`: tried on a copy of the Layout and laid out as flexbox and the fold rules
  *  will. Each entry: { id, label, rect, tabs (in a folded Split or Stack), moved }. */
-export function protoPreview(moving, target, zone) {
+export function protoPreview(moving, target, zone, fresh = { kind: "viewer", label: "new Viewer" }) {
   const real = L.root, mru = L.mru;
   const copy = (n) => (n.type === "leaf" ? { ...n, card: { kind: n.card.kind, label: n.card.label() } } : { ...n, kids: n.kids.map(copy), sizes: [...n.sizes] });
   L.root = copy(real);
   try {
-    let m = moving ? find(moving.id) : leaf({ kind: "viewer", label: "new Viewer" }), t = find(target.id);
+    let m = moving ? find(moving.id) : leaf(fresh), t = find(target.id);
     if (moving) {
       const keep = t.type !== "leaf" ? leaves(t).find((l) => l.id !== m.id) : null;
       remove(m);

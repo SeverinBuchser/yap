@@ -4,31 +4,10 @@
 // Card in a folded Split, a drop targets the outermost folded Split.  Lives on the branch prototype/29-drop-designs only.
 
 import { h } from "./dom.js";
-import { L, find, parentOf, leaves, wouldFit, protoPreview } from "./layout.js";
+import { L, find, parentOf, leaves, wouldFit, protoPreview, nodeOfCard } from "./layout.js";
 
 // While the pointer is on a picture, outlines show where every Card will be, the dropped one in
-// pink.
-//
-// ---------- variants: how a drop shares room, switched from a bar ----------
-//   even:   as today, a drop makes room in every Split around it (makeRoom).
-//   halves: a drop takes exactly half of its target, and nothing else changes size.
-const V = { sharing: localStorage.getItem("proto29.sharing") || "even" };
-/** Whether a drop takes half its target and leaves everything else as it is. */
-export const protoHalves = () => V.sharing === "halves";
-
-export function mountSwitcher() {
-  const btn = (key, values, title) => {
-    const b = h("button", { class: "p29-fold", title });
-    const paint = () => { b.textContent = `${key}: ${V[key]}`; };
-    b.onclick = () => { V[key] = values[(values.indexOf(V[key]) + 1) % values.length]; localStorage.setItem("proto29." + key, V[key]); paint(); };
-    paint();
-    return b;
-  };
-  document.body.append(h("div", { class: "p29-bar" },
-    btn("sharing", ["even", "halves"], "How a drop shares room")));
-}
-
-
+// pink. The split button's fan shows the same outlines while one of its choices is hovered.
 // ---------- shared ----------
 const nameOf = (n) => n.type === "leaf" ? n.card.label()
   : n.type === "stack" ? `${leaves(n).length} tabs` : `${leaves(n).length} Cards`;
@@ -96,9 +75,10 @@ export function protoDropAt(x, y, moving) {
   showOutlines(d && protoPreview(moving, d.target, d.zone));
   return d && { ...d, hideZone: true };
 }
-function showOutlines(list) {
+function showOutlines(list, fan = false) {
   if (!list) { outlines?.remove(); outlines = null; return; }
   if (!outlines) { outlines = h("div", { class: "p29-outlines" }); document.body.append(outlines); }
+  outlines.classList.toggle("fan", fan);
   outlines.replaceChildren(...list.map((o) => h("div", { class: "p29-out" + (o.moved ? " moved" : ""), style: `left:${o.rect.left}px;top:${o.rect.top}px;width:${o.rect.width}px;height:${o.rect.height}px` },
     h("span", {}, o.label + (o.tabs ? `  · ${o.tabs} tabs` : "")))));
 }
@@ -123,3 +103,14 @@ export function protoDragEnd() {
   markers?.remove();
   markers = null;
 }
+
+// ---------- the split button's fan ----------
+/** Shows where every Card will be if the fan's choice `zone` adds a Search by `card`: beside its
+ *  Stack if it's in one, as the fan does. */
+export function protoFanPreview(card, zone) {
+  const n = nodeOfCard(card);
+  if (!n) return;
+  const p = parentOf(n.id), target = p?.type === "stack" ? p : n;
+  showOutlines(protoPreview(null, target, zone, { kind: "search", label: "Search" }), true);
+}
+export const protoFanPreviewEnd = () => showOutlines(null);
