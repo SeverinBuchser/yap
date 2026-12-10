@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.0](https://github.com/SeverinBuchser/yap/compare/v0.2.0...v0.3.0) (2026-12-10)
+
+
+### Features
+
+* a Backend can open a Terminal running a command line ([b218f1a](https://github.com/SeverinBuchser/yap/commit/b218f1abf08ec2623ac73319542043ef5c914251))
+* the Docker Card fits a narrow Card, and rows open with one chevron ([53b955f](https://github.com/SeverinBuchser/yap/commit/53b955fb54ddb57709f117a377f91df6fceb3865))
+* the Docker Card opens a shell in a container, and copies names and IDs ([5c1642d](https://github.com/SeverinBuchser/yap/commit/5c1642d66a53906bbc70bed4678e31b68b767deb))
+* the Docker Card's shell is the richest the container has, or none ([ac184f8](https://github.com/SeverinBuchser/yap/commit/ac184f85790458fc670d9d579556df717ae72708))
+
+
+### Bug Fixes
+
+* a Backend finds the docker Docker Desktop installs in ~/.docker/bin ([67124c5](https://github.com/SeverinBuchser/yap/commit/67124c5cc7185c5ef9a7cadb0d7112a0ef813bbe))
+* the Docker Card isn't sent its list again for networks in another order ([4ddff4f](https://github.com/SeverinBuchser/yap/commit/4ddff4f99d285cb303a6c5d8bff3dac662b6f736))
+
 ## [0.2.0](https://github.com/SeverinBuchser/yap/compare/v0.1.0...v0.2.0) (2026-12-10)
 
 
