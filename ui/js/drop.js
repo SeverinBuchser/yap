@@ -95,10 +95,11 @@ export function dragEnd() {
 let outlines = null;
 
 /** Shows `places` (from `preview`) as outlines, or fades them out when null. There's one outline per
- *  place, kept from one preview to the next, so outlines glide to their new places: each place takes
- *  the outline that shares the most Cards with it, lone Cards first, so a Stack whose shown Card
- *  changes keeps one outline rather than two cross-fading. A new outline starts where its Card is
- *  now, or fades in for a Card not yet open. */
+ *  place, kept from one preview to the next, so outlines glide to their new places. The pink place
+ *  takes the pink outline: a new Card gets a new id in every preview, so the fan's choices share no
+ *  Card with it. Then each place takes the outline that shares the most Cards with it, lone Cards
+ *  first, so a Stack whose shown Card changes keeps one outline rather than two cross-fading. A new
+ *  outline starts where its Card is now, or fades in for a Card not yet open. */
 function showOutlines(places, { fan = false } = {}) {
   if (!places) {
     if (!outlines || outlines.classList.contains("leaving")) return;
@@ -115,9 +116,10 @@ function showOutlines(places, { fan = false } = {}) {
   outlines.classList.toggle("fan", fan);
   const box = (r) => `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
   const free = [...outlines.querySelectorAll(".outline:not(.gone)")];
-  for (const o of [...places].sort((a, b) => a.members.length - b.members.length)) {
-    let el = null, most = 0;
-    for (const f of free) {
+  const order = (o) => (o.moved ? -1 : o.members.length);
+  for (const o of [...places].sort((a, b) => order(a) - order(b))) {
+    let el = o.moved ? free.find((f) => f.classList.contains("moved")) : null, most = 0;
+    if (!el) for (const f of free) {
       const shared = o.members.filter((id) => f.members.includes(id)).length;
       if (shared > most) { el = f; most = shared; }
     }
