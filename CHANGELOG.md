@@ -1,0 +1,40 @@
+# Changelog
+
+## 0.1.0 (2026-12-10)
+
+
+### Features
+
+* add Plugins, which draw Cards of their own ([#14](https://github.com/SeverinBuchser/yap/issues/14)) ([d1d69b8](https://github.com/SeverinBuchser/yap/commit/d1d69b847a3d379af8cee5d1ff6f5dfad41a6a9e))
+* add the Workspace file and the Settings ([1754096](https://github.com/SeverinBuchser/yap/commit/1754096ef5330d265d2ca5ba2890be32fd39ce5b)), closes [#10](https://github.com/SeverinBuchser/yap/issues/10) [#13](https://github.com/SeverinBuchser/yap/issues/13)
+* add Themes, with Aura Dark and Aura Light ([#22](https://github.com/SeverinBuchser/yap/issues/22)) ([8c7ecfc](https://github.com/SeverinBuchser/yap/commit/8c7ecfc726f679739065d534379012a13c1118ab))
+* build, test and run yap on Linux ([#18](https://github.com/SeverinBuchser/yap/issues/18)) ([914228f](https://github.com/SeverinBuchser/yap/commit/914228feada71de2e16a032328122529501b10d6))
+* change the Settings in a Settings Card ([#23](https://github.com/SeverinBuchser/yap/issues/23)) ([a7d4dfe](https://github.com/SeverinBuchser/yap/commit/a7d4dfef6eda81b9165fe61b2a5341b2989a2870))
+* **core:** find a Session's Project and watch its files ([518dc2c](https://github.com/SeverinBuchser/yap/commit/518dc2c06cf3bbd6d067c7e7174c0bf74de66295)), closes [#1](https://github.com/SeverinBuchser/yap/issues/1)
+* **core:** name a Session after what runs in its foreground ([2f1fca3](https://github.com/SeverinBuchser/yap/commit/2f1fca30d25b0f39ac285ee97610de8b54224b56))
+* **core:** read a Project's History from git ([8e6e03e](https://github.com/SeverinBuchser/yap/commit/8e6e03e67470b785097bcf51c552d355d9ccfafc))
+* **core:** start the shell in the folder yap was started from ([3c83fe0](https://github.com/SeverinBuchser/yap/commit/3c83fe0c51c7bf9c4c1ebbdaac24fbadda00b6bf))
+* find text in a Card with ⌘F ([1fa35f6](https://github.com/SeverinBuchser/yap/commit/1fa35f6c860dd92b371b9f591f2893a4684b7ad7)), closes [#12](https://github.com/SeverinBuchser/yap/issues/12)
+* find text in the Workspace's files with ⇧⌘F ([fc1940b](https://github.com/SeverinBuchser/yap/commit/fc1940bdb73ac148a90f2f232561ad108a08a50d)), closes [#21](https://github.com/SeverinBuchser/yap/issues/21)
+* first working version of yap ([fc5e30a](https://github.com/SeverinBuchser/yap/commit/fc5e30a3355cc022aee9bbc8462c28e5a5423d8e))
+* install yap with install.sh ([#16](https://github.com/SeverinBuchser/yap/issues/16)) ([94d10cf](https://github.com/SeverinBuchser/yap/commit/94d10cf561147ce6c7ad890859c0db46cb0ff6be))
+* open any file on disk in a Card ([#24](https://github.com/SeverinBuchser/yap/issues/24)) ([552e098](https://github.com/SeverinBuchser/yap/commit/552e09818f25f235577c21ef1f37e7a81a8d4c8b))
+* open several windows, one per Workspace ([#20](https://github.com/SeverinBuchser/yap/issues/20)) ([873e88d](https://github.com/SeverinBuchser/yap/commit/873e88d31e4981975beda13d6a524e567cf37750))
+* release yap with release-please ([#15](https://github.com/SeverinBuchser/yap/issues/15)) ([528cfb5](https://github.com/SeverinBuchser/yap/commit/528cfb50cdc462c659fb8673fab6fe0cbc4f7b35))
+* rename Project to Workspace, with several Folders ([52372c5](https://github.com/SeverinBuchser/yap/commit/52372c556578b11a9ad70e39e1f08119f4f246ee)), closes [#9](https://github.com/SeverinBuchser/yap/issues/9)
+* restore the Layout and Terminals on relaunch ([4b5e2cd](https://github.com/SeverinBuchser/yap/commit/4b5e2cd5f026b73931ba03b4c9b87c8ad01e1719)), closes [#11](https://github.com/SeverinBuchser/yap/issues/11)
+* split into a Search, see the History, and run several Terminals ([8eeebe0](https://github.com/SeverinBuchser/yap/commit/8eeebe01cd9f4b14cd607e9225b3a4b4d83e8198))
+* view a Project's files in Cards beside the terminal ([7fd280a](https://github.com/SeverinBuchser/yap/commit/7fd280a5e84e23561d8f54f5c4d3c4367dc6aeaa)), closes [#1](https://github.com/SeverinBuchser/yap/issues/1)
+* yap is agent first ([5acf297](https://github.com/SeverinBuchser/yap/commit/5acf297195a5cc74440c9d12803eb3776583b413))
+* yap updates itself ([#17](https://github.com/SeverinBuchser/yap/issues/17)) ([3ab226f](https://github.com/SeverinBuchser/yap/commit/3ab226f46e94584ce92ba254b602b43efc3cee18))
+
+
+### Bug Fixes
+
+* check outside files in the core, and let an empty window take a Workspace in place ([#24](https://github.com/SeverinBuchser/yap/issues/24)) ([aaa426d](https://github.com/SeverinBuchser/yap/commit/aaa426d5f28a7c2ef21d631f1a2ccb0bf95cfbb2))
+* **core:** open one Session's PTY at a time ([063cf94](https://github.com/SeverinBuchser/yap/commit/063cf9442adbf5acc9a1d0f1116d759a6ad4ea47))
+* make a Plugin's Card before awaiting, so a message sent at once isn't lost ([#14](https://github.com/SeverinBuchser/yap/issues/14)) ([ee04ee4](https://github.com/SeverinBuchser/yap/commit/ee04ee45b682e93352d6d617eba5fb9b5bf21dbf))
+* make self-update's checks, installs and restarts atomic ([#17](https://github.com/SeverinBuchser/yap/issues/17)) ([3865abc](https://github.com/SeverinBuchser/yap/commit/3865abc2b8dbbf73e58da667ccb6e779b194bfaf))
+* open at most one window per Workspace, and hand over to a running yap ([#20](https://github.com/SeverinBuchser/yap/issues/20)) ([45d51eb](https://github.com/SeverinBuchser/yap/commit/45d51eb2c539d2270cab5cc0470cc3e315a779e8))
+* read checkForUpdates from your Settings even with no window open ([#20](https://github.com/SeverinBuchser/yap/issues/20)) ([76ea384](https://github.com/SeverinBuchser/yap/commit/76ea384f1b5566b4e2594033eb1ae1aa03733051))
+* write the Claude Code plugin to yap's own data folder on Linux ([#18](https://github.com/SeverinBuchser/yap/issues/18)) ([bb8bfaf](https://github.com/SeverinBuchser/yap/commit/bb8bfaf60ef16271eff0c8176374873c9fb3ea74))
