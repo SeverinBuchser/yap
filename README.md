@@ -2,11 +2,16 @@
 
 # yap
 
-A terminal for running Claude Code, with plugins.
+A terminal for running Claude Code, with Plugins.
 
-yap is a terminal for macOS and Linux, built mainly to run Claude Code. Plugins add to it, and [wat](https://github.com/SeverinBuchser/wat) is the first: its Rounds open next to, or over, the tab whose agent asked.
+yap is a terminal for macOS and Linux, built mainly to run Claude Code. Your Terminals sit in one window beside the files and commits the Agents in them are working on, so you read what an Agent wrote, point it at the lines you mean, and answer it, without leaving the window. Plugins draw Cards of their own in it: wat, [an agent-first questioning app](https://github.com/SeverinBuchser/wat), will be the first, so a Round an Agent asks opens as a Card beside it. wat doesn't ship its Plugin yet.
 
-> Status: early. One window per Workspace, with Terminals, Viewers and the History, driven by you and by the Agents running in it, and Plugins that draw Cards of their own ([`docs/plugins.md`](docs/plugins.md)). See [`DESIGN.md`](DESIGN.md) for the plan.
+```
+you ──Prompts, Replies──▶ yap (window) ──▶ Terminal ──▶ Agent (Claude Code)
+you ◀──Cards: files, History, Plugins── yap ◀──── `yap` CLI ◀──── Agent
+```
+
+> Status: early. See [`DESIGN.md`](DESIGN.md) for the plan.
 
 ## Install
 
@@ -72,11 +77,37 @@ Alternatively, try to open it once, then choose **Open Anyway** in System Settin
 
 To build from source instead, see [Development](#development).
 
+## Updating
+
+yap looks for a newer release at launch and then once a day. When there is one, it shows a notice at the foot of the window with an **Install** button, and sends one system notification per version. On macOS the yap menu offers the same: **Check for Updates…**, then **Install yap X.Y.Z**, then **Restart to Run yap X.Y.Z**. A stable install is offered stable releases only; a pre-release install is offered the newest release of either kind. Linux has no menu bar, so the notice is where an update is offered there. Only the app checks: the commands Agents run never do.
+
+Installing checks the download against the release's `SHA256SUMS`, then replaces the install the running binary belongs to: on Linux the binary, with its launcher entry and icons in your data home; on macOS the `yap.app` bundle. An install yap can't write to is refused, and the message points to `install.sh`. From a terminal, `yap update` does the same install, then tells a running app, whose menu or notice offers the restart.
+
+Restarting happens only when you choose it. If a Terminal runs a Program or a working Agent, yap asks first, and names them: "Terminal 2 (claude, working) and Terminal 3 (npm run dev) will stop." Otherwise it restarts at once. After a restart, Claude Code's Conversations resume; other Programs end, and an Agent waiting with `--wait` gets exit 1.
+
+To turn the daily check off, set `checkForUpdates` to `false` in your [Settings](docs/settings.md). A debug build never checks or installs: it has no update items, and `yap update` says it's a dev build.
+
 ## Usage
 
 Open yap, or run `yap .` in a folder to open it as the Workspace. Its Terminals run your login shell in the Workspace root, so start Claude Code in one with `claude`, or type a Prompt in any prompt bar: at a shell's prompt it starts your default Agent with it (`claude`, unless your Settings say otherwise), and while a Program runs it waits in the Terminal's queue.
 
 When you open a Workspace again, yap restores its Layout and its window. Each Terminal starts in the folder it was last in, and Claude Code resumes its Conversation.
+
+### A tour of the window
+
+Everything in the window is a **Card**: a Terminal, a Viewer showing one file, the History, a Search, the Find Card, the Settings Card, or a Plugin's Card. The window starts with one Terminal.
+
+- **Splits and Stacks.** The split button in a Card's top bar fans out three choices: split right (⌘D), split down (⇧⌘D) and add to the Stack. Each adds a Search, which turns into what you pick. Drag a Card by its top bar to move it, onto the edge of another to split, or onto its middle to join its Stack, where Cards are tabs. A Split folds into a Stack while its Cards don't fit, and unfolds when they do again, so shrinking the window never loses your Layout.
+- **The Search and ⌘P.** A Search is a Card with a field over the Workspace's files and the other Cards it can open: the History, the Find Card, a new Terminal. Type part of a name (`c/file` narrows to a Folder's Badge), press Tab to choose where to look, and pick a result to replace the Search with it. ⌘P opens the same results over the window instead.
+- **Viewers.** A Viewer shows one file in its modes (the rendered view, the source, and its Change), with its own back and forward, and reloads when the file changes on disk. Tab switches the mode, the arrow keys go back and forward, and Esc closes it. Click a path in a Terminal, or ⌘-click a link, to open it in a Card.
+- **The prompt bar and the Target.** At the foot of a Viewer or the History, the prompt bar sends a Prompt to the **Target**: the Terminal you used last, or the one you picked in the bar. Select lines, quote text, or pick a commit to add References to it. At a shell's prompt, a Prompt starts your default Agent with it; while a Program runs, it waits in the Terminal's Queue. The ▾ button, or ⌘⏎, offers other ways to send it, such as into a new Terminal.
+- **Peek.** Hover a path in a Terminal for a moment and a small preview of the file appears. Click it to pin it; Space or ⤢ opens it as a Viewer, and Esc closes it.
+- **The History.** The commits of one checkout (a repository, a submodule or a Worktree), newest first, with the uncommitted Changes on top and the files each commit changed, which unfold into diffs. Narrowed to one file, it's that file's commits. Tab switches between Commits, Changes and Both.
+- **Find.** ⌘F finds text in the Card you're in, a Terminal, Viewer or the History; Enter or ⌘G go to the next match, with Shift or ⇧⌘G to the previous. In a Plugin's Card, ⌘F calls the Plugin's own `find()`, if it has one. ⇧⌘F opens the Find Card, which finds text in all files of the Workspace.
+- **The Settings Card.** ⌘, opens it: each Setting has a control, in two scopes, **You** and **This Workspace**. See [the guide to Settings](docs/settings.md).
+- **Agents' state.** A Claude Code started in yap shows its state as a dot on its Terminal (Claude Code 2.1.295 or later): idle, working, blocked, done or error. A waiting Agent also marks the Card it waits on.
+
+yap's shell integration (zsh, bash 4+, fish) tells it when a shell waits at its prompt. It's injected without touching your dotfiles.
 
 ### Windows
 
@@ -104,11 +135,23 @@ yap app.yap-workspace                                 # open it
 
 A Workspace file lists several Folders, and holds the Workspace's environment variables and settings: see [the guide to Workspace files](docs/workspace-file.md). yap also opens Cursor's and VS Code's `.code-workspace` files.
 
-Your [Settings](docs/settings.md) (the font, its size, the zoom and the default Agent) are in `~/.config/yap/settings.json` (`$XDG_CONFIG_HOME/yap/` on Linux), which ⌘, edits in the Settings Card. ⌘+, ⌘− and ⌘0 zoom the window.
+Your [Settings](docs/settings.md) (the font, its size, the zoom, the default Agent, the Theme and whether yap looks for updates) are in `~/.config/yap/settings.json` (`$XDG_CONFIG_HOME/yap/` on Linux), which the Settings Card edits. ⌘+, ⌘− and ⌘0 zoom the window. yap comes with two Themes, Aura Dark and Aura Light, and follows the system's light or dark mode if you ask it to; [the guide to Themes](docs/themes.md) says how to write your own.
 
-⌘F finds text in the Card you're in, and ⇧⌘F in all files of the Workspace.
+### Plugins
 
-### Keys
+A Plugin draws one kind of Card: web code that yap runs in a sandbox, installed in yap's own folder.
+
+```sh
+yap plugin install ./echo       # copy a Plugin in (or update it)
+yap plugin list                 # what's installed, and what's wrong with a Plugin
+yap plugin open echo in.json --wait   # open its Card, and print its response as JSON
+yap plugin open echo in.json --wait --messages   # also pass each JSON line of stdin to the Plugin, and print what it sends
+yap plugin uninstall echo
+```
+
+[The guide to Plugins](docs/plugins.md) has the files a Plugin is made of, the interface it gets, and what it can't do.
+
+### Shortcuts
 
 On Linux, plain Ctrl is the Terminal's and Super the desktop's, so yap's ⌘ is Ctrl+Shift there, and ⇧⌘ adds Alt:
 
@@ -116,19 +159,19 @@ On Linux, plain Ctrl is the Terminal's and Super the desktop's, so yap's ⌘ is 
 |---|---|---|
 | ⌘O | Ctrl+Shift+O | Open a folder in a window |
 | ⌘P | Ctrl+Shift+P | Search |
-| ⌘F / ⌘G / ⇧⌘G | Ctrl+Shift+F / G / Ctrl+Shift+Alt+G | Find in a Card, next and previous match |
+| ⌘F / ⌘G / ⇧⌘G | Ctrl+Shift+F / G / Ctrl+Shift+Alt+G | Find in a Card (a Plugin's Card calls its `find()`), next and previous match |
 | ⇧⌘F | Ctrl+Shift+Alt+F | Find in the Workspace |
 | ⌘D / ⇧⌘D | Ctrl+Shift+D / Ctrl+Shift+Alt+D | Split right / down |
 | ⌘C / ⌘V | Ctrl+Shift+C / V | Copy and paste in a Terminal |
 | ⌘+ ⌘− ⌘0, ⌘, | Ctrl+Shift+ the same | Zoom, Settings |
 | ⌘⌫ | Ctrl+Shift+Backspace | Delete the line in a Terminal |
-| ⌘-click | Ctrl+click | Open a path in a new Card, the fan in a prompt bar |
+| ⌘⏎ | Ctrl+Shift+Enter | The fan in a prompt bar: other ways to send |
+| ⌘-click | Ctrl+click | Open a path in a new Card |
+| Tab, ← →, Esc | the same | In a Viewer: switch mode, back and forward, close |
 
-The Settings open in your default text editor (the default app for `text/plain` on Linux, else `xdg-open`). A launcher entry starts yap with the windows open at quit, as the Dock does on macOS, and so does `yap --last`.
+⌘, opens the Settings Card, where each Setting has a control. Its **Edit settings.json** link opens the file in your default text editor (the default app for `text/plain` on Linux, else `xdg-open`). A launcher entry starts yap with the windows open at quit, as the Dock does on macOS, and so does `yap --last`.
 
-A Claude Code started in yap learns these from yap's skill (`/yap:yap`, or `yap agent-help`), and shows its state as a dot on its Terminal (Claude Code 2.1.295 or later).
-
-yap's shell integration (zsh, bash 4+, fish) tells it when a shell waits at its prompt. It's injected without touching your dotfiles.
+A Claude Code started in yap learns the `yap` commands from yap's skill (`/yap:yap`, or `yap agent-help`).
 
 ## Development
 
@@ -149,6 +192,22 @@ xterm.js is copied into `ui/vendor/xterm` so the page needs no build step. After
 
 ```
 ui/                          the page: Cards in a Layout, terminals drawn by xterm.js
+ui/js/main.js                starts the page, and takes the window's shortcuts
+ui/js/layout.js              the Layout: Cards in Splits and Stacks, dragging, folding
+ui/js/keys.js                the platform's keys: ⌘ is Ctrl+Shift on Linux
+ui/js/terminal.js            a Terminal Card, and the Agent state dot
+ui/js/viewer.js, render.js   a Viewer Card, and how each kind of file is drawn
+ui/js/history.js             the History Card
+ui/js/search.js, palette.js  the Search Card, and ⌘P's search over the window
+ui/js/find.js, findcard.js   Find in a Card, and the Find Card for the Workspace
+ui/js/promptbar.js           the prompt bar: Target, Prompts, References, Replies
+ui/js/peek.js                the Peek over a path in a Terminal
+ui/js/settings.js, theme.js  the Settings Card, and applying a Theme
+ui/js/plugincard.js          a Plugin's Card, in its sandbox
+ui/js/workspace.js           the Workspace as the page knows it: Folders, Badges, Worktrees
+ui/js/update.js              the update notice
+ui/js/backend.js             every call to the Rust side
+ui/js/dom.js, icons.js, picker.js, splitmenu.js   small helpers and widgets
 crates/yap-core              Sessions, Workspaces, the shell integration and the CLI's endpoint, free of any UI dependency
 crates/yap-core/shell        the shell integration scripts for zsh, bash and fish
 crates/yap                   the Tauri app and the `yap` CLI, one binary

@@ -55,7 +55,7 @@ Only `folders` is required.
 | `environment` | The environment variables of new Terminals: see [below](#environment). |
 | `ignore` | Files to hide from ⌘P, the Search and Find in the Workspace: patterns as in `.gitignore`, matched inside each Folder, its submodules and its Worktrees. A hidden file still opens from a link, the History or `yap open`. |
 | `font`, `zoom`, `defaultAgent`, `theme` | Override your [Settings](settings.md), key by key. |
-| `checkForUpdates` | Can't be set here: updates are for the whole app, so only your [Settings](settings.md#updates) set it, and a Workspace file that sets it is ignored. |
+| `checkForUpdates` | Can't be set here: updates are for the whole app, so only your [Settings](../README.md#updating) set it, and a Workspace file that sets it is ignored. |
 
 ## Environment
 
