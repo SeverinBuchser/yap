@@ -28,6 +28,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev zsh bash fish git
+          # With no zsh startup files in the home folder, Ubuntu's zsh starts zsh-newuser-install,
+          # which waits for an answer, and the tests' zsh never reaches its prompt.
+          touch ~/.zshrc
 
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
