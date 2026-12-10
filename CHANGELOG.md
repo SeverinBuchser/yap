@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.5.0](https://github.com/SeverinBuchser/yap/compare/v0.4.0...v0.5.0) (2026-12-10)
+
+
+### Features
+
+* move Focus between Cards, into the prompt bar and through its select by keyboard ([bd774b5](https://github.com/SeverinBuchser/yap/commit/bd774b5995332d552b721b3f6249668df2e5dec7))
+
+
+### Bug Fixes
+
+* a Card's reply bar takes no Reply once its command heard the Card end ([4011d37](https://github.com/SeverinBuchser/yap/commit/4011d37b89973a1b7adbf804100333e3cad4c4e0))
+* no black bar under a Terminal's last row ([2b62c85](https://github.com/SeverinBuchser/yap/commit/2b62c8511037c96805d57625e21ed47e6cad8829))
+* restarting into an update keeps yap's icon pinned in the Dock ([3ec97dd](https://github.com/SeverinBuchser/yap/commit/3ec97dd91a269c4f8c5fac823b638162b84dcabe))
+* the History's Changes show no stray "null" ([24b4567](https://github.com/SeverinBuchser/yap/commit/24b45678039ff70793c265c36e1f0fbf8ccbd891))
+* the prompt bars drop their bracketed hints ([b2e3955](https://github.com/SeverinBuchser/yap/commit/b2e3955100f4bf54bdbfccb765c3a7925b15a519))
+
 ## [0.4.0](https://github.com/SeverinBuchser/yap/compare/v0.3.0...v0.4.0) (2026-12-10)
 
 
