@@ -334,30 +334,6 @@ function rectsAt(n, x, y, w, h, out) {
     at += size[i] + GAP;
   });
 }
-/** Saves the Layout so a live preview can be undone: every node's kids and shares, and the order
- *  of use. */
-export function protoSave() {
-  const nodes = [];
-  const walk = (n) => { if (n.type !== "leaf") { nodes.push([n, [...n.kids], [...n.sizes]]); n.kids.forEach(walk); } };
-  walk(L.root);
-  return { root: L.root, mru: [...L.mru], nodes };
-}
-export function protoRestore(saved) {
-  for (const [n, kids, sizes] of saved.nodes) { n.kids = kids; n.sizes = sizes; }
-  L.root = saved.root;
-  L.mru = saved.mru;
-  render();
-}
-/** Drops `moving` on side `zone` of `target` for real, as letting go does. */
-export function protoApply(moving, target, zone) {
-  const keep = target.type !== "leaf" ? leaves(target).find((l) => l !== moving) : null;
-  remove(moving);
-  if (!find(target.id)) target = keep || L.root;
-  place(moving, target, zone);
-  L.mru = [moving.id, ...L.mru.filter((x) => x !== moving.id)];
-  render();
-}
-
 // ---------- drawing ----------
 /** Draws the Layout, keeping every Card's element (and so the terminal) as it is. */
 export function render() {
