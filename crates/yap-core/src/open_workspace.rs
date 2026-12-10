@@ -14,7 +14,7 @@ use crate::settings::{self, Layer, Settings};
 use crate::theme::{self, Appearance, Theme, UserThemes};
 use crate::watch::FileWatch;
 use crate::workspace::Workspace;
-use crate::workspace_file::{Contents, WorkspaceFileError, is_workspace_file};
+use crate::workspace_file::{Contents, WorkspaceFileError, is_workspace_file, with_folder};
 
 /// How long a file is left alone after a change before yap reads it: an editor's save can be
 /// several, with the file gone in between.
@@ -281,6 +281,26 @@ impl OpenWorkspace {
         }
         self.watch(&to);
         self.tell(Vec::new());
+        Ok(())
+    }
+
+    /// Adds `folder` to the Workspace file, as File › Add Folder to Workspace… does (#26), and opens
+    /// the Workspace again at once. A Folder it has already is left as it is.
+    pub fn add_folder(&self, folder: &Path) -> Result<(), WorkspaceFileError> {
+        let _writing = settings_card::WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        let file = self.file().ok_or(WorkspaceFileError::NoFile)?;
+        let error = |message: String| WorkspaceFileError::Save { path: file.clone(), message };
+        let folder = folder.canonicalize().map_err(|e| error(format!("can't add {}: {e}", folder.display())))?;
+        if self.state().contents.folders.iter().any(|f| f.path.canonicalize().is_ok_and(|p| p == folder)) {
+            return Ok(());
+        }
+        let text = std::fs::read_to_string(&file).map_err(|e| error(e.to_string()))?;
+        std::fs::write(&file, with_folder(&file, &text, &folder)?).map_err(|e| error(e.to_string()))?;
+        // Not waiting for the watcher: the window shows the Folder as soon as the menu closes.
+        if self.reload_file() {
+            let notices = std::mem::take(&mut self.state().notices);
+            self.tell(notices);
+        }
         Ok(())
     }
 

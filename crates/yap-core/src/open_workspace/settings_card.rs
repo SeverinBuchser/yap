@@ -11,9 +11,9 @@ use crate::settings_edit::{self as edit, ScopeView, SettingsError, SettingsScope
 use crate::workspace_file::edit_settings;
 use crate::{jsonc, theme};
 
-/// Held from reading a file to writing it back, so two windows changing the Settings at once each
-/// keep their change. One lock for every file: a change is brief, and yap has few files to write.
-static WRITING: Mutex<()> = Mutex::new(());
+/// Held from reading a file to writing it back, so two windows changing the Settings (or adding a
+/// Folder) at once each keep their change. One lock for every file: a change is brief, and yap has few files to write.
+pub(super) static WRITING: Mutex<()> = Mutex::new(());
 
 impl OpenWorkspace {
     /// What the Settings Card shows: each Setting, what your settings file and the Workspace file (if

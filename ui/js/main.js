@@ -16,7 +16,7 @@ import { splitButton, closeFan, fanOpen } from "./splitmenu.js";
 import { openPalette, closePalette, paletteOpen } from "./palette.js";
 import { openFind, findKey, checkFind, selectedText } from "./find.js";
 import { showPeek, peekSoon, peekLeave, hidePeek, expandPeek, peekShown } from "./peek.js";
-import { listenRemote, seenSession, notify, zoom, openWorkspaceDialog, savedLayout, saveLayout } from "./backend.js";
+import { listenRemote, seenSession, notify, zoom, savedLayout, saveLayout } from "./backend.js";
 import { W, fontStack, inGit, badgeText, historyPlaces, onWorkspace, refreshWorkspace } from "./workspace.js";
 import { HISTORY, search } from "./icons.js";
 import { showUpdate, confirmRestart } from "./update.js";
@@ -360,8 +360,6 @@ addEventListener("keydown", (e) => {
     zoom(key === "0" ? 0 : key === "-" ? -1 : 1).then(refreshWorkspace).catch((err) => console.error("yap:", err));
     return;
   }
-  // ⌘O is in macOS's File menu; the page takes it where there's no menu bar (#20).
-  if (!MAC && cmd && key === "o") { take(); openWorkspaceDialog(); return; }
   if (cmd && key === ",") { take(); closePalette(); closeFan(true); hidePeek(); showSettings(); return; }
   if (cmd && key === "d") {
     take();

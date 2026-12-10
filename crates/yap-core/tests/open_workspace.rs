@@ -308,6 +308,39 @@ fn saving_needs_force_over_a_file_and_one_of_the_two_extensions() {
 }
 
 #[test]
+fn a_folder_added_to_the_workspace_file_is_a_folder_of_the_workspace_at_once() {
+    let home = home();
+    home.write("b/file.txt", "b");
+    let open = open(&home, "app.yap-workspace", r#"{ "folders": [{ "path": "a" }], "zoom": 90 }"#);
+
+    open.add_folder(&home.path().join("b")).unwrap();
+
+    assert_eq!(names(&open), ["a", "b"]);
+    let written = read(&home.path().join("app.yap-workspace"));
+    assert_eq!(written, serde_json::json!({ "folders": [{ "path": "a" }, { "path": "b" }], "zoom": 90 }));
+}
+
+#[test]
+fn a_folder_the_workspace_has_already_isnt_added_again() {
+    let home = home();
+    let open = open_with(&home, r#""zoom": 90"#);
+
+    open.add_folder(&home.path().join("c")).unwrap();
+
+    assert_eq!(read(&home.path().join("app.yap-workspace"))["folders"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_folder_cant_be_added_without_a_workspace_file() {
+    let home = home();
+    let open = OpenWorkspace::open(&home.path().join("a"), None).unwrap();
+
+    let refused = open.add_folder(&home.path().join("c"));
+
+    assert!(matches!(refused, Err(WorkspaceFileError::NoFile)), "{refused:?}");
+}
+
+#[test]
 fn an_edit_to_the_workspace_file_changes_its_folders_and_settings_at_once() {
     let home = home();
     let open = open_with(&home, r#""zoom": 90"#);

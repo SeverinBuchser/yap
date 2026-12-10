@@ -35,6 +35,9 @@ pub enum WorkspaceFileError {
     /// The window only shows files (#24).
     #[error("this window has no Workspace to save: open one with `yap <folder>`")]
     NoWorkspace,
+    /// The Workspace has no file to add a Folder to: save it as one first.
+    #[error("this Workspace has no Workspace file to add a Folder to: save it as one first")]
+    NoFile,
     /// There's a file already.
     #[error("{} exists already: overwrite it with --force", .0.display())]
     Exists(PathBuf),
@@ -84,6 +87,21 @@ pub(crate) fn edit_settings(
         None => return Err(format!("a Workspace file's name ends in .{YAP} or .{CODE}")),
     }
     Ok(())
+}
+
+/// The Workspace file at `path`, holding `text`, with `folder` added at the end of its `folders`,
+/// relative to the file: the text to write. As the Settings Card's edits, it drops comments.
+pub(crate) fn with_folder(path: &Path, text: &str, folder: &Path) -> Result<String, WorkspaceFileError> {
+    let error = |message: String| WorkspaceFileError::Save { path: path.to_path_buf(), message };
+    let mut object = jsonc::parse_object(text).map_err(error)?;
+    let entry = serde_json::json!({ "path": relative_to(folder, &folder_of(path)) });
+    match object.entry("folders").or_insert_with(|| Value::Array(Vec::new())) {
+        Value::Array(folders) => folders.push(entry),
+        _ => return Err(error("its folders should be a list".to_owned())),
+    }
+    let mut text = serde_json::to_string_pretty(&object).map_err(|e| error(e.to_string()))?;
+    text.push('\n');
+    Ok(text)
 }
 
 /// What a Workspace file says, its paths resolved against the folder it's in.

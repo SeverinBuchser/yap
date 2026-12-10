@@ -9,6 +9,12 @@ yap app.yap-workspace         # open it
 
 `yap save` needs `--force` to write over an existing file.
 
+The File menu does the same from the window (on Linux, in the window's own menu bar):
+
+- **Save Workspace As…** (⇧⌘S) saves the window's Workspace as a Workspace file, starting in the Workspace root with `<root folder>.yap-workspace`. The dialog asks before saving over a file. The window then belongs to the new file.
+- **Add Folder to Workspace…** adds a folder to the Workspace file's `folders`, and the window shows it at once. A Workspace without a file is saved as one first. Like the Settings Card, it drops the file's comments.
+- **Open…** (⌘O) opens a folder, or on macOS a Workspace file, in a window of its own. **Open File…** (⇧⌘O) opens a Workspace file as a Workspace, and any other file as a Viewer in the window.
+
 ## Formats
 
 yap reads and writes two formats. The file's extension says which.

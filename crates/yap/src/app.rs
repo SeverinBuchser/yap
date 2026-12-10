@@ -82,15 +82,10 @@ pub(crate) fn run(folder: Option<PathBuf>) {
                     Arc::new(Remote::new(app.handle().clone(), Arc::clone(&windows), sessions, Arc::clone(&plugins)));
                 plugins.set_host(Arc::clone(&remote) as Arc<dyn yap_core::PluginHost>);
                 app.manage(Arc::clone(&remote));
-                // Linux has no menu bar: yap's bar sits below the system's title bar, and the update
-                // is offered in the window's notice.
-                let update_item = if cfg!(target_os = "macos") {
-                    let (menu, update_item) = menu::build(app.handle())?;
-                    app.set_menu(menu)?;
-                    update_item
-                } else {
-                    None
-                };
+                // On Linux each window gets a bar with the File menu (#26), and the update is offered
+                // in the window's notice.
+                let (menu, update_item) = menu::build(app.handle())?;
+                app.set_menu(menu)?;
                 app.manage(Arc::new(SelfUpdate::new(update_item, &data)));
                 for window in &opened {
                     windows::create(app.handle(), window.id)?;
@@ -126,7 +121,6 @@ pub(crate) fn run(folder: Option<PathBuf>) {
             remote::plugin_list,
             remote::open_plugin_card,
             remote::notify,
-            windows::open_workspace_dialog,
             window_workspace,
             saved_layout,
             save_layout,

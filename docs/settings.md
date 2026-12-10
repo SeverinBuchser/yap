@@ -26,7 +26,7 @@ A [Workspace file](workspace-file.md) can override any of them but `checkForUpda
 
 ## The Settings Card
 
-The Card has two scopes. **You** changes your settings file; under it, a Setting the Workspace file overrides says so. **This Workspace** changes the window's [Workspace file](workspace-file.md), under `yap.` in a `.code-workspace` and plainly in a `.yap-workspace`; it shows only when the window has one (a single folder has none, and `yap save` makes one). `checkForUpdates` is under You only. A filter field at the top narrows the list, and a bad value in a file shows next to its key.
+The Card has two scopes. **You** changes your settings file; under it, a Setting the Workspace file overrides says so. **This Workspace** changes the window's [Workspace file](workspace-file.md), under `yap.` in a `.code-workspace` and plainly in a `.yap-workspace`; it shows only when the window has one (a single folder has none, and `yap save` or File › Save Workspace As… makes one). `checkForUpdates` is under You only. A filter field at the top narrows the list, and a bad value in a file shows next to its key.
 
 When you change a Setting, yap rewrites the file as JSON, keeping the order of its keys. **The Card drops comments** (yap still reads a file that has them), as `yap save` does for a `.code-workspace`. A Setting set back to its default removes its key under You, so the file only holds what differs. **Reset all settings** asks first, then leaves your file as `{}`; in a Workspace file it removes only the Settings. While a file isn't valid JSON the Card doesn't write it: it says so, and the edit link opens the file for you to fix.
 

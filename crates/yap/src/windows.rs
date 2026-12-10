@@ -12,7 +12,11 @@ use tauri::ipc::{CommandArg, CommandItem, InvokeError};
 use tauri::window::Color;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
 
-use yap_core::{Appearance, Frame, Node, OpenWorkspace, Saved, Saver, Store, WindowId, Windows, Workspace};
+use yap_core::server::{self, App};
+use yap_core::{
+    Appearance, Frame, Node, OpenWorkspace, Saved, Saver, Store, WindowId, Windows, Workspace, WorkspaceFileError,
+    is_workspace_file,
+};
 
 use crate::files::Watched;
 use crate::remote::Remote;
@@ -335,8 +339,110 @@ pub(crate) fn open_dialog(app: &AppHandle) {
     });
 }
 
-/// ⌘O on a platform with no menu bar: the page asks for the dialog.
-#[tauri::command]
-pub(crate) fn open_workspace_dialog(app: AppHandle) {
-    open_dialog(&app);
+/// File › Open File… (#26): shows the system's dialog for any file. A Workspace file opens as a
+/// Workspace, as ⌘O does; any other file as a Viewer in the window used last, or with none open in a
+/// new window without a Workspace, as `yap open` does.
+pub(crate) fn open_file_dialog(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let start = front(&app).map(|(_, open)| open.workspace().root().to_path_buf());
+        let mut dialog = rfd::FileDialog::new().set_title("Open a file");
+        if let Some(root) = start {
+            dialog = dialog.set_directory(root);
+        }
+        let Some(path) = dialog.pick_file() else { return };
+        if is_workspace_file(&path) {
+            open_path(&app, &path);
+            return;
+        }
+        let remote = app.state::<Arc<Remote>>();
+        let Some((id, open)) = front(&app).or_else(|| open_empty(&app)) else {
+            return remote.notice_front("can't tell which folder to open: HOME isn't set".to_owned());
+        };
+        match server::check_open(&path, &open.workspace()) {
+            Ok(card) => remote.show(id, card, None),
+            Err(e) => remote.notice(id, e),
+        }
+    });
+}
+
+/// File › Save Workspace As… (⇧⌘S, #26): shows the system's save dialog, starting in the Workspace
+/// root with `<root>.yap-workspace`, and saves the Workspace of the window used last there. The
+/// window then belongs to the new file. The dialog asks before saving over a file.
+pub(crate) fn save_as_dialog(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        save_as(&app);
+    });
+}
+
+/// File › Add Folder to Workspace… (#26): shows the system's dialog for a folder, and adds it to the
+/// Workspace file of the window used last. A Workspace without a file is saved as one first: one
+/// with several Folders always has one.
+pub(crate) fn add_folder_dialog(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some((id, open)) = front_with_workspace(&app) else { return };
+        if open.file().is_none() && !save_as(&app) {
+            return;
+        }
+        let dialog = rfd::FileDialog::new().set_title("Add a folder to the Workspace");
+        let Some(folder) = dialog.set_directory(open.workspace().root()).pick_folder() else { return };
+        if let Err(e) = open.add_folder(&folder) {
+            app.state::<Arc<Remote>>().notice(id, e.to_string());
+        }
+    });
+}
+
+/// Asks where to save the Workspace of the window used last, and saves it there: whether it did.
+fn save_as(app: &AppHandle) -> bool {
+    let Some((id, open)) = front_with_workspace(app) else { return false };
+    let root = open.workspace().root().to_path_buf();
+    let name = root.file_name().map_or_else(|| "Workspace".into(), |name| name.to_string_lossy().into_owned());
+    let picked = rfd::FileDialog::new()
+        .set_title("Save the Workspace as a Workspace file")
+        .set_directory(&root)
+        .set_file_name(format!("{name}.yap-workspace"))
+        .add_filter("Workspace file", &["yap-workspace", "code-workspace"])
+        .save_file();
+    let Some(path) = picked else { return false };
+    // The dialog asked before saving over a file: that's `yap save --force`.
+    match open.save(&path, true) {
+        Ok(()) => {
+            app.state::<Arc<Windows>>().changed();
+            true
+        }
+        Err(e) => {
+            app.state::<Arc<Remote>>().notice(id, e.to_string());
+            false
+        }
+    }
+}
+
+/// The window used last, and its Workspace.
+fn front(app: &AppHandle) -> Option<(WindowId, Arc<OpenWorkspace>)> {
+    let windows = app.state::<Arc<Windows>>();
+    let id = windows.front()?;
+    Some((id, windows.get(id)?))
+}
+
+/// The window used last, if it has a Workspace; one without is told it has nothing to save (#24).
+fn front_with_workspace(app: &AppHandle) -> Option<(WindowId, Arc<OpenWorkspace>)> {
+    let (id, open) = front(app)?;
+    if open.is_empty() {
+        app.state::<Arc<Remote>>().notice(id, WorkspaceFileError::NoWorkspace.to_string());
+        return None;
+    }
+    Some((id, open))
+}
+
+/// A new window without a Workspace (#24), as `yap open` makes with none open.
+fn open_empty(app: &AppHandle) -> Option<(WindowId, Arc<OpenWorkspace>)> {
+    let home = std::env::var_os("HOME")?;
+    let opened = app.state::<Arc<Windows>>().open_empty(Path::new(&home));
+    if opened.created {
+        // Best effort: it is said in the window used last.
+        let _ = create(app, opened.id).inspect_err(|e| app.state::<Arc<Remote>>().notice_front(e.clone()));
+    }
+    Some((opened.id, opened.open))
 }
