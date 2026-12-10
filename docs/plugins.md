@@ -73,7 +73,7 @@ and writes:
 {"to":"respond","message":…}   the final response: the waiting command prints it, and the Card closes
 ```
 
-After `closed` its stdin ends. One that hasn't exited a second later gets SIGTERM, and is killed a second after that; what it writes until then still reaches the waiting command. A program named by a path (`./backend.sh`) is in the Plugin's folder; one named by a word is looked up on `PATH`, with `/opt/homebrew/bin` and `/usr/local/bin` added. `yap` is yap's own binary.
+After `closed` its stdin ends. One that hasn't exited a second later gets SIGTERM, and is killed a second after that; what it writes until then still reaches the waiting command. A program named by a path (`./backend.sh`) is in the Plugin's folder; one named by a word is looked up on `PATH`, with `/opt/homebrew/bin`, `/usr/local/bin` and Docker Desktop's `~/.docker/bin` and `/Applications/Docker.app/Contents/Resources/bin` added. `yap` is yap's own binary.
 
 ## What a Plugin can't do
 

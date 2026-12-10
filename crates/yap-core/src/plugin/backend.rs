@@ -23,8 +23,10 @@ const STDERR_TAIL: usize = 4000;
 
 /// Folders where programs you install live, added to a Backend's `PATH` when it lacks them: an app
 /// started from the Finder or the Dock gets a `PATH` without them, so a Backend running `docker`
-/// wouldn't find it.
-const EXTRA_PATH: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
+/// wouldn't find it. Docker Desktop puts `docker` in `~/.docker/bin` unless it's allowed to link it
+/// into `/usr/local/bin`, and keeps it in its app either way. A `~/` folder is in `HOME`.
+const EXTRA_PATH: [&str; 4] =
+    ["/opt/homebrew/bin", "/usr/local/bin", "~/.docker/bin", "/Applications/Docker.app/Contents/Resources/bin"];
 
 /// A line a Backend wrote, by where it goes.
 #[derive(Debug, Deserialize)]
@@ -185,9 +187,16 @@ impl Backend {
 fn path_with_extras() -> std::ffi::OsString {
     let mut paths: Vec<PathBuf> =
         std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
     for extra in EXTRA_PATH {
-        if !paths.iter().any(|p| p == Path::new(extra)) {
-            paths.push(PathBuf::from(extra));
+        let extra = match (extra.strip_prefix("~/"), &home) {
+            (Some(folder), Some(home)) => home.join(folder),
+            // Without a home there's no `~/` folder to add.
+            (Some(_), None) => continue,
+            (None, _) => PathBuf::from(extra),
+        };
+        if !paths.contains(&extra) {
+            paths.push(extra);
         }
     }
     std::env::join_paths(paths).unwrap_or_default()

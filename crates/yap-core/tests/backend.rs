@@ -197,6 +197,32 @@ fn the_backends_response_answers_the_command_and_ends_the_card() {
 }
 
 #[test]
+fn the_backends_path_has_the_folders_docker_desktop_puts_docker_in() {
+    let relay = Relay::new();
+    let (id, _) = relay.open(Value::Null, false);
+
+    relay.plugins.send(id, json!("path")).unwrap();
+
+    let path = wait_for_path(&relay, id);
+    let folders: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    assert!(folders.contains(&home.join(".docker/bin")), "{path}");
+    assert!(folders.contains(&PathBuf::from("/Applications/Docker.app/Contents/Resources/bin")), "{path}");
+}
+
+/// The `PATH` the Backend told Card `id`, once it has.
+fn wait_for_path(relay: &Relay, id: u64) -> String {
+    let told = || {
+        relay.host.0.lock().unwrap().iter().find_map(|h| match h {
+            Heard::Frontend(card, Value::String(path)) if *card == id && path.contains('/') => Some(path.clone()),
+            _ => None,
+        })
+    };
+    wait_until(|| told().is_some(), "the Backend didn't tell its PATH");
+    told().unwrap()
+}
+
+#[test]
 fn a_backend_that_exits_with_0_closes_its_card() {
     let relay = Relay::new();
     let (id, events) = relay.open(Value::Null, true);
