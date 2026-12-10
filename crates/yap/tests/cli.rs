@@ -845,7 +845,13 @@ impl DockerBackend {
         for file in ["docker", "ps.jsonl"] {
             std::fs::copy(fixtures.join(file), folder.0.join(file)).unwrap();
         }
-        let path = if docker { format!("{}:/usr/bin:/bin", folder.0.display()) } else { "/usr/bin:/bin".to_owned() };
+        // Without the fake, nothing on `PATH` at all: a CI machine may have a real `docker` in `/usr/bin`.
+        // The fake is a shell script, so it needs `/bin` beside it; the Backend runs `docker` itself.
+        let path = if docker {
+            format!("{}:/usr/bin:/bin", folder.0.display())
+        } else {
+            folder.0.join("empty").display().to_string()
+        };
         let mut child = Command::new(YAP)
             .args(["backend", "docker"])
             .env("PATH", path)
