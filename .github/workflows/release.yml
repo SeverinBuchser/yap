@@ -1,0 +1,144 @@
+# Builds yap natively on macOS and attaches the assets to a GitHub release.
+#
+# Stable releases come from release-please: on every push to main it keeps a Release PR open that
+# bumps the version and the changelog from the Conventional Commits since the last release. Merging
+# that PR tags it and creates a draft release, which this workflow builds, fills and publishes.
+#
+# Pre-releases are tagged by hand: a pushed tag with a hyphen (v0.1.0-rc.1) builds and publishes one.
+# release-please's own tag doesn't trigger that path, since it pushes with GITHUB_TOKEN.
+#
+# Run it by hand (workflow_dispatch) to build and smoke-test the assets without releasing them.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release-please:
+    name: Release PR
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      tag: ${{ steps.release.outputs.release_created == 'true' && steps.release.outputs.tag_name || '' }}
+    steps:
+      - uses: googleapis/release-please-action@v5
+        id: release
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: release-please
+    # Release-please runs only on main, so it is skipped for a tag push or a run by hand.
+    if: >-
+      !cancelled() && needs.release-please.result != 'failure' &&
+      (needs.release-please.outputs.tag != '' || github.event_name != 'push' || github.ref_type == 'tag')
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ needs.release-please.outputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: aarch64-apple-darwin, platform: macos }
+          - { os: macos-15-intel, target: x86_64-apple-darwin, platform: macos }
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG || github.sha }}
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install the Tauri CLI
+        run: npm ci
+
+      # The tag must name the version in Cargo.toml, which is what the binary reports.
+      - name: Check the tag against the version
+        if: env.TAG != ''
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          test "v$version" = "$TAG" || { echo "tag $TAG isn't v$version"; exit 1; }
+
+      # Through Tauri, which embeds ui/ for release (plain `cargo build` would serve it as in dev).
+      - name: Build
+        id: build
+        run: |
+          npx tauri build --bundles app
+          echo "built=target/release/bundle/macos/yap.app" >> "$GITHUB_OUTPUT"
+
+      - name: Package
+        id: package
+        env:
+          STEM: yap-${{ env.TAG || github.sha }}-${{ matrix.target }}
+        run: echo "asset=$(packaging/package.sh ${{ matrix.platform }} ${{ steps.build.outputs.built }} "$STEM" dist)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ steps.package.outputs.asset }}
+          if-no-files-found: error
+
+  release:
+    name: Publish the GitHub release
+    needs: [release-please, build]
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (needs.release-please.outputs.tag != '' || github.ref_type == 'tag')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      # The install script and self-update check every asset against this file (docs/adr/0010).
+      - name: Checksum the assets
+        working-directory: dist
+        run: |
+          sha256sum -- * > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+
+      # Release-please's draft gets the assets before it's published, so a published release always
+      # has them. A hand-pushed tag has no release yet.
+      - name: Publish the release
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_TAG: ${{ needs.release-please.outputs.tag }}
+          PUSHED_TAG: ${{ github.ref_name }}
+        run: |
+          if [[ -n $DRAFT_TAG ]]; then
+            gh release upload "$DRAFT_TAG" dist/* --repo "$GITHUB_REPOSITORY"
+            gh release edit "$DRAFT_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+            echo "tag=$DRAFT_TAG" >> "$GITHUB_OUTPUT"
+          else
+            prerelease=()
+            if [[ $PUSHED_TAG == *-* ]]; then prerelease=(--prerelease); fi
+            gh release create "$PUSHED_TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "$PUSHED_TAG" --generate-notes "${prerelease[@]}"
+            echo "tag=$PUSHED_TAG" >> "$GITHUB_OUTPUT"
+          fi

@@ -10,12 +10,31 @@ yap is a macOS terminal built mainly to run Claude Code. Plugins add to it, and 
 
 ## Install
 
-There are no releases yet: build yap from source (see [Development](#development)) and copy the app to `~/Applications`:
+On macOS (Apple Silicon or Intel), install yap by hand from [GitHub Releases](https://github.com/SeverinBuchser/yap/releases). Download the `aarch64-apple-darwin` (Apple Silicon) or `x86_64-apple-darwin` (Intel) zip and `SHA256SUMS`, and check the zip:
 
 ```sh
-npm run build
-ditto target/release/bundle/macos/yap.app ~/Applications/yap.app
+shasum -a 256 -c --ignore-missing SHA256SUMS
 ```
+
+The zip holds `yap.app`, with the Claude Code plugin inside. Unzip it, move it to `~/Applications`, and link the binary inside the bundle onto your `PATH`, so the CLI and the app stay one binary:
+
+```sh
+mkdir -p ~/Applications ~/.local/bin
+mv yap.app ~/Applications/
+ln -sf ~/Applications/yap.app/Contents/MacOS/yap ~/.local/bin/yap
+```
+
+`~/.local/bin` must be on your `PATH`. Check the install with `yap --version`.
+
+The app isn't signed with an Apple Developer ID or notarized, so Gatekeeper blocks a copy downloaded in a browser on first launch ("yap can't be opened" or "is damaged"). Clear the quarantine flag once:
+
+```sh
+xattr -dr com.apple.quarantine ~/Applications/yap.app
+```
+
+Alternatively, try to open it once, then choose **Open Anyway** in System Settings > Privacy & Security.
+
+To build from source instead, see [Development](#development).
 
 ## Usage
 
@@ -69,6 +88,7 @@ crates/yap-core              Sessions, Workspaces, the shell integration and the
 crates/yap-core/shell        the shell integration scripts for zsh, bash and fish
 crates/yap                   the Tauri app and the `yap` CLI, one binary
 plugin/                      the Claude Code plugin with the yap skill, bundled with the app
+packaging/                   packages a build as a release asset
 scripts/vendor-xterm.sh      copies xterm.js into ui/vendor
 assets/                      the icon and the script that makes its sizes
 ```

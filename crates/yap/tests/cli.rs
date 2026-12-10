@@ -137,6 +137,16 @@ impl Running {
 }
 
 #[test]
+fn version_prints_the_crate_version() {
+    let dir = std::env::temp_dir();
+
+    let out = yap(0, &dir, &["--version"]).output().unwrap();
+
+    assert!(out.status.success());
+    assert_eq!(stdout(&out), format!("yap {}\n", env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
 fn open_shows_a_file_named_from_the_working_directory_and_prints_nothing() {
     let running = start();
 
