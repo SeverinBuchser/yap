@@ -14,6 +14,9 @@ export const SETTINGS = svg('<path d="M2 4h10M2 10h10"/><circle cx="5" cy="4" r=
 export const PLUGIN = svg('<path d="M7 1.5l5 2.5v6l-5 2.5-5-2.5V4z"/><path d="M2 4l5 2.5L12 4M7 6.5v6"/>');
 /** The split button: a Card with a new one beside it. */
 export const SPLIT = svg('<rect x="1.5" y="2" width="11" height="10" rx="2"/><path d="M7 2v10"/><path d="M9.75 5.6v2.8M8.35 7h2.8"/>');
+/** The chevron on a row that opens, pointing right; turned down while it's open. The Docker Plugin
+ *  draws the same one. */
+export const CHEVRON = svg('<path d="M5.5 3.5L9 7l-3.5 3.5"/>', 12);
 /** A Search, at `size` px. */
 export const search = (size = 14) => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.6"/><path d="M10.4 10.4l3.6 3.6"/></svg>`;
 

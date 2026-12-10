@@ -10,7 +10,7 @@ import { hooks, openFile } from "./viewer.js";
 import { promptBar, addReference, waitBadge, endWaits } from "./promptbar.js";
 import { W, badgeText, historyPlaces } from "./workspace.js";
 import { picker } from "./picker.js";
-import { HISTORY, iconOf, viewSwitch } from "./icons.js";
+import { CHEVRON, HISTORY, iconOf, viewSwitch } from "./icons.js";
 
 const VIEWS = [["log", "Commits"], ["commit", "Changes"], ["both", "Both"]];
 /** The entry for the uncommitted Changes, listed above the newest commit. */
@@ -226,7 +226,7 @@ export class History {
   fileEls(cur, f) {
     const open = this.open === f.path;
     const row = h("div", { class: "cf" + (open ? " on" : ""), onclick: () => { this.open = open ? null : f.path; this.paint(); } },
-      h("span", { class: "chev" }, open ? "▾" : "▸"), h("span", { class: `gst st-${f.change[0].toUpperCase()}` }, f.change[0].toUpperCase()),
+      h("span", { class: "chev", html: CHEVRON }), h("span", { class: `gst st-${f.change[0].toUpperCase()}` }, f.change[0].toUpperCase()),
       h("span", { class: "cf-path", title: f.path, html: `${dir(f.path) ? `<span class="d">${esc(dir(f.path))}/</span>` : ""}${esc(base(f.path))}` }),
       h("span", { class: "stat" }, f.lines ? [h("i", {}, `+${f.lines[0]}`), " ", f.lines[1] ? h("u", {}, `−${f.lines[1]}`) : ""] : h("span", { class: "d" }, "binary")),
       f.change !== "deleted" ? h("button", { class: "chip mini", title: "Open the file as it is now, in a new Card", onclick: (e) => { e.stopPropagation(); openFile({ root: this.rootPath, path: f.path }, { newCard: true }); } }, "Open") : "");

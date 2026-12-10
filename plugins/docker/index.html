@@ -4,10 +4,16 @@
 <meta charset="utf-8">
 <style>
   body { margin: 0; padding: 12px 14px; font: 13px system-ui; color: var(--yap-text); background: var(--yap-background); }
-  header { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+  /* A narrow Card wraps the filter under the title. */
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 10px; }
   h2 { margin: 0; font-size: 14px; }
-  #meta { color: var(--yap-text-faint); font-size: 12px; flex: 1; }
-  table { width: 100%; border-collapse: collapse; }
+  #meta { color: var(--yap-text-faint); font-size: 12px; flex: 1 1 10em; min-width: 0; }
+  /* Fixed: the columns share the Card's width, and what doesn't fit ends in an ellipsis. */
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th.col-id { width: 116px; }
+  th.col-image { width: 30%; }
+  th.col-ports { width: 20%; }
+  th.col-acts { width: 68px; }
   th { text-align: left; font-weight: 600; font-size: 11px; color: var(--yap-text-faint); text-transform: uppercase; letter-spacing: .04em; padding: 4px 8px; border-bottom: 1px solid var(--yap-border); }
   td { padding: 6px 8px; border-bottom: 1px solid var(--yap-border); vertical-align: middle; white-space: nowrap; }
   td.mono, .mono { font: 12px ui-monospace, monospace; }
@@ -16,8 +22,17 @@
   tr.group td:first-child { font-weight: 600; }
   tr.child { background: color-mix(in srgb, var(--yap-text) 3%, transparent); }
   .name { display: flex; align-items: center; }
-  .chev { flex: none; width: 14px; height: 14px; display: inline-grid; place-items: center; color: var(--yap-text-faint); transition: transform .12s; }
+  .name > div { flex: 1; min-width: 0; }
+  /* Long names and images end in an ellipsis rather than widen the table; the tooltip has it all. */
+  .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The narrow layout's line under a name, with what the hidden columns would show. */
+  .compact { display: none; }
+  /* The chevron looks like the one on a file in yap's History: a muted line, turned down while open.
+     A child row keeps its slot empty and is indented one step, so its dot sits under its group's name. */
+  .chev { flex: none; width: 12px; height: 12px; margin-right: 8px; display: inline-grid; place-items: center; color: var(--yap-text-muted); }
   tr.group.open .chev { transform: rotate(90deg); }
+  .chev:focus-visible { outline: 1px solid var(--yap-highlight); outline-offset: 2px; border-radius: 2px; }
+  tr.child .name { padding-left: 20px; }
   /* The same status colours as a Terminal's dot in yap. */
   .dot { flex: none; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 8px; background: var(--yap-text-muted); }
   .dot.s-working { background: var(--yap-info); animation: pulse 1.4s ease-in-out infinite; }
@@ -28,7 +43,7 @@
   .faint { color: var(--yap-text-faint); }
   /* Actions: yap's round, borderless icon buttons; faint until the row is hovered. */
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-  td.acts { width: 1%; text-align: right; }
+  td.acts { text-align: right; }
   .acts span { display: inline-flex; gap: 2px; opacity: .55; transition: opacity .1s; }
   tr:hover .acts span, .acts span:focus-within { opacity: 1; }
   .act { width: 24px; height: 24px; display: inline-grid; place-items: center; border-radius: 999px; color: var(--yap-text-dim); }
@@ -41,6 +56,20 @@
   .seg button { padding: 3px 12px; border-radius: 999px; color: var(--yap-text-dim); font-size: 12px; }
   .seg button.on { background: var(--yap-highlight); color: var(--yap-on-accent); font-weight: 600; }
   #empty { color: var(--yap-text-faint); padding: 20px 8px; }
+  /* The narrower the Card, the fewer the columns: the ID goes first, then the image and ports
+     move under the name. */
+  @media (max-width: 720px) {
+    .col-id { display: none; }
+  }
+  @media (max-width: 520px) {
+    body { padding: 10px; }
+    .col-image, .col-ports { display: none; }
+    .compact { display: block; }
+    /* The title and the filter share a row, and what Docker said goes under them. */
+    h2 { margin-right: auto; }
+    #meta { order: 1; flex-basis: 100%; }
+    th, td { padding-left: 6px; padding-right: 6px; }
+  }
   #problem { color: var(--yap-warning); padding: 20px 8px; white-space: pre-wrap; font: 12px ui-monospace, monospace; }
 </style>
 </head>
@@ -50,7 +79,7 @@
   <div class="seg" id="filter"><button data-f="all" class="on">All</button><button data-f="running">Running</button></div>
 </header>
 <table id="table">
-  <thead><tr><th>Name</th><th>Container ID</th><th>Image</th><th>Port(s)</th><th></th></tr></thead>
+  <thead><tr><th>Name</th><th class="col-id">Container ID</th><th class="col-image">Image</th><th class="col-ports">Port(s)</th><th class="col-acts"></th></tr></thead>
   <tbody id="rows"></tbody>
 </table>
 <div id="empty" hidden>No containers.</div>

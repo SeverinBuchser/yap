@@ -21,12 +21,13 @@ filter.onclick = (e) => {
 };
 
 // Line icons drawn like yap's own: a 14px box, 1.3px strokes.
-const svg = (body) => `<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+const svg = (body, size = 14) => `<svg width="${size}" height="${size}" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 const ICON = {
   start: svg('<path d="M4.5 2.8v8.4L11 7z"/>'),
   stop: svg('<rect x="3.5" y="3.5" width="7" height="7" rx="1.2"/>'),
   restart: svg('<path d="M11.5 7a4.5 4.5 0 1 1-1.3-3.2"/><path d="M11 1.8v2.4H8.6"/>'),
-  chevron: svg('<path d="M5.5 3.5L9 7l-3.5 3.5"/>'),
+  // The same as yap's own chevron, in `ui/js/icons.js`: the Plugin can't load yap's files.
+  chevron: svg('<path d="M5.5 3.5L9 7l-3.5 3.5"/>', 12),
   busy: svg('<circle cx="7" cy="7" r="4.5" stroke-dasharray="3 2.2"/>'),
 };
 
@@ -84,30 +85,48 @@ function actions(list) {
       : [button("start", "Start" + what, () => act("start", ids))];
   return el("td", { className: "acts" }, el("span", {}, ...kids));
 }
-/** A row's name: a chevron slot (empty but for groups), the status dot, the name, and under it an
- *  optional second line. Every row has the same slots, so all names line up. */
-function nameCell(chev, dot, tip, title, sub) {
+/** A row's name: a chevron slot (`chev`, a group's button, else empty), the status dot, the name, and under it an
+ *  optional second line, and the `compact` line a narrow Card shows in place of its hidden columns.
+ *  Every row has the same slots, so all names line up. */
+function nameCell(chev, dot, tip, title, sub, compact) {
+  const line = (className, textContent) => el("div", { className: "clip " + className, textContent });
   return el("div", { className: "name", title: tip },
-    el("span", { className: "chev", innerHTML: chev ? ICON.chevron : "" }),
+    chev || el("span", { className: "chev" }),
     el("span", { className: "dot " + dot }),
-    el("div", {}, title, sub ? el("div", { className: "faint mono", textContent: sub }) : null));
+    el("div", {}, line("", title), sub ? line("faint mono", sub) : null, compact ? line("faint mono compact", compact) : null));
 }
+/** A cell of column `col` with `text`, cut short with an ellipsis when it's long. */
+const cell = (col, className, text) => el("td", { className: `${col} ${className}` }, el("div", { className: "clip", title: text, textContent: text }));
 function containerRow(c, child) {
+  const title = child ? labels(c)["com.docker.compose.service"] || c.Names : c.Names;
+  const compact = [c.Image, ports(c)].filter((t) => t !== "—").join(" · ");
   return el("tr", { className: "row" + (child ? " child" : "") },
-    el("td", {}, nameCell(null, status(c), c.Status, child ? labels(c)["com.docker.compose.service"] || c.Names : c.Names, child ? c.Names : null)),
-    el("td", { className: "mono faint", textContent: c.ID.slice(0, 12) }),
-    el("td", { className: "mono", textContent: c.Image }),
-    el("td", { className: "mono", textContent: ports(c) }),
+    el("td", {}, nameCell(null, status(c), c.Status, title, child ? c.Names : null, compact)),
+    cell("col-id", "mono faint", c.ID.slice(0, 12)),
+    cell("col-image", "mono", c.Image),
+    cell("col-ports", "mono", ports(c)),
     actions([c]));
 }
 function groupRows(name, list) {
   const up = list.filter(isRunning).length;
-  const head = el("tr", { className: "group" + (open.has(name) ? " open" : "") },
-    el("td", {}, nameCell(true, groupStatus(list), `${up} of ${list.length} running`, name, null)),
-    el("td", {}), el("td", {}),
-    el("td", { className: "mono", textContent: [...new Set(list.map(ports).filter((p) => p !== "—"))].join(", ") || "—" }),
+  const groupPorts = [...new Set(list.map(ports).filter((p) => p !== "—"))].join(", ");
+  const expanded = open.has(name);
+  // A button, so the keyboard can open and close the group too: its click reaches the row.
+  const chev = el("button", { className: "chev", innerHTML: ICON.chevron, title: expanded ? "Collapse" : "Expand" });
+  chev.setAttribute("aria-expanded", expanded);
+  chev.dataset.group = name;
+  const head = el("tr", { className: "group" + (expanded ? " open" : "") },
+    el("td", {}, nameCell(chev, groupStatus(list), `${up} of ${list.length} running`, name, null, groupPorts)),
+    el("td", { className: "col-id" }), el("td", { className: "col-image" }),
+    cell("col-ports", "mono", groupPorts || "—"),
     actions(list));
-  head.onclick = () => { open.has(name) ? open.delete(name) : open.add(name); draw(last); };
+  head.onclick = () => {
+    const focused = document.activeElement === chev;
+    open.has(name) ? open.delete(name) : open.add(name);
+    draw(last);
+    // Drawing replaced the row: keep the keyboard on its new chevron.
+    if (focused) [...document.querySelectorAll("button.chev")].find((b) => b.dataset.group === name)?.focus();
+  };
   return [head, ...(open.has(name) ? list.map((c) => containerRow(c, true)) : [])];
 }
 
