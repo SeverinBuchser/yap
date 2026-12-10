@@ -4,6 +4,7 @@
 import { h } from "./dom.js";
 import { SPLIT } from "./icons.js";
 import { keys } from "./keys.js";
+import { picture, fanPreview, fanPreviewEnd } from "./drop.js";
 
 /** The choices, in the order they fan out. */
 const CHOICES = [
@@ -15,6 +16,9 @@ const CHOICES = [
 const CLOSE_MS = 170;
 /** How long the pictures play once after the fan opens, as in style.css. */
 const PLAY_MS = 1500;
+/** How long the fan takes to fan out, as in style.css: `fanout` and the last choice's delay. Its
+ *  choices can't be picked or hovered before, while they're still flying. */
+const OPEN_MS = 420 + (CHOICES.length - 1) * 40;
 
 let open = null;
 
@@ -24,26 +28,30 @@ export function splitButton(card, onPick) {
   button.addEventListener("click", (e) => {
     e.stopPropagation();
     if (open?.button === button) closeFan();
-    else openFan(button, (zone) => onPick(card, zone));
+    else openFan(button, (zone) => onPick(card, zone), card);
   });
   return h("div", { class: "splits" }, button);
 }
 
-/** A little picture of what a choice does: the Card, and a pink one arriving beside, below, or as
- *  a tab. */
-const picture = (zone) => h("span", { class: `pic z-${zone}` }, h("i", { class: "old" }), h("i", { class: "new" }), h("i", { class: "tabs" }, h("b"), h("b")));
-
-function openFan(button, pick) {
+/** Fans out the choices for `card` from `button`. Hovering one outlines where every Card will be. */
+function openFan(button, pick, card) {
   closeFan(true);
   const r = button.getBoundingClientRect();
+  // A choice hovered while it's still flying shows its outlines once it lands, at the next move.
+  let previewing = false;
+  const ready = () => el.classList.contains("ready");
   // The fan sits on the button's centre; its pictures spring out in an arc clear of the top bar.
   const el = h("div", { class: "smenu s-fan opening", style: `left:${r.left + r.width / 2}px; top:${r.top + r.height / 2}px` },
-    CHOICES.map((c, i) => h("button", { class: "smi", style: `--i:${i}`, onclick: () => { closeFan(true); pick(c.zone); } }, picture(c.zone), h("span", { class: "sml" }, c.label))));
+    CHOICES.map((c, i) => h("button", { class: "smi", style: `--i:${i}`,
+      onclick: () => { if (!ready()) return; closeFan(true); pick(c.zone); },
+      onmousemove: () => { if (ready() && !previewing) { previewing = true; fanPreview(card, c.zone); } },
+      onmouseleave: () => { previewing = false; fanPreviewEnd(); } }, picture(c.zone), h("span", { class: "sml" }, c.label))));
   document.body.append(el);
   button.classList.add("on");
   open = { el, button };
   // Each picture plays once as it lands; after that, hovering plays it.
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add("play")));
+  setTimeout(() => el.classList.add("ready"), OPEN_MS);
   setTimeout(() => el.classList.remove("play", "opening"), PLAY_MS);
 }
 
@@ -52,6 +60,7 @@ export function closeFan(now = false) {
   if (!open) return;
   const { el, button } = open;
   open = null;
+  fanPreviewEnd();
   button.classList.remove("on");
   if (now) { el.remove(); return; }
   el.classList.add("closing");

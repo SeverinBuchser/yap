@@ -14,7 +14,7 @@ The prototype that settled this is on the `prototype/file-viewer` branch.
 
 ## Consequences
 
-- `layout.js` writes one rule per Split into `<style id="folds">` whenever the Layout changes, and simulates the same flexbox sizing to tell whether a drop or a new Card would fit before it happens.
+- `layout.js` writes one rule per Split into `<style id="folds">` whenever the Layout changes, and simulates the same flexbox sizing to tell whether a new Card would fit, and to outline where every Card will be before a drop (#29). The simulation moves no real Card, since moving a Plugin's Card reloads its page (ADR 0009).
 - Every Split you make is a level of its own (a row inside a row stays one), so each folds on its own.
 - Minimum sizes are constants in `layout.js` (Viewer) and measured from the font (terminal: 60 columns by 12 rows).
 - The page reads files only through `yap-core`'s Project, which refuses paths and links that lead outside it.

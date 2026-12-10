@@ -9,15 +9,14 @@
 // dot, a mark while an Agent waits on it), and `saved()` what's saved of it, or null when it doesn't come back.
 
 import { h } from "./dom.js";
+import { dropAt, dragEnd } from "./drop.js";
 
 /** The gap between Cards, in px, as in style.css (`--gap`). */
 export const GAP = 8;
 /** Height of a Stack's tab strip, margin included, as in style.css (`.node > .tabs`). */
-const TAB_H = 36;
+export const TAB_H = 36;
 /** Size a Viewer needs to be readable: a toolbar, a few lines, and room for its controls. */
 export const VIEWER_MIN = { w: 420, h: 280 };
-/** How close to the window's edge a drop puts a Card beside everything. */
-const EDGE_ZONE = 26;
 
 let nextId = 0;
 const leaf = (card) => ({ id: "c" + ++nextId, type: "leaf", card });
@@ -122,21 +121,12 @@ function place(m, target, zone) {
     const type = zone === "left" || zone === "right" ? "row" : "col", after = zone === "right" || zone === "bottom";
     replaceNode(target, split(type, after ? [target, m] : [m, target]));
   }
+  // Halves (#29): the new Split shares its place evenly, so `m` takes half of `target` and no
+  // other Card changes size. A tab takes no room at all. What a drop previews is then what it does.
   L.root = normalize(L.root);
-  makeRoom(m);
-}
-/** Gives the branch `m` joined a bigger share in each Split around it, one Card's worth, so room
- *  is shared by how many Cards each side holds and a new Split doesn't fold while the window has
- *  room for it. Shares you set by dragging keep their proportions otherwise. */
-function makeRoom(m) {
-  for (let k = m, p = parentOf(m.id); p; k = p, p = parentOf(p.id)) {
-    if (p.type === "stack" || k === m) continue;
-    const n = leaves(k).length, i = p.kids.indexOf(k);
-    if (n > 1) p.sizes[i] *= n / (n - 1);
-  }
 }
 /** Where a Card next to `n` goes: beside the whole Stack when `n` is in one. */
-const besideTarget = (n) => { const p = parentOf(n.id); return p && p.type === "stack" ? p : n; };
+export const besideTarget = (n) => { const p = parentOf(n.id); return p && p.type === "stack" ? p : n; };
 
 /** Marks the Card of `id` used, and shows it if it's in a Stack. */
 export function touch(id) {
@@ -235,12 +225,9 @@ function foldCSS() {
   walk(L.root);
   return out.join("\n");
 }
-/** The Splits folded when the Layout `n` has `w` × `h`, laid out as flexbox will: each Card grows
- *  by its share and stops at its minimum. */
-function foldsAt(n, w, h, out = new Set()) {
-  if (n.type === "leaf") return out;
-  const need = n.type === "stack" ? null : splitNeed(n);
-  if (!need || w < need.w - 0.5 || h < need.h - 0.5) { out.add(n.id); return out; }
+/** How a Split `n` with `w` × `h` shares its room, as flexbox will: each Card grows by its share
+ *  and stops at its minimum. Gives each kid's width (in a row) or height (in a column). */
+function shares(n, w, h) {
   const row = n.type === "row", total = (row ? w : h) - (n.kids.length - 1) * GAP;
   const mins = n.kids.map((k) => stackedMin(k)[row ? "w" : "h"]), size = [], frozen = n.kids.map(() => false);
   for (let again = true; again;) {
@@ -253,32 +240,87 @@ function foldsAt(n, w, h, out = new Set()) {
       if (v < mins[i]) { size[i] = mins[i]; frozen[i] = true; again = true; } else size[i] = v;
     });
   }
+  return size;
+}
+/** Whether node `n` shows as a Stack at `w` × `h`: it is one, or it's a Split folded for want of room. */
+function foldedAt(n, w, h) {
+  if (n.type === "stack") return true;
+  const need = splitNeed(n);
+  return w < need.w - 0.5 || h < need.h - 0.5;
+}
+/** The Splits folded when the Layout `n` has `w` × `h`. */
+function foldsAt(n, w, h, out = new Set()) {
+  if (n.type === "leaf") return out;
+  if (foldedAt(n, w, h)) { out.add(n.id); return out; }
+  const row = n.type === "row", size = shares(n, w, h);
   n.kids.forEach((k, i) => foldsAt(k, row ? size[i] : w, row ? h : size[i], out));
   return out;
 }
-/** Whether putting `moving` (a node, or a new Card of `kind` when null) on side `zone` of `target`
- *  keeps it out of a folded Split, without squeezing another Split into folding, at the window's
- *  size now. Tried on a copy of the Layout. */
-export function wouldFit(moving, target, zone, kind = "viewer") {
-  const real = L.root, room = treeRoom();
-  // A copy of the tree without the cards (which hold DOM elements), and their kind kept for sizes.
-  const copy = (n) => (n.type === "leaf" ? { ...n, card: { kind: n.card.kind } } : { ...n, kids: n.kids.map(copy), sizes: [...n.sizes] });
+/** Every place the Layout `n` shows when laid out in the box `x`, `y`, `w`, `h`: a Card, or a
+ *  Stack showing the Card in it used last. Each is `{ id, members, label, rect, tabs }`: the Card
+ *  shown, every Card in that place, the shown Card's label, where it is, and how many tabs (0 for
+ *  a lone Card). */
+function placesAt(n, x, y, w, h, out = []) {
+  if (n.type === "leaf") {
+    out.push({ id: n.id, members: [n.id], label: n.card.label, rect: { left: x, top: y, width: w, height: h }, tabs: 0 });
+    return out;
+  }
+  if (foldedAt(n, w, h)) {
+    const shown = find(activeOf(n)), members = leaves(n).map((l) => l.id);
+    out.push({ id: shown.id, members, label: shown.card.label, rect: { left: x, top: y + TAB_H, width: w, height: h - TAB_H }, tabs: members.length });
+    return out;
+  }
+  const row = n.type === "row", size = shares(n, w, h);
+  let at = row ? x : y;
+  n.kids.forEach((k, i) => {
+    if (row) placesAt(k, at, y, size[i], h, out); else placesAt(k, x, at, w, size[i], out);
+    at += size[i] + GAP;
+  });
+  return out;
+}
+/** Runs `fn(m, t)` on a copy of the Layout with `moving` (a node, or else a new Card `fresh`) put
+ *  on side `zone` of `target`, `m` and `t` being their copies, and puts the real Layout back. The
+ *  copy's Cards are `{ kind, label }`: the real ones hold DOM elements. */
+function tryPlacing(moving, target, zone, fresh, fn) {
+  const real = L.root, mru = L.mru;
+  const copy = (n) => (n.type === "leaf" ? { ...n, card: { kind: n.card.kind, label: n.card.label?.() } } : { ...n, kids: n.kids.map(copy), sizes: [...n.sizes] });
   L.root = copy(real);
   try {
-    let m = moving ? find(moving.id) : leaf({ kind }), t = find(target.id);
+    const m = moving ? find(moving.id) : leaf(fresh);
+    let t = find(target.id);
     if (moving) {
       const keep = t.type !== "leaf" ? leaves(t).find((l) => l.id !== m.id) : null;
       remove(m);
       if (!find(t.id)) t = keep ? find(keep.id) : L.root;
     }
     place(m, t, zone);
+    L.mru = [m.id, ...mru.filter((x) => x !== m.id)];
+    return fn(m, real);
+  } finally {
+    L.root = real;
+    L.mru = mru;
+  }
+}
+/** Where every place of the window would be, laid out at its size now, if `moving` (a node, or a
+ *  new Card `fresh`, `{ kind, label }`, when null) went on side `zone` of `target`. Moves no real
+ *  Card: moving a Plugin's Card reloads its page (ADR 0009). Each place is as `placesAt` gives it,
+ *  with `moved` when it holds the Card placed. */
+export function preview(moving, target, zone, fresh = { kind: "viewer", label: "Viewer" }) {
+  const tr = document.getElementById("tree").getBoundingClientRect();
+  return tryPlacing(moving, target, zone, fresh, (m) =>
+    placesAt(L.root, tr.left, tr.top, tr.width, tr.height).map((o) => ({ ...o, moved: o.members.includes(m.id) })));
+}
+/** Whether putting `moving` (a node, or a new Card of `kind` when null) on side `zone` of `target`
+ *  keeps it out of a folded Split, without squeezing another Split into folding, at the window's
+ *  size now. Tried on a copy of the Layout. */
+export function wouldFit(moving, target, zone, kind = "viewer") {
+  const room = treeRoom();
+  return tryPlacing(moving, target, zone, { kind }, (m, real) => {
     const folded = foldsAt(L.root, room.w, room.h);
     for (let p = parentOf(m.id); p; p = parentOf(p.id)) if (folded.has(p.id)) return false;
     const before = foldsAt(real, room.w, room.h);
     return [...folded].every((id) => before.has(id) || find(id)?.type === "stack");
-  } finally {
-    L.root = real;
-  }
+  });
 }
 const treeRoom = () => { const r = document.getElementById("tree").getBoundingClientRect(); return { w: r.width, h: r.height }; };
 
@@ -313,7 +355,9 @@ function nodeEl(n) {
 }
 function fillTabs(tabs, n) {
   const active = activeOf(n);
-  tabs.replaceChildren(...leaves(n).map((l) => h("div", { class: "tab" + (l.id === active ? " on" : ""), title: l.card.title(), onclick: () => touch(l.id) },
+  tabs.replaceChildren(...leaves(n).map((l) => h("div", { class: "tab" + (l.id === active ? " on" : ""), title: l.card.title(), onclick: () => touch(l.id),
+    // A tab drags its Card, as the Card's top bar does; a click without moving still shows it.
+    onmousedown: (e) => { if (e.button === 0 && !e.target.closest("button")) { e.preventDefault(); startDrag(e, { node: l }, l.card.label()); } } },
     l.card.iconEl(), h("span", { class: "nm" }, l.card.label()), l.card.badges?.() ?? "",
     l.card.closable() ? h("button", { class: "x", title: "Close", onclick: (e) => { e.stopPropagation(); closeCard(l); } }, "✕") : "")));
 }
@@ -350,71 +394,43 @@ function attach(n) {
   if (el.dataset.wired) return;
   el.dataset.wired = "1";
   el.querySelector(".head")?.addEventListener("mousedown", (e) => {
-    if (e.button === 0 && !e.target.closest("button, .seg, input")) startDrag(e, { node: n }, n.card.label());
+    if (e.button !== 0 || e.target.closest("button, .seg, input")) return;
+    // Else the press starts a text selection before the drag does (#27).
+    e.preventDefault();
+    startDrag(e, { node: n }, n.card.label());
   });
   el.addEventListener("mousedown", () => touch(n.id), true);
   el.addEventListener("focusin", () => touch(n.id));
 }
 
 // ---------- dragging Cards around ----------
-/** Where a drop at `x`, `y` would put `moving` (a node, or a new Viewer when null). */
-function dropAt(x, y, moving) {
-  const tree = document.getElementById("tree"), st = tree.getBoundingClientRect();
-  const edge = [["left", x - st.left], ["right", st.right - x], ["top", y - st.top], ["bottom", st.bottom - y]]
-    .filter(([, d]) => d < EDGE_ZONE).sort((a, b) => a[1] - b[1])[0];
-  if (edge && !(moving && L.root.id === moving.id)) {
-    return { target: L.root, zone: edge[0], rect: half(st, edge[0]), whole: true, fits: wouldFit(moving, L.root, edge[0]) };
-  }
-  const el = document.elementFromPoint(x, y)?.closest("#tree .card");
-  if (!el) return null;
-  const n = find(el.dataset.l);
-  if (!n || n === moving) return null;
-  const r = el.getBoundingClientRect(), rx = (x - r.left) / r.width, ry = (y - r.top) / r.height;
-  const zone = rx > 0.3 && rx < 0.7 && ry > 0.3 && ry < 0.7 ? "center"
-    : [["left", rx], ["right", 1 - rx], ["top", ry], ["bottom", 1 - ry]].sort((a, b) => a[1] - b[1])[0][0];
-  // The outermost Split folded right now: CSS decided that, so ask the layout.
-  let folded = null;
-  for (let p = parentOf(n.id); p; p = parentOf(p.id)) {
-    const kids = document.querySelector(`#stage .${p.id} > .kids`);
-    if (kids && getComputedStyle(kids).display === "grid") folded = p;
-  }
-  const parent = parentOf(n.id);
-  const target = zone === "center" ? (parent?.type === "stack" ? parent : n) : folded || (parent?.type === "stack" ? parent : n);
-  if (moving && (target === moving || (leaves(target).length === 1 && leaves(target)[0] === moving))) return null;
-  const tr = zone === "center" || target === n ? r : document.querySelector(`#stage .${target.id}`).getBoundingClientRect();
-  return { target, zone, rect: zone === "center" ? tr : half(tr, zone), fits: zone === "center" || wouldFit(moving, target, zone) };
-}
-const half = (r, zone) => ({
-  left: zone === "right" ? r.left + r.width / 2 : r.left, top: zone === "bottom" ? r.top + r.height / 2 : r.top,
-  width: zone === "left" || zone === "right" ? r.width / 2 : r.width, height: zone === "top" || zone === "bottom" ? r.height / 2 : r.height,
-});
-
 /** Starts dragging from `e`: a Card (`{ node }`) or a file to open as a new Viewer (`{ file }`).
- *  Nothing happens until the mouse moves a few pixels; `onDragged` runs if it does. Returns a
- *  promise of whether it was a drag. */
+ *  Nothing happens until the mouse moves a few pixels; `onDragged` runs if it does. While dragging,
+ *  `drop.js` shows where it can go; only a drop on one of its pictures counts. Returns a promise
+ *  of whether it was a drag. */
 export function startDrag(e, what, label, onDragged) {
   const x0 = e.clientX, y0 = e.clientY;
   let dragging = false, drop = null;
   const ghost = h("div", { class: "dragghost" }, what.file ? "＋ " : "", label);
-  const zone = h("div", { class: "dropzone" }, h("span"));
   return new Promise((resolve) => {
     const move = (ev) => {
       if (!dragging && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
-      if (!dragging) { dragging = true; onDragged?.(); document.body.append(ghost, zone); document.body.classList.add("dragging"); }
+      if (!dragging) {
+        dragging = true;
+        onDragged?.();
+        getSelection()?.removeAllRanges();
+        document.body.append(ghost);
+        document.body.classList.add("dragging");
+      }
       ghost.style.left = ev.clientX + 12 + "px";
       ghost.style.top = ev.clientY + 12 + "px";
-      drop = dropAt(ev.clientX, ev.clientY, what.node || null);
-      zone.style.display = drop ? "flex" : "none";
-      if (!drop) return;
-      Object.assign(zone.style, { left: drop.rect.left + "px", top: drop.rect.top + "px", width: drop.rect.width + "px", height: drop.rect.height + "px" });
-      zone.classList.toggle("nofit", !drop.fits);
-      zone.firstChild.textContent = drop.zone === "center" ? "stack here" : !drop.fits ? "no room yet: a tab until there is" : drop.whole ? `${drop.zone} of everything` : drop.zone;
+      drop = dropAt(ev.clientX, ev.clientY, what.node || null, label);
     };
     addEventListener("mousemove", move);
     addEventListener("mouseup", () => {
       removeEventListener("mousemove", move);
       ghost.remove();
-      zone.remove();
+      dragEnd();
       document.body.classList.remove("dragging");
       resolve(dragging);
       if (!dragging || !drop) return;

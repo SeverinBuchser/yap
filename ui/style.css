@@ -256,12 +256,29 @@ iframe.html { width: 100%; height: 100%; border: 0; background: var(--yap-paper)
 .peek .pin { font-size: 11px; color: var(--yap-text-muted); }
 
 /* ---------- dragging ---------- */
-body.dragging, body.dragging * { cursor: grabbing !important; user-select: none; }
+body.dragging, body.dragging * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
 .dragghost { position: fixed; z-index: 3000; pointer-events: none; padding: 5px 12px; border-radius: 999px; background: var(--yap-highlight); color: var(--yap-on-accent); font: 600 12px var(--ui); box-shadow: 0 10px 30px color-mix(in srgb, var(--yap-shadow) 66.7%, transparent); }
-.dropzone { position: fixed; z-index: 2999; pointer-events: none; display: none; align-items: center; justify-content: center; border-radius: var(--r); border: 2px solid var(--yap-accent); background: color-mix(in srgb, var(--yap-accent) 14.9%, transparent); transition: left .08s, top .08s, width .08s, height .08s; }
-.dropzone span { background: var(--yap-accent); color: var(--yap-on-accent); font: 600 12px var(--ui); padding: 4px 10px; border-radius: 999px; }
-.dropzone.nofit { border-color: var(--yap-warning); background: color-mix(in srgb, var(--yap-warning) 12.2%, transparent); }
-.dropzone.nofit span { background: var(--yap-warning); }
+/* Where a dragged Card can go: the split button's pictures, on the Card under the pointer and,
+   dashed, at the window's edges. The hovered one scales up and plays (drop.js). */
+.markers { position: fixed; inset: 0; z-index: 3001; pointer-events: none; }
+.marker { position: fixed; display: grid; place-items: center; }
+.marker .pic { width: 34px; height: 26px; border-width: 1.2px; background: var(--yap-raised); box-shadow: 0 6px 18px color-mix(in srgb, var(--yap-shadow) 73.3%, transparent); transition: transform .2s cubic-bezier(.34,1.56,.64,1), border-color .15s; }
+.marker.whole .pic { border-style: dashed; }
+.marker.on .pic { transform: scale(1.15); border-color: var(--yap-highlight); }
+/* Outlines of where every Card will be after a drop, the dropped one pink. They glide between
+   pictures and fade out off them (FADE_MS in drop.js). */
+.outlines { position: fixed; inset: 0; z-index: 3000; pointer-events: none; animation: outlines-in .15s ease-out; transition: opacity .15s; }
+.outlines.leaving { opacity: 0; }
+.outlines.fan { z-index: 55; } /* under the fan (.smenu) */
+@keyframes outlines-in { from { opacity: 0; } }
+.outline { position: fixed; display: grid; place-items: center; border-radius: var(--r); border: 2px dashed color-mix(in srgb, var(--yap-wash) 45%, transparent); background: color-mix(in srgb, var(--yap-background) 55%, transparent);
+  --glide: .18s cubic-bezier(.2,.8,.2,1); transition: left var(--glide), top var(--glide), width var(--glide), height var(--glide), opacity .15s, transform var(--glide), border-color .15s, background-color .15s; }
+.outline span { font: 600 12px var(--ui); color: var(--yap-text); background: var(--yap-raised); padding: 3px 10px; border-radius: 999px; white-space: pre; max-width: calc(100% - 16px); overflow: hidden; text-overflow: ellipsis; }
+.outline.fresh { opacity: 0; transform: scale(.94); }
+.outline.fresh.in { opacity: 1; transform: none; }
+.outline.gone { opacity: 0; }
+.outline.moved { border: 2px solid var(--yap-highlight); background: color-mix(in srgb, var(--yap-highlight) 18%, transparent); }
+.outline.moved span { background: var(--yap-highlight); color: var(--yap-on-accent); }
 
 /* ---------- the split button: its choices fan out of it ---------- */
 .smtrig.on { background: var(--yap-highlight); border-color: var(--yap-highlight); color: var(--yap-on-accent); }
@@ -270,13 +287,13 @@ body.dragging, body.dragging * { cursor: grabbing !important; user-select: none;
   transform: rotate(var(--a)) translateX(var(--rad)) rotate(calc(-1 * var(--a))); }
 .s-fan .smi:nth-child(1) { --a: 150deg; } .s-fan .smi:nth-child(2) { --a: 120deg; } .s-fan .smi:nth-child(3) { --a: 90deg; }
 .s-fan .pic { width: 34px; height: 26px; border-width: 1.2px; background: var(--yap-raised); box-shadow: 0 6px 18px color-mix(in srgb, var(--yap-shadow) 73.3%, transparent); transition: transform .2s cubic-bezier(.34,1.56,.64,1), border-color .15s; }
-.s-fan .smi:hover .pic { transform: scale(1.15); border-color: var(--yap-highlight); }
+.s-fan.ready .smi:hover .pic { transform: scale(1.15); border-color: var(--yap-highlight); }
 .s-fan.opening .smi { animation: fanout .42s cubic-bezier(.34,1.56,.64,1) both; animation-delay: calc(var(--i) * 40ms); }
 @keyframes fanout { from { transform: rotate(calc(var(--a) - 70deg)) translateX(0) rotate(calc(70deg - var(--a))) scale(.3); opacity: 0; } }
 .s-fan .sml { position: absolute; top: 50%; right: calc(100% + 8px); translate: 6px -50%; opacity: 0; pointer-events: none; background: color-mix(in srgb, var(--yap-tooltip) 86.7%, transparent); color: var(--yap-on-tooltip); padding: 3px 9px; border-radius: 999px; font: 11.5px var(--ui); white-space: pre; transition: opacity .15s, translate .15s; }
 .s-fan .smi:nth-child(3) .sml { right: auto; left: 50%; top: calc(100% + 8px); translate: -50% -4px; }
-.s-fan .smi:hover .sml { opacity: 1; translate: 0 -50%; }
-.s-fan .smi:nth-child(3):hover .sml { translate: -50% 0; }
+.s-fan.ready .smi:hover .sml { opacity: 1; translate: 0 -50%; }
+.s-fan.ready .smi:nth-child(3):hover .sml { translate: -50% 0; }
 .s-fan.closing .smi { animation: fanin .16s ease-in forwards; animation-delay: calc((2 - var(--i)) * 25ms); }
 @keyframes fanin { to { transform: rotate(var(--a)) translateX(0) rotate(calc(-1 * var(--a))) scale(.3); opacity: 0; } }
 
@@ -287,6 +304,8 @@ body.dragging, body.dragging * { cursor: grabbing !important; user-select: none;
 .pic .new { border-radius: 3px; background: var(--yap-highlight); opacity: 0; transition: all .35s cubic-bezier(.2,.8,.2,1); }
 .pic.z-right .new { top: 3px; bottom: 3px; right: 3px; width: 0; }
 .pic.z-bottom .new { left: 3px; right: 3px; bottom: 3px; height: 0; }
+.pic.z-left .new { top: 3px; bottom: 3px; left: 3px; width: 0; }
+.pic.z-top .new { left: 3px; right: 3px; top: 3px; height: 0; }
 .pic .tabs { display: none; }
 .pic.z-center .tabs { display: flex; gap: 2px; left: 3px; top: 3px; }
 .pic.z-center .tabs b { width: 9px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--yap-wash) 25.1%, transparent); }
@@ -294,12 +313,20 @@ body.dragging, body.dragging * { cursor: grabbing !important; user-select: none;
 .pic.z-center .old { top: 9px; }
 .pic.z-center .new { left: 3px; right: 3px; bottom: 3px; top: 9px; transform: translateY(100%); }
 .s-fan.play .pic * { transition-delay: calc(300ms + var(--i) * 110ms); }
-.smi:hover .pic.z-right .old, .play .pic.z-right .old { right: 18px; }
-.smi:hover .pic.z-right .new, .play .pic.z-right .new { width: 13px; opacity: 1; }
-.smi:hover .pic.z-bottom .old, .play .pic.z-bottom .old { bottom: 14px; }
-.smi:hover .pic.z-bottom .new, .play .pic.z-bottom .new { height: 8px; opacity: 1; }
-.smi:hover .pic.z-center .tabs b + b, .play .pic.z-center .tabs b + b { transform: none; }
-.smi:hover .pic.z-center .new, .play .pic.z-center .new { transform: none; opacity: 1; }
+.ready .smi:hover .pic.z-right .old, .play .pic.z-right .old { right: 18px; }
+.ready .smi:hover .pic.z-right .new, .play .pic.z-right .new { width: 13px; opacity: 1; }
+.ready .smi:hover .pic.z-bottom .old, .play .pic.z-bottom .old { bottom: 14px; }
+.ready .smi:hover .pic.z-bottom .new, .play .pic.z-bottom .new { height: 8px; opacity: 1; }
+.ready .smi:hover .pic.z-center .tabs b + b, .play .pic.z-center .tabs b + b { transform: none; }
+.ready .smi:hover .pic.z-center .new, .play .pic.z-center .new { transform: none; opacity: 1; }
+.marker.on .pic.z-right .old { right: 18px; }
+.marker.on .pic.z-left .old { left: 18px; }
+.marker.on :is(.pic.z-right, .pic.z-left) .new { width: 13px; opacity: 1; }
+.marker.on .pic.z-bottom .old { bottom: 14px; }
+.marker.on .pic.z-top .old { top: 14px; }
+.marker.on :is(.pic.z-bottom, .pic.z-top) .new { height: 8px; opacity: 1; }
+.marker.on .pic.z-center .tabs b + b { transform: none; }
+.marker.on .pic.z-center .new { transform: none; opacity: 1; }
 
 /* ---------- the find bar: over a Card's top right corner; its buttons fan out below it ---------- */
 ::highlight(find) { background-color: var(--yap-find-match); color: var(--yap-text); }
