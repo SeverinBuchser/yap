@@ -45,7 +45,7 @@ The Folders a yap window works in: the Search, ⌘P and the History cover them, 
 _Avoid_: Project, repo (for the Workspace itself)
 
 **Workspace file**:
-A file that lists a Workspace's Folders and holds its settings: yap's own (`.yap-workspace`), or one from Cursor or VS Code (`.code-workspace`). A Workspace doesn't need one.
+A file that lists a Workspace's Folders and holds its settings: yap's own (`.yap-workspace`), or one from Cursor or VS Code (`.code-workspace`). A Workspace with one Folder doesn't need one; a Workspace with several does.
 _Avoid_: project file, config, settings file (that's where yap's Settings are)
 
 **Settings**:
@@ -91,12 +91,24 @@ One thing shown in the window: a Terminal, a Viewer, the History, a Search, the 
 _Avoid_: Pane, panel, tab (a tab is how a Card shows in a Stack)
 
 **Settings Card**:
-The Card where yap's Settings are changed, built into yap rather than a Plugin: each Setting has a control, in two scopes, You (your settings file) and This Workspace (the Workspace file, when the window has one). It's the only thing that writes those files, and it drops their comments.
+The Card where yap's Settings are changed, built into yap rather than a Plugin: each Setting has a control, in two scopes, You (your settings file) and This Workspace (the Workspace file, when the window has one). Only it and the File menu write those files, and they drop their comments.
 _Avoid_: Preferences window, settings page
 
 **Plugin**:
-What draws one kind of Card and responds to whoever opened it: a folder of web code that yap runs in a sandbox, and installed in yap's own folder. It can do only what yap's plugin interface allows. A command opens its Card with `yap plugin open`, giving it an input, and with `--wait` waits for its response (`docs/plugins.md`).
+What draws one kind of Card and responds to whoever opened it: a Frontend, and maybe a Backend. It is a Built-in Plugin or one you installed. A command opens its Card with `yap plugin open`, giving it an input, and with `--wait` waits for its response (`docs/plugins.md`).
 _Avoid_: extension, add-on, the Claude Code plugin (that's `claude-plugin/`, which gives Claude Code in yap its skill)
+
+**Frontend**:
+The part of a Plugin that draws its Card: web code that yap runs in a sandbox, which can do only what yap's plugin interface allows.
+_Avoid_: page, UI, view
+
+**Backend**:
+The part of a Plugin that yap runs as a program beside each of its Cards, with your rights, and that the Card's Frontend talks to in messages. A Plugin doesn't need one.
+_Avoid_: server, worker, helper, process
+
+**Built-in Plugin**:
+A Plugin that ships inside yap. It can't be uninstalled, and no installed Plugin can take its name.
+_Avoid_: core plugin, bundled plugin, default plugin
 
 **Terminal**:
 A Card showing one Session, named after what runs in its foreground (`claude`, `zsh`). There can be several; closing one ends its Session.
