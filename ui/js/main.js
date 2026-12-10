@@ -280,6 +280,9 @@ async function showRemote(request) {
     if (card && nodeOfCard(card)) { card.ended = true; closeCard(nodeOfCard(card)); }
     return;
   }
+  // A Plugin's Card is made before anything is awaited: its command may send it a message at once,
+  // and a message for a Card that isn't there yet would be lost.
+  if (request.kind === "plugin") { addTab(new PluginCard(request)); return; }
   // The Place may have joined just now: its Badge is shown right away.
   await refreshWorkspace().catch((e) => console.error("yap:", e));
   let card = null;
@@ -289,7 +292,7 @@ async function showRemote(request) {
     const terminal = newTerminal({ run: request.run });
     addTab(terminal);
     startTerminal(terminal);
-  } else if (request.kind === "plugin") addTab(new PluginCard(request));
+  }
   if (card && request.wait) addWait(card, request.wait);
 }
 
