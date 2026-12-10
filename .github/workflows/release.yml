@@ -142,3 +142,24 @@ jobs:
             gh release create "$PUSHED_TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "$PUSHED_TAG" --generate-notes "${prerelease[@]}"
             echo "tag=$PUSHED_TAG" >> "$GITHUB_OUTPUT"
           fi
+
+  # Installs the release just published with the install script, as a user would, into a throwaway HOME.
+  install:
+    name: Install the release (${{ matrix.os }})
+    needs: release
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install with install.sh
+        env:
+          YAP_VERSION: ${{ needs.release.outputs.tag }}
+        run: |
+          export HOME="$(mktemp -d)"
+          bash install.sh
+          "$HOME/.local/bin/yap" --version | tee version.txt
+          test "$(cat version.txt)" = "yap ${YAP_VERSION#v}"

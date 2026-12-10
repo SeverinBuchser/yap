@@ -31,3 +31,24 @@ jobs:
 
       - name: Test
         run: cargo test --workspace --locked
+
+      # Packages this build as a release and installs it with install.sh into a throwaway HOME, so a
+      # broken install shows before a release does.
+      - name: Install a real build
+        run: |
+          cargo build --locked -p yap
+          YAP_BINARY="$PWD/target/debug/yap" packaging/install_test.sh installs_a_real_build
+
+      # Installs fake releases into a throwaway HOME, through a `file://` copy of the Releases tree.
+      - name: Test the install script
+        run: packaging/install_test.sh
+
+  shellcheck:
+    name: Shellcheck
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      # shellcheck comes with the Ubuntu runner image.
+      - name: Shellcheck
+        run: shellcheck install.sh packaging/install_test.sh packaging/package.sh

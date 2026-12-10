@@ -10,21 +10,37 @@ yap is a macOS terminal built mainly to run Claude Code. Plugins add to it, and 
 
 ## Install
 
-On macOS (Apple Silicon or Intel), install yap by hand from [GitHub Releases](https://github.com/SeverinBuchser/yap/releases). Download the `aarch64-apple-darwin` (Apple Silicon) or `x86_64-apple-darwin` (Intel) zip and `SHA256SUMS`, and check the zip:
+On macOS (Apple Silicon or Intel):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/SeverinBuchser/yap/main/install.sh | bash
+```
+
+It installs the latest stable release from [GitHub Releases](https://github.com/SeverinBuchser/yap/releases), after checking it against the release's `SHA256SUMS`, and never asks for sudo. To install a given release, pre-releases included, name its tag: `curl -fsSL … | YAP_VERSION=v0.1.0-rc.1 bash`. Run it again to replace the install in place. Linux has no release yet.
+
+There's one binary: it is both the `yap` CLI that agents call and the yap app. The script puts it here:
+
+- `~/Applications/yap.app`, and a `~/.local/bin/yap` symlink to the binary inside it, so the CLI and the app stay one binary. The script clears the Gatekeeper quarantine flag.
+
+`~/.local/bin` must be on your `PATH`. The script prints the line to add when it isn't, and warns when another `yap` (Homebrew has a transcription tool by that name) comes first; it doesn't edit your shell's startup files. It also warns when yap is running, and never quits it: quit it yourself, so the next `yap` command starts the new one.
+
+Check the install with `yap --version`.
+
+### Installing by hand
+
+Download the asset for your Mac and `SHA256SUMS` from [GitHub Releases](https://github.com/SeverinBuchser/yap/releases). The `aarch64-apple-darwin` (Apple Silicon) and `x86_64-apple-darwin` (Intel) zips each hold `yap.app`, with the Claude Code plugin inside. Check the zip:
 
 ```sh
 shasum -a 256 -c --ignore-missing SHA256SUMS
 ```
 
-The zip holds `yap.app`, with the Claude Code plugin inside. Unzip it, move it to `~/Applications`, and link the binary inside the bundle onto your `PATH`, so the CLI and the app stay one binary:
+Install it to the same places the script does, so that self-update can replace it later. Unzip it, move it to `~/Applications`, and link the binary inside the bundle onto your `PATH`:
 
 ```sh
 mkdir -p ~/Applications ~/.local/bin
 mv yap.app ~/Applications/
 ln -sf ~/Applications/yap.app/Contents/MacOS/yap ~/.local/bin/yap
 ```
-
-`~/.local/bin` must be on your `PATH`. Check the install with `yap --version`.
 
 The app isn't signed with an Apple Developer ID or notarized, so Gatekeeper blocks a copy downloaded in a browser on first launch ("yap can't be opened" or "is damaged"). Clear the quarantine flag once:
 
@@ -88,7 +104,8 @@ crates/yap-core              Sessions, Workspaces, the shell integration and the
 crates/yap-core/shell        the shell integration scripts for zsh, bash and fish
 crates/yap                   the Tauri app and the `yap` CLI, one binary
 plugin/                      the Claude Code plugin with the yap skill, bundled with the app
-packaging/                   packages a build as a release asset
+install.sh                   installs a release
+packaging/                   packages a build as a release asset, and tests install.sh
 scripts/vendor-xterm.sh      copies xterm.js into ui/vendor
 assets/                      the icon and the script that makes its sizes
 ```
