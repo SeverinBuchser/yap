@@ -12,7 +12,8 @@ use tauri::State;
 use tauri::ipc::{Channel, Response};
 
 use yap_core::{
-    Change, Commit, CommitFile, FileAt, FileWatch, FindQuery, FoundMatch, Place, read_outside, reference_path,
+    Change, Commit, CommitFile, FileAt, FileWatch, FindQuery, FoundMatch, Place, check_outside, read_outside,
+    reference_path,
 };
 
 use crate::terminals::Sessions;
@@ -23,7 +24,8 @@ fn place(window: &Window, root: &str) -> Result<Place, String> {
     window.workspace().place(Path::new(root)).map_err(|e| e.to_string())
 }
 
-/// Whether the page names a file outside the Workspace: with no root (#24).
+/// Whether the page names a file outside the Workspace: with no root (#24). Which file it is, and
+/// whether a Card may show it, the core says (`check_outside`).
 fn outside(root: &str) -> bool {
     root.is_empty()
 }
@@ -116,7 +118,7 @@ pub(crate) fn watch_files(window: Win, changes: Channel<WatchedFile>) -> Result<
 #[tauri::command]
 pub(crate) async fn watch_file(window: Win, root: String, path: String) -> Result<(), String> {
     let full = if outside(&root) {
-        PathBuf::from(&path)
+        check_outside(Path::new(&path)).map_err(|e| e.to_string())?
     } else {
         place(&window, &root)?.full_path(&path).map_err(|e| e.to_string())?
     };
@@ -131,8 +133,14 @@ pub(crate) async fn watch_file(window: Win, root: String, path: String) -> Resul
 /// Workspace since. A file that isn't watched is left alone.
 #[tauri::command]
 pub(crate) fn unwatch_file(window: Win, root: String, path: String) {
+    let full = if outside(&root) {
+        // As `watch_file` watched it; a file that's gone can't be resolved, and is named as it was.
+        check_outside(Path::new(&path)).unwrap_or_else(|_| PathBuf::from(&path))
+    } else {
+        PathBuf::from(root).join(path)
+    };
     if let Some(watch) = window.watched.watch.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        watch.unwatch(&PathBuf::from(root).join(path));
+        watch.unwatch(&full);
     }
 }
 

@@ -294,8 +294,8 @@ fn a_window_without_a_workspace_has_no_folders_and_starts_terminals_in_home() {
 fn a_window_without_a_workspace_isnt_remembered_and_isnt_the_one_to_reopen() {
     let (home, a, user_home) = (Folder::new(), workspace(), Folder::new());
     let before = windows(&home);
-    before.open(a.path()).unwrap();
     let empty = before.open_empty(user_home.path());
+    before.open(a.path()).unwrap();
     before.quit();
     before.closed(empty.id);
     let closed_first = windows(&home);
@@ -352,6 +352,27 @@ fn two_opens_of_one_workspace_at_once_make_one_window() {
 }
 
 #[test]
+fn two_files_shown_with_no_window_at_once_share_one_window_without_a_workspace() {
+    let (home, user_home) = (Folder::new(), Folder::new());
+    let windows = windows(&home);
+    let barrier = std::sync::Barrier::new(2);
+
+    let opened: Vec<_> = std::thread::scope(|scope| {
+        let both = [(); 2].map(|()| {
+            scope.spawn(|| {
+                barrier.wait();
+                windows.open_empty(user_home.path())
+            })
+        });
+        both.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+
+    assert_eq!(windows.ids().len(), 1);
+    assert_eq!(opened[0].id, opened[1].id);
+    assert_eq!(opened.iter().filter(|o| o.created).count(), 1);
+}
+
+#[test]
 fn the_front_window_is_the_one_used_last() {
     let (home, (a, b)) = (Folder::new(), (workspace(), workspace()));
     let windows = windows(&home);
@@ -365,3 +386,57 @@ fn the_front_window_is_the_one_used_last() {
     assert_eq!(windows.front(), Some(in_a));
 }
 
+#[test]
+fn a_workspace_opened_over_the_window_without_one_takes_that_window_in_place() {
+    let (home, app, user_home) = (Folder::new(), workspace(), Folder::new());
+    let windows = windows(&home);
+    let empty = windows.open_empty(user_home.path());
+
+    let opened = windows.open_replacing_empty(app.path()).unwrap();
+
+    assert_eq!(opened.id, empty.id);
+    assert!(opened.replaced && !opened.created);
+    assert_eq!(windows.ids(), vec![empty.id]);
+    assert_eq!(identity(&windows, empty.id), app.path().canonicalize().unwrap());
+}
+
+#[test]
+fn a_workspace_opened_over_a_window_with_one_gets_a_window_of_its_own() {
+    let (home, (a, b)) = (Folder::new(), (workspace(), workspace()));
+    let windows = windows(&home);
+    let in_a = windows.open(a.path()).unwrap().id;
+
+    let opened = windows.open_replacing_empty(b.path()).unwrap();
+
+    assert!(opened.created && !opened.replaced);
+    assert_ne!(opened.id, in_a);
+    assert_eq!(windows.ids().len(), 2);
+}
+
+#[test]
+fn a_workspace_that_is_open_comes_forward_instead_of_taking_the_window_without_one() {
+    let (home, app, user_home) = (Folder::new(), workspace(), Folder::new());
+    let windows = windows(&home);
+    let empty = windows.open_empty(user_home.path());
+    let in_app = windows.open(app.path()).unwrap().id;
+    windows.used(empty.id);
+
+    let again = windows.open_replacing_empty(app.path()).unwrap();
+
+    assert_eq!((again.id, again.created, again.replaced), (in_app, false, false));
+    assert!(windows.get(empty.id).unwrap().is_empty());
+}
+
+#[test]
+fn a_replaced_window_is_remembered_as_the_new_workspace() {
+    let (home, app, user_home) = (Folder::new(), workspace(), Folder::new());
+    let before = windows(&home);
+    before.open_empty(user_home.path());
+    before.open_replacing_empty(app.path()).unwrap();
+    before.quit();
+
+    let restored = windows(&home).restore(None);
+
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].open.identity(), app.path().canonicalize().unwrap());
+}

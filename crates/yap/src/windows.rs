@@ -274,28 +274,46 @@ pub(crate) fn focus(app: &AppHandle, id: WindowId) {
     let _ = window.set_focus();
 }
 
-/// Opens `path`, a folder or a Workspace file, in its window: the one that has it open, else a new one.
-/// With `replacing`, a window without a Workspace (#24) that becomes the new Workspace's window: it
-/// closes once that one is open.
-pub(crate) fn open_path(app: &AppHandle, path: &Path, replacing: Option<WindowId>) {
-    match app.state::<Arc<Windows>>().open(path) {
-        Ok(opened) if opened.created => {
-            // Best effort: the window not opening is said, and nothing else depends on it.
-            let made = create(app, opened.id).inspect_err(|e| app.state::<Arc<Remote>>().notice_front(e.clone()));
-            if let (Ok(()), Some(empty)) = (made, replacing) {
-                close(app, empty);
-            }
-        }
+/// Opens `path`, a folder or a Workspace file, in its window: the one that has it open, else the window
+/// used last when that has no Workspace (#24), which keeps its Cards, else a new one.
+pub(crate) fn open_path(app: &AppHandle, path: &Path) {
+    let remote = app.state::<Arc<Remote>>();
+    // Best effort: the window not opening is said, and nothing else depends on it.
+    match app.state::<Arc<Windows>>().open_replacing_empty(path) {
+        Ok(opened) if opened.created => drop(create(app, opened.id).inspect_err(|e| remote.notice_front(e.clone()))),
+        Ok(opened) if opened.replaced => drop(adopt(app, opened.id).inspect_err(|e| remote.notice_front(e.clone()))),
         Ok(opened) => focus(app, opened.id),
-        Err(e) => app.state::<Arc<Remote>>().notice_front(e.to_string()),
+        Err(e) => remote.notice_front(e.to_string()),
     }
 }
 
-/// Closes window `id`'s webview, which ends its Terminals. Best effort: it stays open.
-fn close(app: &AppHandle, id: WindowId) {
-    if let Some(window) = app.get_webview_window(&label(id)) {
-        let _ = window.close();
-    }
+/// Window `id` had no Workspace and `Windows` gave it one: the same webview goes on, with the Cards in
+/// it (a Viewer of a file outside the Workspace is as good as before, a Terminal keeps its Session),
+/// and its Layout, place and zoom are now the Workspace's to save. The page reads the Workspace again.
+fn adopt(app: &AppHandle, id: WindowId) -> Result<(), String> {
+    let open = app.state::<Arc<Windows>>().get(id).ok_or("the window is already closed")?;
+    let registry = app.state::<Arc<Registry>>();
+    let before = registry.get(id).ok_or("the window is already closed")?;
+    let saved = before.saver.snapshot();
+    // What it would write for the empty window is nothing, but it must not write for the Workspace.
+    before.saver.close();
+    let window = Arc::new(Window {
+        id,
+        open: Arc::clone(&open),
+        launch: Arc::clone(&before.launch),
+        zoom: Mutex::new(saved.zoom),
+        layout: saved.layout.clone(),
+        saver: Saver::new(registry.store.clone(), saved),
+        watched: Arc::clone(&before.watched),
+        finds: Arc::clone(&before.finds),
+    });
+    registry.windows.lock().unwrap_or_else(|e| e.into_inner()).insert(id, window);
+    let remote = Arc::clone(&app.state::<Arc<Remote>>());
+    apply_native_theme(app, id);
+    crate::app::apply_zoom(app, id);
+    crate::app::follow(&open, app, &remote, id);
+    remote.workspace_changed(id);
+    Ok(())
 }
 
 /// Shows the system's dialog for a folder or a Workspace file (⌘O), and opens what you pick. In a
@@ -303,18 +321,16 @@ fn close(app: &AppHandle, id: WindowId) {
 /// a thread of its own, so the window stays alive behind it.
 pub(crate) fn open_dialog(app: &AppHandle) {
     let app = app.clone();
-    let front = app.state::<Arc<Windows>>().ids().first().copied();
-    let empty = front.filter(|id| app.state::<Arc<Windows>>().get(*id).is_some_and(|open| open.is_empty()));
     std::thread::spawn(move || {
         let dialog = rfd::FileDialog::new().set_title("Open a folder or Workspace file");
-        // Only macOS's dialog picks a folder or a file; elsewhere it's a folder, and a Workspace
-        // file opens with `yap <file>`.
+        // Only macOS's dialog picks a folder or a file: rfd's GTK and portal dialogs pick one or the
+        // other, never either. Elsewhere it's a folder, and a Workspace file opens with `yap <file>`.
         #[cfg(target_os = "macos")]
         let picked = dialog.add_filter("Workspace file", &["yap-workspace", "code-workspace"]).pick_file_or_folder();
         #[cfg(not(target_os = "macos"))]
         let picked = dialog.pick_folder();
         if let Some(path) = picked {
-            open_path(&app, &path, empty);
+            open_path(&app, &path);
         }
     });
 }

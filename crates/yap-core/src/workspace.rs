@@ -245,7 +245,8 @@ impl Workspace {
         };
         let places = self.places();
         candidates.into_iter().find_map(|candidate| {
-            let full = candidate.canonicalize().ok().filter(|full| full.is_file())?;
+            // The check `yap open` makes, so a link is offered only for a file a Card can show.
+            let full = check_outside(&candidate).ok()?;
             match places.holding(&full) {
                 Some(member) => {
                     let root = member.place.root();
@@ -259,9 +260,14 @@ impl Workspace {
     /// Where the file at `full`, an absolute path, is: in the Workspace, else outside it, when a Card
     /// can show it (#24).
     pub fn file_at(&self, full: &Path) -> Result<FileAt, OutsideError> {
+        if !full.is_absolute() {
+            return Err(OutsideError::NotAbsolute(full.to_path_buf()));
+        }
         match self.path_of(full) {
             Ok((place, path)) => Ok(FileAt::Inside { place, path }),
-            Err(_) => check_outside(full).map(FileAt::Outside),
+            // Only "not in the Workspace" makes it an outside file; anything else is what's wrong.
+            Err(PlaceError::Outside(_)) => check_outside(full).map(FileAt::Outside),
+            Err(e) => Err(e.into()),
         }
     }
 

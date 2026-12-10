@@ -152,3 +152,47 @@ fn a_path_printed_in_a_terminal_that_names_an_outside_file_is_located_with_no_ro
     );
     assert_eq!(folder, None);
 }
+
+/// Takes away every right to the file at `path`; nothing is done when the tests run as root, which
+/// reads anything.
+fn unreadable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    std::fs::File::open(path).is_err()
+}
+
+#[test]
+fn a_path_printed_in_a_terminal_that_names_a_file_yap_cant_read_is_not_located() {
+    let repo = Folder::repo(&[("src/lib.rs", "x")]);
+    let elsewhere = Folder::new();
+    elsewhere.write("secret.log", "x");
+    repo.write("src/locked.rs", "x");
+    let workspace = Workspace::of_folder(repo.path()).unwrap();
+    if !(unreadable(&elsewhere.path().join("secret.log")) && unreadable(&repo.path().join("src/locked.rs"))) {
+        return;
+    }
+
+    let outside = workspace.locate(elsewhere.path().join("secret.log").to_str().unwrap(), repo.path());
+    let inside = workspace.locate("src/locked.rs", repo.path());
+
+    assert_eq!((outside, inside), (None, None));
+}
+
+#[test]
+fn a_path_that_is_not_absolute_is_refused_as_an_outside_file() {
+    let result = check_outside(Path::new("notes.md"));
+    let read = read_outside(Path::new("notes.md"));
+
+    assert!(matches!(result, Err(OutsideError::NotAbsolute(_))), "{result:?}");
+    assert!(matches!(read, Err(OutsideError::NotAbsolute(_))), "{read:?}");
+}
+
+#[test]
+fn a_relative_path_is_not_looked_up_in_the_workspace_either() {
+    let repo = Folder::repo(&[("src/lib.rs", "x")]);
+    let workspace = Workspace::of_folder(repo.path()).unwrap();
+
+    let result = workspace.file_at(Path::new("src/lib.rs"));
+
+    assert!(matches!(result, Err(OutsideError::NotAbsolute(_))), "{result:?}");
+}

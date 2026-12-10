@@ -339,7 +339,9 @@ fn open(request: OpenRequest, app: &dyn App, waits: &Waits) -> Answer {
         Err(RouteError::NoWindow) => match app.home() {
             Some(home) => {
                 let opened = app.windows().open_empty(&home);
-                app.open_window(opened.id);
+                if opened.created {
+                    app.open_window(opened.id);
+                }
                 Routed { id: opened.id, open: opened.open }
             }
             None => return (409, "can't tell which folder to open: HOME isn't set".to_owned()),

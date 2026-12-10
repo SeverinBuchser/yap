@@ -297,6 +297,11 @@ impl Saver {
         Self { store, state: Mutex::new(SaverState { now: saved, closed: false }), written: Mutex::default() }
     }
 
+    /// What's kept of the window now: its Layout as the page last drew it, its place and its zoom.
+    pub fn snapshot(&self) -> Saved {
+        self.state().now.clone()
+    }
+
     /// The Layout is now `layout`, as the page drew it.
     pub fn set_layout(&self, layout: Node) -> Result<(), SavedError> {
         if let Some(problem) = layout.problem() {

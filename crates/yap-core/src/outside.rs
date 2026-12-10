@@ -9,6 +9,9 @@ use crate::place::MAX_FILE;
 /// Why a file outside the Workspace can't be shown.
 #[derive(Debug, thiserror::Error)]
 pub enum OutsideError {
+    /// The path isn't absolute: a Card names a file outside the Workspace by its full path.
+    #[error("{} isn't an absolute path", .0.display())]
+    NotAbsolute(PathBuf),
     /// A folder is a Workspace, not a file.
     #[error("{path} is a folder: open it as the Workspace with `yap {path}`", path = .0.display())]
     Folder(PathBuf),
@@ -21,6 +24,9 @@ pub enum OutsideError {
     /// It's a file, and yap isn't allowed to read it.
     #[error("can't read {}: {message}", path.display())]
     Read { path: PathBuf, message: String },
+    /// The Workspace can't say where the file is.
+    #[error(transparent)]
+    Place(#[from] crate::place::PlaceError),
     /// A file that was shown isn't there any more.
     #[error("this file is gone: {} isn't there any more", .0.display())]
     Gone(PathBuf),
@@ -29,9 +35,12 @@ pub enum OutsideError {
     TooLarge { path: PathBuf, size: u64 },
 }
 
-/// The file at `path`, with every link resolved, if a Card can show it: a file yap can read.
+/// The file at the absolute `path`, with every link resolved, if a Card can show it: a file yap can read.
 /// Whether it's in the Workspace is for the Workspace to say.
 pub fn check_outside(path: &Path) -> Result<PathBuf, OutsideError> {
+    if !path.is_absolute() {
+        return Err(OutsideError::NotAbsolute(path.to_path_buf()));
+    }
     let resolved = path.canonicalize().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => OutsideError::Missing(path.to_path_buf()),
         _ => OutsideError::Read { path: path.to_path_buf(), message: e.to_string() },

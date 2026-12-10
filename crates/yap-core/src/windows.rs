@@ -25,6 +25,9 @@ pub struct Opened {
     pub open: Arc<OpenWorkspace>,
     /// Whether the window is new: the app has to make it. Otherwise it was open already.
     pub created: bool,
+    /// Whether the window was open without a Workspace and now has this one, as `open_replacing_empty`
+    /// does: the app keeps the window and what's in it, and gives it the Workspace.
+    pub replaced: bool,
 }
 
 /// The window a command acts on.
@@ -74,6 +77,16 @@ impl Windows {
     /// The window that has `path` (a folder or a Workspace file) open, brought to the front, else a
     /// new one.
     pub fn open(&self, path: &Path) -> Result<Opened, OpenError> {
+        self.open_as(path, false)
+    }
+
+    /// As `open`, but a Workspace that isn't open yet takes the place of the window used last when
+    /// that has no Workspace (#24): the same window, with its Cards, now holds the Workspace.
+    pub fn open_replacing_empty(&self, path: &Path) -> Result<Opened, OpenError> {
+        self.open_as(path, true)
+    }
+
+    fn open_as(&self, path: &Path, replacing_empty: bool) -> Result<Opened, OpenError> {
         // One open at a time, so two opens of one Workspace can't each find it closed and make a
         // window apiece. `state` stays free while a Workspace is read.
         let _opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
@@ -81,30 +94,42 @@ impl Windows {
         for (id, open) in windows {
             if open.is(path)? {
                 self.used(id);
-                return Ok(Opened { id, open, created: false });
+                return Ok(Opened { id, open, created: false, replaced: false });
             }
         }
         let open = OpenWorkspace::open(path, self.settings_file.clone())?;
-        let id = {
+        let opened = {
             let mut state = self.state();
-            let id = WindowId(state.next);
-            state.next += 1;
-            state.windows.insert(0, (id, Arc::clone(&open)));
-            id
+            match state.windows.first_mut().filter(|(_, front)| replacing_empty && front.is_empty()) {
+                Some((id, front)) => {
+                    *front = Arc::clone(&open);
+                    Opened { id: *id, open, created: false, replaced: true }
+                }
+                None => {
+                    let id = WindowId(state.next);
+                    state.next += 1;
+                    state.windows.insert(0, (id, Arc::clone(&open)));
+                    Opened { id, open, created: true, replaced: false }
+                }
+            }
         };
         self.remember();
-        Ok(Opened { id, open, created: true })
+        Ok(opened)
     }
 
-    /// A new window without a Workspace, to show a file when no window is open (#24). Its Terminals
-    /// start in `home`. It isn't remembered: it doesn't come back.
+    /// The window to show a file in when no window is open (#24): a new one without a Workspace. Its
+    /// Terminals start in `home`. It isn't remembered: it doesn't come back. If a window is open by
+    /// now (another command made one first), it's that one.
     pub fn open_empty(&self, home: &Path) -> Opened {
         let open = OpenWorkspace::without_folders(home, self.settings_file.clone());
         let mut state = self.state();
+        if let Some((id, open)) = state.windows.first() {
+            return Opened { id: *id, open: Arc::clone(open), created: false, replaced: false };
+        }
         let id = WindowId(state.next);
         state.next += 1;
         state.windows.insert(0, (id, Arc::clone(&open)));
-        Opened { id, open, created: true }
+        Opened { id, open, created: true, replaced: false }
     }
 
     /// The windows that were open when yap quit, as it starts from the Dock or Finder, else the
