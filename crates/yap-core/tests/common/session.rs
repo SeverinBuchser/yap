@@ -131,6 +131,9 @@ impl Home {
             .env("HOME", self.path().to_string_lossy())
             .env("PATH", path)
             .env("ZDOTDIR", self.path().to_string_lossy())
+            // Ubuntu's /etc/zsh/zshrc runs compinit, which stops to ask about insecure folders when
+            // the completions folder is writable by others, as /usr/local is on GitHub's runners.
+            .env("skip_global_compinit", "1")
     }
 }
 
