@@ -1,7 +1,7 @@
 //! Seam A: the example Plugins of the guide to writing Plugins (`docs/plugins/examples`), in-process,
 //! so the examples a Plugin's author copies keep working: each installs, and the `scripts` Backend
 //! lists the Workspace's npm scripts and runs one in a new Terminal. That Backend runs with `node`,
-//! which the CI runners' images carry.
+//! which CI sets up from `.nvmrc`.
 
 mod common;
 

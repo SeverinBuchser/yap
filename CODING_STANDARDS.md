@@ -77,11 +77,12 @@ Read [`GLOSSARY.md`](GLOSSARY.md) and the ADRs in [`docs/adr/`](docs/adr/) first
 
 ## Enforced by tooling
 
-CI (`.github/workflows/ci.yml`) runs these on macOS (`macos-15`) and on Linux (`ubuntu-24.04`, with WebKitGTK's headers, zsh, bash, fish and git), and any warning fails the build:
+CI (`.github/workflows/ci.yml`) runs these on macOS (`macos-15`) and on Linux (`ubuntu-24.04`, with WebKitGTK's headers, zsh, bash, fish and git), both with Node from `.nvmrc`, and any warning fails the build:
 
 - `cargo fmt --all --check`, with `rustfmt.toml` (`max_width = 120`).
 - `cargo clippy --workspace --all-targets --locked -- -D warnings`, with the lints in `[workspace.lints]` in `Cargo.toml`.
 - `clippy::unwrap_used` in the production crates (`yap-core`, `yap`), set at each crate root.
-- `cargo test --workspace --locked`.
+- `cargo test --workspace --locked`, which runs the example Plugins' Backend with `node`.
+- `npm run check:plugins`, which type-checks the example Plugins in `docs/plugins/examples` against `docs/plugins/yap.d.ts`.
 
 Run all of them before you push.

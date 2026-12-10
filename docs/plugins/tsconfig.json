@@ -1,0 +1,12 @@
+{
+  // Type-checks the example Plugins' Frontends against yap.d.ts: `npm run check:plugins`.
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "lib": ["es2022", "dom"],
+    "target": "es2022",
+    "types": []
+  },
+  "files": ["yap.d.ts", "examples/pick/plugin.js", "examples/scripts/plugin.js"]
+}

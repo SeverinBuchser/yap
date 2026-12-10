@@ -199,12 +199,13 @@ A Claude Code started in yap learns the `yap` commands from yap's skill (`/yap:y
 
 ## Development
 
-Requires Node 24 (see `.nvmrc`) for the Tauri CLI, and Rust (`rust-toolchain.toml` pins the version; rustup installs it automatically). On Linux, install Tauri's [system dependencies](https://tauri.app/start/prerequisites/#linux) first (`libwebkit2gtk-4.1-dev` and `librsvg2-dev` on Ubuntu), and zsh, bash, fish and git, which the tests run.
+Requires Node 24 (see `.nvmrc`) for the Tauri CLI and the tests, and Rust (`rust-toolchain.toml` pins the version; rustup installs it automatically). On Linux, install Tauri's [system dependencies](https://tauri.app/start/prerequisites/#linux) first (`libwebkit2gtk-4.1-dev` and `librsvg2-dev` on Ubuntu), and zsh, bash, fish and git, which the tests run.
 
 ```sh
 npm install
 npm run dev     # run the app, reloading on change
 npm test        # cargo test --workspace --locked
+npm run check:plugins   # type-check the example Plugins against docs/plugins/yap.d.ts
 npm run build   # builds target/release/bundle/macos/yap.app
 npm run build -- --no-bundle   # Linux: target/release/yap
 npm run link    # puts the dev build on PATH as ~/.local/bin/yap

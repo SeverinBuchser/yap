@@ -29,6 +29,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev zsh bash fish git
 
+      # Node runs the example Plugin's Backend in the tests, and TypeScript checks the example Plugins.
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install Node packages
+        run: npm ci
+
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
 
@@ -42,6 +51,9 @@ jobs:
 
       - name: Test
         run: cargo test --workspace --locked
+
+      - name: Type-check the example Plugins
+        run: npm run check:plugins
 
       # Packages this build as a release and installs it with install.sh into a throwaway HOME, so a
       # broken install shows before a release does.

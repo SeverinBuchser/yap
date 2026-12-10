@@ -133,7 +133,7 @@ Installing a Plugin with a Backend shows its command and asks first, because it 
   ```
 
 - **Bundle.** yap runs only `plugin.js` and the HTML of `index.html`. A `<script>` in `index.html` doesn't run, and the page can't load files, so `import` and `<link rel="stylesheet">` don't work. Build a Plugin written with a framework or in TypeScript into one classic script, for example with `esbuild src/main.ts --bundle --format=iife --outfile=plugin.js`. Inline images and fonts as `data:` URLs. A Backend may use the rest of its folder, which installing copies whole.
-- **Type-check.** Point your editor at [`yap.d.ts`](plugins/yap.d.ts), with `/// <reference path="yap.d.ts" />` at the top of `plugin.js` or in a `jsconfig.json`, for completion and checks on every `yap` call.
+- **Type-check.** Point your editor at [`yap.d.ts`](plugins/yap.d.ts), with `/// <reference path="yap.d.ts" />` at the top of `plugin.js` or in a `jsconfig.json`, for completion and checks on every `yap` call. Annotate a top bar built up in steps as `/** @type {Yap.HeadItem[]} */`, as `examples/pick` does, so each item's `kind` keeps its literal type. yap's CI checks both examples this way (`npm run check:plugins`, with `docs/plugins/tsconfig.json`).
 
 ## Built-in Plugins
 

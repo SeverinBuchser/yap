@@ -7,6 +7,7 @@
     "dev": "tauri dev",
     "build": "tauri build",
     "test": "cargo test --workspace --locked",
+    "check:plugins": "tsc -p docs/plugins",
     "vendor": "scripts/vendor-xterm.sh",
     "link": "cargo build -p yap && mkdir -p ~/.local/bin && ln -sf \"$PWD/target/debug/yap\" ~/.local/bin/yap"
   },
@@ -16,7 +17,8 @@
     "@xterm/addon-search": "0.16.0",
     "@xterm/addon-unicode11": "0.9.0",
     "@xterm/addon-webgl": "0.19.0",
-    "@xterm/xterm": "6.0.0"
+    "@xterm/xterm": "6.0.0",
+    "typescript": "5.9.3"
   },
   "license": "MIT",
   "engines": {
