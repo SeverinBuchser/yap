@@ -37,6 +37,10 @@ impl App for FakeApp {
         None
     }
 
+    fn home(&self) -> Option<PathBuf> {
+        None
+    }
+
     fn open_window(&self, _window: WindowId) {}
 
     fn show(&self, _window: WindowId, card: Show, wait: Option<Wait>) {
@@ -172,15 +176,14 @@ fn open_shows_a_file_named_from_the_working_directory_and_prints_nothing() {
 }
 
 #[test]
-fn open_fails_with_a_message_for_a_file_outside_the_workspace() {
+fn open_shows_a_file_outside_the_workspace_by_its_full_path() {
     let running = start();
     let elsewhere = Repo::new();
 
     let output = yap(running.port, &elsewhere.0, &["open", "src/auth.rs"]).output().unwrap();
 
-    assert_eq!(output.status.code(), Some(1));
-    assert!(stderr(&output).contains("outside the Workspace"), "{}", stderr(&output));
-    assert!(running.shown().is_empty());
+    assert_eq!((output.status.code(), stdout(&output).as_str()), (Some(0), ""), "{}", stderr(&output));
+    assert_eq!(running.shown(), vec![(Show::Outside { path: elsewhere.0.join("src/auth.rs") }, None)]);
 }
 
 #[test]
@@ -303,9 +306,9 @@ fn what_cant_be_shown_doesnt_start_yap() {
     let outside = elsewhere.0.join("src/auth.rs");
 
     for (args, why) in [
-        (&["open", outside.to_str().unwrap()][..], "outside the Workspace"),
-        (&["open", "src"], "open it as the Workspace with `yap "),
+        (&["open", "src"][..], "open it as the Workspace with `yap "),
         (&["open", "missing.rs"], "there's no file"),
+        (&["open", "/dev/null"], "device"),
         (&["history", outside.to_str().unwrap()], "outside the Workspace"),
         (&["bad.yap-workspace"], "isn't valid JSON"),
         (&["gone.yap-workspace"], "there's nothing at"),

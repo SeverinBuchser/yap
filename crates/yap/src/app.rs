@@ -268,6 +268,10 @@ fn keep_saving(app: AppHandle) {
 }
 
 fn save(app: &AppHandle, window: &windows::Window) -> Result<(), String> {
+    // A window without a Workspace isn't saved or restored (#24).
+    if window.open.is_empty() {
+        return Ok(());
+    }
     let sessions = app.state::<Arc<Sessions>>();
     let terminal = |id| sessions.get(id).ok().map(|session| session.restore_point());
     window.saver.save(&window.open.identity(), terminal).map_err(|e| e.to_string())
@@ -409,6 +413,10 @@ fn default_text_app() -> Option<String> {
 pub(crate) struct WorkspaceInfo {
     /// The Workspace root.
     root: String,
+    /// Your home folder, which a file outside the Workspace is named from.
+    home: Option<String>,
+    /// Whether the window has no Workspace (#24).
+    empty: bool,
     name: String,
     /// The Agent a Prompt starts at a shell's prompt.
     agent: String,
@@ -460,6 +468,8 @@ pub(crate) async fn window_workspace(window: Win) -> Result<WorkspaceInfo, Strin
     let scopes = places.scopes().into_iter();
     Ok(WorkspaceInfo {
         root: text(workspace.root()),
+        home: std::env::var("HOME").ok().filter(|home| !home.is_empty()),
+        empty: window.open.is_empty(),
         name: window.open.name(),
         agent: settings.default_agent,
         font: FontInfo { family: settings.font_family, size: settings.font_size },

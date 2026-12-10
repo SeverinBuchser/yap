@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
+use crate::outside::{OutsideError, check_outside};
 use crate::place::{Change, Place, PlaceError, git, path_in, split_nul};
 
 /// How long yap trusts which Places a Workspace has before it looks again: Worktrees and
@@ -114,6 +115,15 @@ impl Places {
     }
 }
 
+/// Where a file is, seen from a Workspace (#24).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileAt {
+    /// In a Place of the Workspace, at `path` in it.
+    Inside { place: Place, path: String },
+    /// Anywhere else: the file's absolute path, links resolved.
+    Outside(PathBuf),
+}
+
 /// The Folders a window works in (ADR 0004).
 pub struct Workspace {
     folders: Vec<Folder>,
@@ -137,6 +147,13 @@ impl Workspace {
         let first = folders.first().ok_or(PlaceError::NoFolders)?;
         let root = Place::at(&first.path)?.root().to_path_buf();
         Ok(Self { folders, root, ignore: Gitignore::empty(), places: Mutex::default() })
+    }
+
+    /// The Workspace of a window opened only to show a file (#24): no Folders, so nothing to
+    /// search, and no History. New Terminals start in `home`.
+    pub fn without_folders(home: &Path) -> Self {
+        let root = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+        Self { folders: Vec::new(), root, ignore: Gitignore::empty(), places: Mutex::default() }
     }
 
     /// The Workspace with the files that `patterns` match (as in `.gitignore`, inside each Place)
@@ -211,8 +228,9 @@ impl Workspace {
     }
 
     /// The Place and path of `printed`, a path a Program printed while in `from`, if it names a
-    /// file in the Workspace: relative to `from` or to a Folder, absolute, or starting with `~/`.
-    /// `None` for anything else (a folder, a file outside the Workspace, or no file at all).
+    /// file: relative to `from` or to a Folder, absolute, or starting with `~/`. A file outside the
+    /// Workspace is named with an empty root and its absolute path (#24). `None` for anything
+    /// else (a folder, or no file at all).
     pub fn locate(&self, printed: &str, from: &Path) -> Option<(PathBuf, String)> {
         let printed = printed.strip_prefix("./").unwrap_or(printed);
         let candidates: Vec<PathBuf> = if let Some(home_relative) = printed.strip_prefix("~/") {
@@ -228,9 +246,23 @@ impl Workspace {
         let places = self.places();
         candidates.into_iter().find_map(|candidate| {
             let full = candidate.canonicalize().ok().filter(|full| full.is_file())?;
-            let root = places.holding(&full)?.place.root();
-            Some((root.to_path_buf(), inside(&full, root)?))
+            match places.holding(&full) {
+                Some(member) => {
+                    let root = member.place.root();
+                    Some((root.to_path_buf(), inside(&full, root)?))
+                }
+                None => Some((PathBuf::new(), full.to_string_lossy().into_owned())),
+            }
         })
+    }
+
+    /// Where the file at `full`, an absolute path, is: in the Workspace, else outside it, when a Card
+    /// can show it (#24).
+    pub fn file_at(&self, full: &Path) -> Result<FileAt, OutsideError> {
+        match self.path_of(full) {
+            Ok((place, path)) => Ok(FileAt::Inside { place, path }),
+            Err(_) => check_outside(full).map(FileAt::Outside),
+        }
     }
 
     /// The Place holding `full`, an absolute path, and its path inside it (empty for the Place's

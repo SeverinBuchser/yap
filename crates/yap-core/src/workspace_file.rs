@@ -32,6 +32,9 @@ pub enum WorkspaceFileError {
     /// The name doesn't say which kind of Workspace file it is.
     #[error("can't save {}: a Workspace file's name ends in .{YAP} or .{CODE}", .0.display())]
     Extension(PathBuf),
+    /// The window only shows files (#24).
+    #[error("this window has no Workspace to save: open one with `yap <folder>`")]
+    NoWorkspace,
     /// There's a file already.
     #[error("{} exists already: overwrite it with --force", .0.display())]
     Exists(PathBuf),

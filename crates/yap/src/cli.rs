@@ -29,7 +29,7 @@ const USAGE: &str = "usage: yap                      start yap in this folder
        yap save <file> [--force]
                                 save the Workspace as a Workspace file; --force overwrites one
        yap open <path> [--wait [--message <text>]]
-                                show a file of the Workspace as a Viewer
+                                show any file as a Viewer, in the Workspace or not
        yap history [<path>] [--commit <sha>] [--wait [--message <text>]]
                                 show the History, narrowed to a file, with a commit selected
        yap terminal [--run <command>]
@@ -228,8 +228,8 @@ fn connect(port: u16, request: &Request, here: &Path) -> Result<TcpStream, Strin
     if let Ok(stream) = TcpStream::connect(addr) {
         return Ok(stream);
     }
-    let workspace = workspace_for(request, here)?;
-    launch(&workspace).map_err(|e| format!("can't start the yap app: {e}"))?;
+    let start = start_for(request, here)?;
+    launch(&start).map_err(|e| format!("can't start the yap app: {e}"))?;
     let deadline = Instant::now() + LAUNCH_TIMEOUT;
     while Instant::now() < deadline {
         std::thread::sleep(LAUNCH_POLL);
@@ -240,40 +240,54 @@ fn connect(port: u16, request: &Request, here: &Path) -> Result<TcpStream, Strin
     Err(format!("the yap app didn't start listening on port {port}"))
 }
 
-/// What the app opens when it's started for `request`, run in `here`: what `yap <path>` names, else
-/// `here`. Checked first, so yap doesn't start only to refuse.
-fn workspace_for(request: &Request, here: &Path) -> Result<PathBuf, String> {
+/// How the app starts for `request`, run in `here`.
+enum Start {
+    /// With the Workspace `yap <path>` names, or `here`.
+    Workspace(PathBuf),
+    /// As the Dock does: every window that was open comes back. `yap open` then shows its file by the
+    /// rules for a running yap (#24).
+    Windows,
+}
+
+/// How the app starts for `request`, run in `here`: what `yap <path>` names, else `here`; for `yap open`,
+/// as the Dock does. Checked first, so yap doesn't start only to refuse.
+fn start_for(request: &Request, here: &Path) -> Result<Start, String> {
     let there = |path: &PathBuf| server::absolute(path, here);
     let in_here = || Workspace::of_folder(here).map_err(|e| e.to_string());
     match request {
         Request::Workspace { path } => {
             OpenWorkspace::check(&there(path)).map_err(|e| e.to_string())?;
-            return Ok(there(path));
+            return Ok(Start::Workspace(there(path)));
         }
         Request::Save { .. } => return Err("yap isn't running, so there's no Workspace to save".to_owned()),
-        Request::Open { path, .. } => drop(server::check_open(&there(path), &in_here()?)?),
+        Request::Open { path, .. } => {
+            server::check_file(&there(path))?;
+            return Ok(Start::Windows);
+        }
         Request::History { path, commit, .. } => {
             let path = path.as_ref().map(there);
             server::check_history(path.as_deref(), commit.as_deref(), Some(here), &in_here()?)?;
         }
         Request::Terminal { .. } => {}
     }
-    Ok(here.to_path_buf())
+    Ok(Start::Workspace(here.to_path_buf()))
 }
 
-/// Starts the app this binary belongs to with `workspace`: its macOS bundle through `open`, else the
+/// Starts the app this binary belongs to as `start` says: its macOS bundle through `open`, else the
 /// binary itself.
-fn launch(workspace: &Path) -> std::io::Result<()> {
+fn launch(start: &Start) -> std::io::Result<()> {
     // Resolves a symlink such as `~/.local/bin/yap`.
     let exe = std::fs::canonicalize(std::env::current_exe()?)?;
-    let workspace = workspace.as_os_str();
+    let args: Vec<&std::ffi::OsStr> = match start {
+        Start::Workspace(workspace) => vec![crate::WORKSPACE_FLAG.as_ref(), workspace.as_os_str()],
+        Start::Windows => vec![crate::LAST_FLAG.as_ref()],
+    };
     match exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")) {
         Some(bundle) if cfg!(target_os = "macos") => {
-            Command::new("open").arg(bundle).arg("--args").arg(crate::WORKSPACE_FLAG).arg(workspace).status().map(drop)
+            Command::new("open").arg(bundle).arg("--args").args(args).status().map(drop)
         }
         _ => Command::new(exe)
-            .arg(crate::WORKSPACE_FLAG)
-            .arg(workspace)
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

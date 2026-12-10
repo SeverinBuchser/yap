@@ -15,4 +15,6 @@ A file outside the Workspace is named by its path, with `~` for your home folder
 - yap refuses only what isn't a readable file: a folder (`yap <folder>` opens it as a Workspace), a device, socket or pipe, or a file it can't read.
 - An outside file's Viewer is watched while it's open, and saved with the Layout, as a Workspace file's is.
 - `yap history <outside file>` fails: the History reads only the Workspace's repositories.
-- A window can have no Workspace (#20 said every window has one). Opening a Workspace with ⌘O in it makes it that Workspace's window.
+- A window can have no Workspace (#20 said every window has one). Opening a Workspace with ⌘O in it makes it that Workspace's window: the new window takes its place, and the Cards it had close with it.
+- `yap open` with yap not running starts it as the Dock does, with every window that was open, and then shows the file by the same rules.
+- A file saved with the Layout that's gone when the Layout comes back shows a Card saying so.

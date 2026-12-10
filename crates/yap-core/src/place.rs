@@ -7,7 +7,7 @@ use std::process::Command;
 
 /// The largest file yap reads: bigger ones are logs or build output, not something to read beside
 /// the Session, and the page would have to hold all of it.
-const MAX_FILE: u64 = 8 * 1024 * 1024;
+pub(crate) const MAX_FILE: u64 = 8 * 1024 * 1024;
 
 /// How many files a Place outside git lists at most, so one opened on a huge folder (the home
 /// folder, say) still answers quickly.

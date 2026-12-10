@@ -238,3 +238,94 @@ fn restoring_with_nothing_remembered_and_no_home_opens_nothing() {
     assert!(windows(&home).restore(None).is_empty());
     assert!(windows(&home).reopen(Some(Path::new("/definitely/not/here"))).is_none());
 }
+
+#[test]
+fn a_file_no_window_holds_goes_to_the_window_used_last() {
+    let (home, (a, b)) = (Folder::new(), (workspace(), workspace()));
+    let windows = windows(&home);
+    let in_a = windows.open(a.path()).unwrap().id;
+    let in_b = windows.open(b.path()).unwrap().id;
+    let elsewhere = Folder::new();
+    elsewhere.write("notes.md", "x");
+    let file = elsewhere.path().join("notes.md");
+
+    let first = windows.route_file(None, &file).unwrap().id;
+    windows.used(in_a);
+    let second = windows.route_file(None, &file).unwrap().id;
+
+    assert_eq!((first, second), (in_b, in_a));
+}
+
+#[test]
+fn a_file_a_window_holds_goes_there_before_the_window_used_last() {
+    let (home, (a, b)) = (Folder::new(), (workspace(), workspace()));
+    let windows = windows(&home);
+    let in_a = windows.open(a.path()).unwrap().id;
+    windows.open(b.path()).unwrap();
+
+    let routed = windows.route_file(None, &a.path().join("src/lib.rs")).unwrap();
+
+    assert_eq!(routed.id, in_a);
+}
+
+#[test]
+fn a_file_with_no_window_open_has_no_window_to_go_to() {
+    let home = Folder::new();
+
+    let result = windows(&home).route_file(None, Path::new("/tmp/x"));
+
+    assert!(matches!(result, Err(RouteError::NoWindow)), "{:?}", result.err());
+}
+
+#[test]
+fn a_window_without_a_workspace_has_no_folders_and_starts_terminals_in_home() {
+    let (home, user_home) = (Folder::new(), Folder::new());
+    let windows = windows(&home);
+
+    let opened = windows.open_empty(user_home.path());
+
+    assert!(opened.created);
+    assert!(opened.open.is_empty());
+    assert_eq!(opened.open.workspace().root(), user_home.path());
+    assert!(windows.route(None, None).is_ok());
+}
+
+#[test]
+fn a_window_without_a_workspace_isnt_remembered_and_isnt_the_one_to_reopen() {
+    let (home, a, user_home) = (Folder::new(), workspace(), Folder::new());
+    let before = windows(&home);
+    before.open(a.path()).unwrap();
+    let empty = before.open_empty(user_home.path());
+    before.quit();
+    before.closed(empty.id);
+    let closed_first = windows(&home);
+
+    let restored = closed_first.restore(None);
+
+    assert_eq!(restored.len(), 1);
+    assert_eq!(identity(&closed_first, restored[0].id), a.path().canonicalize().unwrap());
+}
+
+#[test]
+fn closing_a_window_without_a_workspace_leaves_the_workspace_closed_last() {
+    let (home, a, user_home) = (Folder::new(), workspace(), Folder::new());
+    let before = windows(&home);
+    let in_a = before.open(a.path()).unwrap().id;
+    before.closed(in_a);
+    let empty = before.open_empty(user_home.path());
+    before.closed(empty.id);
+
+    let reopened = windows(&home).reopen(None).unwrap();
+
+    assert_eq!(reopened.open.identity(), a.path().canonicalize().unwrap());
+}
+
+#[test]
+fn a_window_without_a_workspace_cant_be_saved_as_one() {
+    let (home, user_home) = (Folder::new(), Folder::new());
+    let opened = windows(&home).open_empty(user_home.path());
+
+    let result = opened.open.save(&user_home.path().join("app.yap-workspace"), false);
+
+    assert!(result.is_err());
+}

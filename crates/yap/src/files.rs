@@ -1,5 +1,6 @@
 //! The Tauri commands the page reads the Workspace's files with, for Viewers and the search, and
-//! its commits, for the History. The page names a file by the root of its Place and its path in it.
+//! its commits, for the History. The page names a file by the root of its Place and its path in it,
+//! or, for a file outside the Workspace (#24), by an empty root and its absolute path.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 use tauri::ipc::{Channel, Response};
 
-use yap_core::{Change, Commit, CommitFile, FileWatch, FindQuery, FoundMatch, Place, reference_path};
+use yap_core::{
+    Change, Commit, CommitFile, FileAt, FileWatch, FindQuery, FoundMatch, Place, read_outside, reference_path,
+};
 
 use crate::terminals::Sessions;
 use crate::windows::{Win, Window};
@@ -18,6 +21,11 @@ use crate::windows::{Win, Window};
 /// The Place at `root`, if it's in the window's Workspace.
 fn place(window: &Window, root: &str) -> Result<Place, String> {
     window.workspace().place(Path::new(root)).map_err(|e| e.to_string())
+}
+
+/// Whether the page names a file outside the Workspace: with no root (#24).
+fn outside(root: &str) -> bool {
+    root.is_empty()
 }
 
 /// A file of the Workspace, as the page sees it.
@@ -45,12 +53,18 @@ pub(crate) async fn workspace_files(window: Win) -> Result<Vec<FileInfo>, String
 /// `"deleted"`, or `null`.
 #[tauri::command]
 pub(crate) async fn file_change(window: Win, root: String, path: String) -> Result<Option<&'static str>, String> {
+    if outside(&root) {
+        return Ok(None);
+    }
     Ok(place(&window, &root)?.change(&path).map_err(|e| e.to_string())?.map(change_name))
 }
 
 /// The bytes of the file at `path` in the Place at `root`, as raw bytes.
 #[tauri::command]
 pub(crate) async fn read_file(window: Win, root: String, path: String) -> Result<Response, String> {
+    if outside(&root) {
+        return Ok(Response::new(read_outside(Path::new(&path)).map_err(|e| e.to_string())?));
+    }
     Ok(Response::new(place(&window, &root)?.read(&path).map_err(|e| e.to_string())?))
 }
 
@@ -58,6 +72,9 @@ pub(crate) async fn read_file(window: Win, root: String, path: String) -> Result
 /// which the page shows as every line added.
 #[tauri::command]
 pub(crate) async fn read_original(window: Win, root: String, path: String) -> Result<Response, String> {
+    if outside(&root) {
+        return Ok(Response::new(Vec::new()));
+    }
     let original = place(&window, &root)?.original(&path).map_err(|e| e.to_string())?;
     Ok(Response::new(original.unwrap_or_default()))
 }
@@ -98,7 +115,11 @@ pub(crate) fn watch_files(window: Win, changes: Channel<WatchedFile>) -> Result<
 /// `unwatch_file`.
 #[tauri::command]
 pub(crate) async fn watch_file(window: Win, root: String, path: String) -> Result<(), String> {
-    let full = place(&window, &root)?.full_path(&path).map_err(|e| e.to_string())?;
+    let full = if outside(&root) {
+        PathBuf::from(&path)
+    } else {
+        place(&window, &root)?.full_path(&path).map_err(|e| e.to_string())?
+    };
     let watched = &window.watched;
     let watch = watched.watch.lock().unwrap_or_else(|e| e.into_inner());
     watch.as_ref().ok_or("call watch_files first")?.watch(&full).map_err(|e| e.to_string())?;
@@ -115,13 +136,17 @@ pub(crate) fn unwatch_file(window: Win, root: String, path: String) {
     }
 }
 
-/// The file at `path`, seen from the Place at `root`: the root of the Place it belongs to, which may
-/// be another one, and its path in it. A link in a file may lead anywhere in the Workspace.
+/// The file at `path`, seen from the Place at `root` (or from nowhere, for a file outside the
+/// Workspace, whose `path` is absolute): the root of the Place it belongs to, which may be another
+/// one, and its path in it, or an empty root and its absolute path when it's outside the Workspace.
+/// A link in a file may lead anywhere.
 #[tauri::command]
 pub(crate) async fn resolve_file(window: Win, root: String, path: String) -> Result<(PathBuf, String), String> {
-    let from = place(&window, &root)?;
-    let (place, path) = window.workspace().path_of(&from.root().join(path)).map_err(|e| e.to_string())?;
-    Ok((place.root().to_path_buf(), path))
+    let from = if outside(&root) { PathBuf::new() } else { place(&window, &root)?.root().to_path_buf() };
+    match window.workspace().file_at(&from.join(path)).map_err(|e| e.to_string())? {
+        FileAt::Inside { place, path } => Ok((place.root().to_path_buf(), path)),
+        FileAt::Outside(path) => Ok((PathBuf::new(), path.to_string_lossy().into_owned())),
+    }
 }
 
 /// The path of each of `files` as an Agent can open it: the Agent in Session `session`, or, with

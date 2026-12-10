@@ -10,12 +10,13 @@ use std::sync::Arc;
 use serde::Deserialize;
 use tiny_http::{Method, Request, Response};
 
+use crate::outside::check_outside;
 use crate::place::PlaceError;
 use crate::reply::Waits;
 use crate::session::ReplyWait;
 use crate::update::Version;
-use crate::windows::{Routed, WindowId, Windows};
-use crate::workspace::Workspace;
+use crate::windows::{RouteError, Routed, WindowId, Windows};
+use crate::workspace::{FileAt, Workspace};
 
 /// The port the app listens on and the CLI connects to, unless `YAP_PORT` says otherwise.
 pub const PORT: u16 = 4787;
@@ -28,6 +29,8 @@ const MAX_BODY: u64 = 1_000_000;
 pub enum Show {
     /// A file, by its Place's root and its path inside it, as a Viewer.
     File { root: PathBuf, path: String },
+    /// A file outside the Workspace (#24), by its absolute path, links resolved, as a Viewer.
+    Outside { path: PathBuf },
     /// The History of the Place at `root`, narrowed to a file and with a commit (its full hash)
     /// selected, when given.
     History { root: PathBuf, path: Option<String>, commit: Option<String> },
@@ -52,6 +55,9 @@ pub trait App: Send + Sync {
     fn windows(&self) -> &Windows;
     /// The window Terminal `terminal` is in, or `None` when there's no such Terminal.
     fn terminal_window(&self, terminal: u32) -> Option<WindowId>;
+    /// Where a window without a Workspace starts its Terminals: your home folder; `None` when the app
+    /// can't tell.
+    fn home(&self) -> Option<PathBuf>;
     /// Makes the window `window`, which `windows` just opened.
     fn open_window(&self, window: WindowId);
     /// Shows `card` in `window`, as a tab on the Card used last; with `wait`, an Agent waits on it.
@@ -246,15 +252,26 @@ fn save(request: SaveRequest, app: &dyn App) -> Answer {
     }
 }
 
-/// `yap open`: a file of the Workspace as a Viewer.
+/// `yap open`: any readable file as a Viewer (#24). The window is that of the Terminal it runs in,
+/// else the one whose Workspace holds it, else the one used last; with no window open, a new one
+/// without a Workspace.
 fn open(request: OpenRequest, app: &dyn App, waits: &Waits) -> Answer {
     // No window shows a file that isn't there, whichever it is routed to.
     if let Err(message) = check_file(&request.path) {
         return (409, message);
     }
-    let routed = match route(app, request.wait.terminal, Some(&request.path)) {
+    let terminal = request.wait.terminal.and_then(|t| app.terminal_window(t));
+    let routed = match app.windows().route_file(terminal, &request.path) {
         Ok(routed) => routed,
-        Err(answer) => return answer,
+        Err(RouteError::NoWindow) => match app.home() {
+            Some(home) => {
+                let opened = app.windows().open_empty(&home);
+                app.open_window(opened.id);
+                Routed { id: opened.id, open: opened.open }
+            }
+            None => return (409, "can't tell which folder to open: HOME isn't set".to_owned()),
+        },
+        Err(e) => return (409, e.to_string()),
     };
     match check_open(&request.path, &routed.open.workspace()) {
         Ok(card) => show(app, waits, routed.id, card, request.wait),
@@ -262,22 +279,18 @@ fn open(request: OpenRequest, app: &dyn App, waits: &Waits) -> Answer {
     }
 }
 
-/// Why `path` isn't a file `yap open` can show, if it isn't.
-fn check_file(path: &Path) -> Result<(), String> {
-    if path.is_dir() {
-        return Err(format!("{path} is a folder: open it as the Workspace with `yap {path}`", path = path.display()));
-    }
-    if !path.is_file() {
-        return Err(format!("there's no file at {}", path.display()));
-    }
-    Ok(())
+/// Why `path` isn't a file `yap open` can show, if it isn't: a folder, a device, a socket, a pipe, a
+/// file that isn't there or one yap can't read.
+pub fn check_file(path: &Path) -> Result<(), String> {
+    check_outside(path).map(drop).map_err(|e| e.to_string())
 }
 
 /// The Viewer that `yap open` shows for `path` in `workspace`, or why it shows none.
 pub fn check_open(path: &Path, workspace: &Workspace) -> Result<Show, String> {
-    check_file(path)?;
-    let (place, path) = workspace.path_of(path).map_err(|e| refusal(&e, workspace))?;
-    Ok(Show::File { root: place.root().to_path_buf(), path })
+    match workspace.file_at(path).map_err(|e| e.to_string())? {
+        FileAt::Inside { place, path } => Ok(Show::File { root: place.root().to_path_buf(), path }),
+        FileAt::Outside(path) => Ok(Show::Outside { path }),
+    }
 }
 
 /// `yap history`: the History of a checkout in the Workspace, narrowed to a file and with a commit

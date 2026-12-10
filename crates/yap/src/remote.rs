@@ -154,6 +154,10 @@ impl App for Remote {
         self.sessions.window(terminal)
     }
 
+    fn home(&self) -> Option<std::path::PathBuf> {
+        std::env::var_os("HOME").map(std::path::PathBuf::from)
+    }
+
     fn open_window(&self, window: WindowId) {
         // Best effort: it is said in the window used last, and the CLI has nothing to add.
         let _ = windows::create(&self.app, window).inspect_err(|e| self.notice_front(e.clone()));
@@ -165,6 +169,10 @@ impl App for Remote {
             window,
             match card {
                 Show::File { root, path } => Request::File { root: root.to_string_lossy().into_owned(), path, wait },
+                // No root names a file outside the Workspace (#24).
+                Show::Outside { path } => {
+                    Request::File { root: String::new(), path: path.to_string_lossy().into_owned(), wait }
+                }
                 Show::History { root, path, commit } => {
                     Request::History { root: root.to_string_lossy().into_owned(), path, commit, wait }
                 }

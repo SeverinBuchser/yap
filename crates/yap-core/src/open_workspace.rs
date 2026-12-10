@@ -44,6 +44,8 @@ pub struct OpenWorkspace {
     listener: Mutex<Option<Listener>>,
     /// Reports edits to the two files; `None` where the OS gives no way to watch files.
     watch: Option<FileWatch>,
+    /// Opened only to show a file (#24): there are no Folders, and nothing to save or remember.
+    empty: bool,
 }
 
 struct State {
@@ -70,7 +72,22 @@ impl OpenWorkspace {
     /// Opens `path`: a folder, widened to its git repository, or a Workspace file. Your Settings
     /// come from `settings_file`.
     pub fn open(path: &Path, settings_file: Option<PathBuf>) -> Result<Arc<Self>, OpenError> {
-        let read = read(path)?;
+        Ok(Self::start(read(path)?, settings_file, false))
+    }
+
+    /// What a window shows when it's opened only to show a file (#24), as VS Code's empty window: no
+    /// Folders, so no search and no History, and new Terminals start in `home`. Your Settings apply.
+    pub fn without_folders(home: &Path, settings_file: Option<PathBuf>) -> Arc<Self> {
+        let read = Read {
+            workspace: Workspace::without_folders(home),
+            contents: Contents::default(),
+            file: None,
+            notices: Vec::new(),
+        };
+        Self::start(read, settings_file, true)
+    }
+
+    fn start(read: Read, settings_file: Option<PathBuf>, empty: bool) -> Arc<Self> {
         let state = State {
             workspace: Arc::new(read.workspace),
             contents: read.contents,
@@ -85,6 +102,7 @@ impl OpenWorkspace {
             settings_file,
             listener: Mutex::default(),
             watch: start_watch(changes),
+            empty,
         });
         if let Some(file) = &open.settings_file {
             open.watch(file);
@@ -101,12 +119,17 @@ impl OpenWorkspace {
                 open.reload();
             }
         });
-        Ok(open)
+        open
     }
 
     /// Whether `path` would open: what `yap <path>` checks before it starts yap.
     pub fn check(path: &Path) -> Result<(), OpenError> {
         read(path).map(drop)
+    }
+
+    /// Whether the window has no Workspace: it only shows files (#24).
+    pub fn is_empty(&self) -> bool {
+        self.empty
     }
 
     /// The Workspace.
@@ -134,6 +157,9 @@ impl OpenWorkspace {
 
     /// Whether opening `path` would open this Workspace.
     pub fn is(&self, path: &Path) -> Result<bool, OpenError> {
+        if self.empty {
+            return Ok(false);
+        }
         // Its Workspace file may not open any more, with the last good version of it in the window.
         if self.file().is_some_and(|file| path.canonicalize().is_ok_and(|path| path == file)) {
             return Ok(true);
@@ -161,6 +187,9 @@ impl OpenWorkspace {
     /// Saves the Workspace as the Workspace file `to`, an absolute path, which the window then
     /// belongs to. Over a file that exists only with `force`.
     pub fn save(&self, to: &Path, force: bool) -> Result<(), WorkspaceFileError> {
+        if self.empty {
+            return Err(WorkspaceFileError::NoWorkspace);
+        }
         let error = |message: String| WorkspaceFileError::Save { path: to.to_path_buf(), message };
         // The folder's links are resolved, so paths relative to it lead where they should.
         let folder = to.parent().map(Path::canonicalize).transpose().map_err(|e| error(e.to_string()))?;

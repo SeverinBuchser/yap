@@ -91,6 +91,17 @@ impl Windows {
         Ok(Opened { id, open, created: true })
     }
 
+    /// A new window without a Workspace, to show a file when no window is open (#24). Its Terminals
+    /// start in `home`. It isn't remembered: it doesn't come back.
+    pub fn open_empty(&self, home: &Path) -> Opened {
+        let open = OpenWorkspace::without_folders(home, self.settings_file.clone());
+        let mut state = self.state();
+        let id = WindowId(state.next);
+        state.next += 1;
+        state.windows.insert(0, (id, Arc::clone(&open)));
+        Opened { id, open, created: true }
+    }
+
     /// The windows that were open when yap quit, as it starts from the Dock or Finder, else the
     /// Workspace whose window closed last, else `home`. A Workspace that no longer opens is left
     /// out, and says why on stderr.
@@ -146,6 +157,9 @@ impl Windows {
             return;
         }
         self.remember();
+        if open.is_empty() {
+            return;
+        }
         // Best effort: it only means the Dock reopens another Workspace.
         let _ = self.store.set_closed_last(&open.identity()).inspect_err(|e| eprintln!("yap: {e}"));
     }
@@ -178,9 +192,21 @@ impl Windows {
             .ok_or_else(|| RouteError::NoneHolds(path.to_path_buf()))
     }
 
-    /// Remembers which windows are open, most recently used first.
+    /// The window a command that shows a file acts on (#24): as `route`, but a file no window's
+    /// Workspace holds goes to the window used last. With no window open it fails with
+    /// `RouteError::NoWindow`: the app then makes one without a Workspace.
+    pub fn route_file(&self, terminal: Option<WindowId>, path: &Path) -> Result<Routed, RouteError> {
+        match self.route(terminal, Some(path)) {
+            Err(RouteError::NoneHolds(_)) => self.route(None, None),
+            routed => routed,
+        }
+    }
+
+    /// Remembers which windows are open, most recently used first. A window without a Workspace
+    /// has nothing to come back as.
     fn remember(&self) {
-        let identities: Vec<_> = self.state().windows.iter().map(|(_, open)| open.identity()).collect();
+        let identities: Vec<_> =
+            self.state().windows.iter().filter(|(_, open)| !open.is_empty()).map(|(_, open)| open.identity()).collect();
         // Best effort: without it the next start opens the Workspace closed last.
         let _ = self.store.set_windows(&identities).inspect_err(|e| eprintln!("yap: {e}"));
     }

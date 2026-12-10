@@ -82,14 +82,16 @@ When you open a Workspace again, yap restores its Layout and its window. Each Te
 
 Each Workspace has a window of its own, with its own Layout and zoom, and a Workspace is open in one window at most. `yap <folder>` or `yap <file>.yap-workspace` opens a new window, or brings forward the one that has it. ⌘O (Ctrl+Shift+O on Linux) asks for a folder, or on macOS a `.yap-workspace` or `.code-workspace` file, and opens it the same way. There's no ⌘N.
 
-A command Agents run in a yap Terminal acts on that Terminal's window. Run elsewhere, `yap open` and `yap history` act on the window whose Workspace holds their path (the one used last if several do), and `yap terminal` on the window used last. With no window open, `yap history` and `yap terminal` fail: open one with `yap <folder>`.
+A command Agents run in a yap Terminal acts on that Terminal's window. Run elsewhere, `yap open` and `yap history` act on the window whose Workspace holds their path (the one used last if several do), and `yap terminal` on the window used last; a file no Workspace holds opens in the window used last.
+
+`yap open` takes any readable file, not only the Workspace's: a log, a plan in `/tmp`, a note in `~`. Such a file is named by its full path (with `~` for your home folder) and has no Badge. Peek and the paths in a Terminal open them too, and they're watched, saved with the Layout and restored. The Workspace bounds only what yap searches: the Search, ⌘P, Find in the Workspace, the History and Changes; `yap history` of an outside file fails. With no window open, `yap open` opens a window without a Workspace to show the file, with Viewers and Terminals in your home folder, which isn't saved; ⌘O in it opens a Workspace in its place. If yap isn't running, `yap open` starts it, bringing back every window that was open. `yap history` and `yap terminal` with no window open fail: open one with `yap <folder>`.
 
 On macOS, closing the last window leaves yap running until ⌘Q, and clicking its Dock icon then reopens the Workspace whose window closed last, else your home folder. On Linux, closing the last window quits yap. Starting yap from the Dock, Finder or a launcher brings back every window that was open when it quit, each with its Layout and Terminals; a command such as `yap <folder>` opens just that Workspace.
 
 Agents drive yap with the `yap` command, which `yap help` lists:
 
 ```sh
-yap open src/auth.rs                                  # show a file
+yap open src/auth.rs                                  # show a file (any file on disk: /tmp/plan.md, ~/notes.md)
 yap history --commit 3f2a9c1                          # the History, with a commit selected
 yap open src/auth.rs --wait --message 'Like this?'    # show it, and print your Reply as JSON
 yap terminal --run 'npm run dev'                      # a new Terminal running a command

@@ -99,7 +99,7 @@ A Card showing one Session, named after what runs in its foreground (`claude`, `
 _Avoid_: Shell (that's one Program a Terminal can run), console
 
 **Viewer**:
-A Card showing one file of a Workspace, with its modes (the rendered view, the source, and its Change), its own back and forward history, and a prompt bar that sends Prompts to the Target.
+A Card showing one file, in a Workspace or not, with its modes (the rendered view, the source, and its Change), its own back and forward history, and a prompt bar that sends Prompts to the Target.
 _Avoid_: Editor (Viewers don't save), preview
 
 **Search**:

@@ -114,10 +114,13 @@ impl<'de, R: Runtime> CommandArg<'de, R> for Win {
 pub(crate) fn create(app: &AppHandle, id: WindowId) -> Result<(), String> {
     let open = app.state::<Arc<Windows>>().get(id).ok_or("the window is already closed")?;
     let registry = app.state::<Arc<Registry>>();
-    let (saved, unreadable) = match registry.store.load(&open.identity()) {
-        Ok(saved) => (saved.unwrap_or_default(), None),
-        Err(e) => (Saved::default(), Some(e.to_string())),
-    };
+    // A window without a Workspace has nothing saved (#24).
+    let (saved, unreadable) =
+        match Some(&open).filter(|open| !open.is_empty()).map(|o| registry.store.load(&o.identity())) {
+            None | Some(Ok(None)) => (Saved::default(), None),
+            Some(Ok(Some(saved))) => (saved, None),
+            Some(Err(e)) => (Saved::default(), Some(e.to_string())),
+        };
     let frame = saved.frame;
     let window = Arc::new(Window {
         id,
@@ -219,21 +222,36 @@ pub(crate) fn settings(app: &AppHandle) -> Settings {
 }
 
 /// Opens `path`, a folder or a Workspace file, in its window: the one that has it open, else a new one.
-pub(crate) fn open_path(app: &AppHandle, path: &Path) {
+/// With `replacing`, a window without a Workspace (#24) that becomes the new Workspace's window: it
+/// closes once that one is open.
+pub(crate) fn open_path(app: &AppHandle, path: &Path, replacing: Option<WindowId>) {
     match app.state::<Arc<Windows>>().open(path) {
         Ok(opened) if opened.created => {
             // Best effort: the window not opening is said, and nothing else depends on it.
-            let _ = create(app, opened.id).inspect_err(|e| app.state::<Arc<Remote>>().notice_front(e.clone()));
+            let made = create(app, opened.id).inspect_err(|e| app.state::<Arc<Remote>>().notice_front(e.clone()));
+            if let (Ok(()), Some(empty)) = (made, replacing) {
+                close(app, empty);
+            }
         }
         Ok(opened) => focus(app, opened.id),
         Err(e) => app.state::<Arc<Remote>>().notice_front(e.to_string()),
     }
 }
 
-/// Shows the system's dialog for a folder or a Workspace file (⌘O), and opens what you pick. The
-/// dialog runs on a thread of its own, so the window stays alive behind it.
+/// Closes window `id`'s webview, which ends its Terminals. Best effort: it stays open.
+fn close(app: &AppHandle, id: WindowId) {
+    if let Some(window) = app.get_webview_window(&label(id)) {
+        let _ = window.close();
+    }
+}
+
+/// Shows the system's dialog for a folder or a Workspace file (⌘O), and opens what you pick. In a
+/// window without a Workspace, the Workspace you pick opens there instead (#24). The dialog runs on
+/// a thread of its own, so the window stays alive behind it.
 pub(crate) fn open_dialog(app: &AppHandle) {
     let app = app.clone();
+    let front = app.state::<Arc<Windows>>().ids().first().copied();
+    let empty = front.filter(|id| app.state::<Arc<Windows>>().get(*id).is_some_and(|open| open.is_empty()));
     std::thread::spawn(move || {
         let dialog = rfd::FileDialog::new().set_title("Open a folder or Workspace file");
         // Only macOS's dialog picks a folder or a file; elsewhere it's a folder, and a Workspace
@@ -243,7 +261,7 @@ pub(crate) fn open_dialog(app: &AppHandle) {
         #[cfg(not(target_os = "macos"))]
         let picked = dialog.pick_folder();
         if let Some(path) = picked {
-            open_path(&app, &path);
+            open_path(&app, &path, empty);
         }
     });
 }

@@ -32,6 +32,8 @@ struct FakeApp {
     terminals: Mutex<HashMap<u32, WindowId>>,
     /// The Session standing in for Terminal 7.
     terminal: Option<Arc<Running>>,
+    /// Your home folder.
+    home: Option<std::path::PathBuf>,
 }
 
 impl App for FakeApp {
@@ -41,6 +43,10 @@ impl App for FakeApp {
 
     fn terminal_window(&self, terminal: u32) -> Option<WindowId> {
         self.terminals.lock().unwrap().get(&terminal).copied()
+    }
+
+    fn home(&self) -> Option<std::path::PathBuf> {
+        self.home.clone()
     }
 
     fn open_window(&self, window: WindowId) {
@@ -88,7 +94,8 @@ fn start_with(terminal: Option<Arc<Running>>) -> Endpoint {
     let data = Folder::new();
     let windows = Windows::new(None, Store::new(data.path().join("yap")));
     let window = windows.open(folder.path()).unwrap().id;
-    let app = Arc::new(FakeApp { windows, shown: Mutex::default(), terminals: Mutex::default(), terminal });
+    let home = Some(data.path().to_path_buf());
+    let app = Arc::new(FakeApp { windows, shown: Mutex::default(), terminals: Mutex::default(), terminal, home });
     let waits = Arc::new(Waits::new());
     let (a, w) = (Arc::clone(&app), Arc::clone(&waits));
     std::thread::spawn(move || server.serve(a, w));
@@ -189,16 +196,68 @@ fn opening_a_file_of_the_workspace_shows_it_as_a_viewer() {
 }
 
 #[test]
-fn opening_a_file_outside_the_workspace_is_refused() {
+fn opening_a_file_outside_the_workspace_shows_it_in_the_window_used_last() {
     let endpoint = start();
     let elsewhere = Folder::new();
     elsewhere.write("notes.md", "hi");
 
-    let result = endpoint.post("/open", serde_json::json!({ "path": elsewhere.path().join("notes.md") }));
+    endpoint.post("/open", serde_json::json!({ "path": elsewhere.path().join("notes.md") })).unwrap();
 
-    let Err(ClientError::Refused(message)) = result else { panic!("{result:?}") };
-    assert!(message.contains("outside the Workspace"), "{message}");
+    let expected = Show::Outside { path: elsewhere.path().join("notes.md") };
+    assert_eq!(endpoint.shown(), vec![(endpoint.window, expected, None)]);
+}
+
+#[test]
+fn opening_a_folder_a_pipe_or_a_file_that_cant_be_read_is_refused() {
+    let endpoint = start();
+
+    for path in [endpoint.folder.path(), std::path::Path::new("/dev/null"), &endpoint.folder.path().join("nope")] {
+        let result = endpoint.post("/open", serde_json::json!({ "path": path }));
+        assert!(matches!(result, Err(ClientError::Refused(_))), "{path:?}: {result:?}");
+    }
     assert!(endpoint.cards().is_empty());
+}
+
+#[test]
+fn with_no_window_open_a_file_opens_a_window_without_a_workspace_and_shows_it_there() {
+    let endpoint = start();
+    endpoint.app.windows.closed(endpoint.window);
+    let elsewhere = Folder::new();
+    elsewhere.write("notes.md", "hi");
+
+    endpoint.post("/open", serde_json::json!({ "path": elsewhere.path().join("notes.md") })).unwrap();
+
+    let shown = endpoint.shown();
+    let made = endpoint.app.shown.lock().unwrap().made.clone();
+    assert_eq!(made.len(), 1);
+    assert_eq!(shown, vec![(made[0], Show::Outside { path: elsewhere.path().join("notes.md") }, None)]);
+    assert!(endpoint.app.windows.get(made[0]).unwrap().is_empty());
+}
+
+#[test]
+fn the_window_without_a_workspace_takes_the_next_file_too() {
+    let endpoint = start();
+    endpoint.app.windows.closed(endpoint.window);
+    let elsewhere = Folder::new();
+    elsewhere.write("a.md", "a");
+    elsewhere.write("b.md", "b");
+
+    endpoint.post("/open", serde_json::json!({ "path": elsewhere.path().join("a.md") })).unwrap();
+    endpoint.post("/open", serde_json::json!({ "path": elsewhere.path().join("b.md") })).unwrap();
+
+    assert_eq!(endpoint.app.shown.lock().unwrap().made.len(), 1);
+    assert_eq!(endpoint.cards().len(), 2);
+}
+
+#[test]
+fn a_file_the_window_without_a_workspace_cant_hold_isnt_in_a_workspace() {
+    let endpoint = start();
+    endpoint.app.windows.closed(endpoint.window);
+    let repo = Folder::repo(&[("a.md", "a")]);
+
+    let result = endpoint.post("/history", serde_json::json!({ "path": repo.path().join("a.md") }));
+
+    assert!(matches!(result, Err(ClientError::Refused(_))), "{result:?}");
 }
 
 #[test]
@@ -280,16 +339,15 @@ fn a_command_in_a_terminal_acts_on_that_terminals_window() {
 }
 
 #[test]
-fn a_command_in_a_terminal_cant_open_a_file_outside_its_windows_workspace_even_when_another_has_it() {
+fn a_command_in_a_terminal_opens_any_file_in_that_terminals_window() {
     let endpoint = start();
     let (other, _) = endpoint.another_window();
     endpoint.app.terminals.lock().unwrap().insert(4, endpoint.window);
 
-    let result = endpoint.post("/open", serde_json::json!({ "path": other.path().join("lib/mod.rs"), "terminal": 4 }));
+    endpoint.post("/open", serde_json::json!({ "path": other.path().join("lib/mod.rs"), "terminal": 4 })).unwrap();
 
-    let Err(ClientError::Refused(message)) = result else { panic!("{result:?}") };
-    assert!(message.contains("outside the Workspace"), "{message}");
-    assert!(endpoint.cards().is_empty());
+    let expected = Show::Outside { path: other.path().join("lib/mod.rs") };
+    assert_eq!(endpoint.shown(), vec![(endpoint.window, expected, None)]);
 }
 
 #[test]
@@ -306,15 +364,29 @@ fn a_command_elsewhere_opens_a_file_in_the_window_whose_workspace_holds_it() {
 }
 
 #[test]
-fn a_command_elsewhere_with_a_path_no_window_holds_fails() {
+fn the_history_of_a_file_no_window_holds_fails_saying_it_is_outside_the_workspace() {
     let endpoint = start();
     let elsewhere = Folder::new();
     elsewhere.write("notes.md", "hi");
 
     let result = endpoint.post("/history", serde_json::json!({ "path": elsewhere.path().join("notes.md") }));
 
-    assert!(matches!(result, Err(ClientError::Refused(_))), "{result:?}");
+    let Err(ClientError::Refused(message)) = result else { panic!("{result:?}") };
+    assert!(message.contains("outside the Workspace"), "{message}");
     assert!(endpoint.cards().is_empty());
+}
+
+#[test]
+fn the_history_of_a_file_outside_the_terminals_workspace_fails_saying_so() {
+    let endpoint = start();
+    let (other, _) = endpoint.another_window();
+    endpoint.app.terminals.lock().unwrap().insert(4, endpoint.window);
+
+    let result =
+        endpoint.post("/history", serde_json::json!({ "path": other.path().join("lib/mod.rs"), "terminal": 4 }));
+
+    let Err(ClientError::Refused(message)) = result else { panic!("{result:?}") };
+    assert!(message.contains("outside the Workspace"), "{message}");
 }
 
 #[test]

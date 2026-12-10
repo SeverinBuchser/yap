@@ -266,16 +266,13 @@ fn a_path_printed_relative_to_a_folder_is_located_from_elsewhere() {
 }
 
 #[test]
-fn folders_missing_files_and_files_outside_the_workspace_are_not_located() {
-    let outside = Folder::new();
-    outside.write("elsewhere.md", "x\n");
+fn folders_and_missing_files_are_not_located() {
     let repo = Folder::repo(&[("docs/a.md", "a\n")]);
     let workspace = workspace(&[repo.path()]);
-    let outside_file = outside.path().join("elsewhere.md");
 
-    let located = ["docs", "missing.md", outside_file.to_str().unwrap()].map(|p| workspace.locate(p, repo.path()));
+    let located = ["docs", "missing.md"].map(|p| workspace.locate(p, repo.path()));
 
-    assert_eq!(located, [None, None, None]);
+    assert_eq!(located, [None, None]);
 }
 
 #[test]

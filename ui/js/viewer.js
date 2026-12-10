@@ -7,7 +7,7 @@ import { kindOf, icon, modesFor, defaultMode, visualView, codeView, diffView, ch
 import { addCard, closeCard, focusedViewer, nodeOfCard, touch, refresh } from "./layout.js";
 import { viewSwitch } from "./icons.js";
 import { newCardClick } from "./keys.js";
-import { W, badgeText, badgeEls } from "./workspace.js";
+import { W, badgeText, badgeEls, isOutside, fileName } from "./workspace.js";
 import { highlightRanges, scrollTo, textOf } from "./find.js";
 import { promptBar, offerReference, waitBadge, endWaits } from "./promptbar.js";
 
@@ -91,7 +91,7 @@ export class Viewer {
     return base(this.file.path) + badgeText(this.file.root);
   }
   title() {
-    return this.file.path + badgeText(this.file.root);
+    return fileName(this.file) + badgeText(this.file.root);
   }
   iconEl() {
     return icon(kindOf(this.file.path));
@@ -209,7 +209,8 @@ export class Viewer {
 
   paintHead() {
     const f = this.file, kind = kindOf(f.path), data = this.data && fileKey(f) === fileKey(this.data) ? this.data : null;
-    const crumbs = h("div", { class: "crumbs", title: f.path, html: `${dir(f.path) ? `<span class="d">${esc(dir(f.path))}/</span>` : ""}<b>${esc(base(f.path))}</b>` });
+    const named = fileName(f);
+    const crumbs = h("div", { class: "crumbs", title: named, html: `${dir(named) ? `<span class="d">${esc(dir(named))}/</span>` : ""}<b>${esc(base(named))}</b>` });
     const stats = data && changeStats(data);
     const stat = data?.change
       ? h("span", { class: "stat" }, data.change === "added" ? h("span", { class: "st-A" }, "new ") : data.change === "deleted" ? h("span", { class: "st-D" }, "deleted ") : "",
@@ -238,7 +239,7 @@ export class Viewer {
       [...this.body.querySelectorAll("h1, h2, h3, h4, h5, h6")].find((x) => x.textContent.toLowerCase().replace(/[^\w]+/g, "-").replace(/^-|-$/g, "") === id)?.scrollIntoView();
     } else if (target.path) {
       const newCard = newCardClick(e), into = newCard ? null : nodeOfCard(this);
-      resolveFile(this.file.root, target.path).then((file) => openFile(file, { into, newCard }), (err) => toast(String(err)));
+      resolveFile(this.file.root, linkPath(this.file, target.path)).then((file) => openFile(file, { into, newCard }), (err) => toast(String(err)));
     } else toast("Links to the web don't open from yap yet");
   }
 
@@ -280,12 +281,16 @@ function growFrom(el, rect) {
   });
 }
 
+/** The path a link in `file` leads to, as `resolveFile` takes it: relative to its Place, or for a
+ *  file outside the Workspace (#24), absolute. */
+const linkPath = (file, path) => (isOutside(file) ? `/${path}` : path);
+
 /** Images in rendered Markdown: read from the Workspace, since the page itself can't. */
 function loadImages(view, viewer) {
   for (const img of view.querySelectorAll("img[data-src]")) {
     const target = linkTarget(viewer.file.path, img.dataset.src);
     if (!target.path) { img.replaceWith(h("span", { class: "img-alt", title: img.dataset.src }, `[${img.alt || "picture"}]`)); continue; }
-    resolveFile(viewer.file.root, target.path).then((file) => readFile(file.root, file.path)).then((data) => {
+    resolveFile(viewer.file.root, linkPath(viewer.file, target.path)).then((file) => readFile(file.root, file.path)).then((data) => {
       const url = imageUrl(data.bytes, target.path);
       viewer.urls.push(url);
       img.src = url;
