@@ -12,6 +12,8 @@ import { FindCard } from "./findcard.js";
 import { SettingsCard } from "./settings.js";
 import { History } from "./history.js";
 import { PluginCard, pluginCard } from "./plugincard.js";
+import { mountSwitcher } from "./prototype-drop.js"; // PROTOTYPE (#29)
+mountSwitcher(); // PROTOTYPE (#29)
 import { splitButton, closeFan, fanOpen } from "./splitmenu.js";
 import { openPalette, closePalette, paletteOpen } from "./palette.js";
 import { openFind, findKey, checkFind, selectedText } from "./find.js";

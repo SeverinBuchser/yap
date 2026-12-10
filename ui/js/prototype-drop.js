@@ -4,7 +4,31 @@
 // Card in a folded Split, a drop targets the outermost folded Split.  Lives on the branch prototype/29-drop-designs only.
 
 import { h } from "./dom.js";
-import { L, find, parentOf, leaves, wouldFit } from "./layout.js";
+import { L, find, parentOf, leaves, wouldFit, protoPreview, protoSave, protoRestore, protoApply } from "./layout.js";
+
+// ---------- variants: how the end result is shared and shown, switched from a bar ----------
+//   sharing  even:   as today, a drop makes room in every Split around it (makeRoom).
+//            halves: a drop takes exactly half of its target, and nothing else changes size.
+//   preview  area:     the highlighted area under the picture (as before).
+//            outlines: an outline of where every Card will be, the dropped one highlighted.
+//            live:     the Layout really changes while the pointer is on a picture, and goes back
+//                      when it leaves.
+const V = { sharing: localStorage.getItem("proto29.sharing") || "even", preview: localStorage.getItem("proto29.preview") || "area" };
+/** Whether a drop takes half its target and leaves everything else as it is. */
+export const protoHalves = () => V.sharing === "halves";
+
+export function mountSwitcher() {
+  const btn = (key, values, title) => {
+    const b = h("button", { class: "p29-fold", title });
+    const paint = () => { b.textContent = `${key}: ${V[key]}`; };
+    b.onclick = () => { V[key] = values[(values.indexOf(V[key]) + 1) % values.length]; localStorage.setItem("proto29." + key, V[key]); paint(); };
+    paint();
+    return b;
+  };
+  document.body.append(h("div", { class: "p29-bar" },
+    btn("sharing", ["even", "halves"], "How a drop shares room"), btn("preview", ["area", "outlines", "live"], "What shows the end result")));
+}
+
 
 // ---------- shared ----------
 const nameOf = (n) => n.type === "leaf" ? n.card.label()
@@ -64,8 +88,38 @@ function paintMarkers(card) {
     markers.replaceChildren(...kids);
   }
 }
+let live = null; // the live preview: { saved, at (the picture's rect), drop }
+let outlines = null;
+const inside = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+
 /** Where a drop at `x`, `y` would put `moving`: the marker under the pointer, if any. */
 export function protoDropAt(x, y, moving) {
+  // A live preview holds while the pointer stays on its picture: the Layout under it has changed.
+  if (live && inside(live.at, x, y)) return live.drop;
+  if (live) { protoRestore(live.saved); live = null; }
+  const d = markerDrop(x, y, moving);
+  showOutlines(null);
+  if (!d) return null;
+  if (V.preview === "outlines") {
+    showOutlines(protoPreview(moving, d.target, d.zone));
+    return { ...d, hideZone: true };
+  }
+  if (V.preview === "live" && moving) {
+    const at = markers.querySelector(".p29-marker.on").getBoundingClientRect();
+    const saved = protoSave();
+    protoApply(moving, d.target, d.zone);
+    live = { saved, at, drop: { ...d, hideZone: true } };
+    return live.drop;
+  }
+  return d;
+}
+function showOutlines(list) {
+  if (!list) { outlines?.remove(); outlines = null; return; }
+  if (!outlines) { outlines = h("div", { class: "p29-outlines" }); document.body.append(outlines); }
+  outlines.replaceChildren(...list.map((o) => h("div", { class: "p29-out" + (o.moved ? " moved" : ""), style: `left:${o.rect.left}px;top:${o.rect.top}px;width:${o.rect.width}px;height:${o.rect.height}px` },
+    h("span", {}, o.label + (o.tabs ? `  · ${o.tabs} tabs` : "")))));
+}
+function markerDrop(x, y, moving) {
   const c = cardAt(x, y);
   paintMarkers(c && c.n !== moving ? c : null);
   let hitM = null;
@@ -80,8 +134,10 @@ export function protoDropAt(x, y, moving) {
   return drop(targetOf(c.n, zone), zone, moving);
 }
 
-/** The drag ended. */
+/** The drag ended: a live preview goes back first, so the drop then happens as usual. */
 export function protoDragEnd() {
+  if (live) { protoRestore(live.saved); live = null; }
+  showOutlines(null);
   markers?.remove();
   markers = null;
 }

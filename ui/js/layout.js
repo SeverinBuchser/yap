@@ -9,7 +9,7 @@
 // dot, a mark while an Agent waits on it), and `saved()` what's saved of it, or null when it doesn't come back.
 
 import { h } from "./dom.js";
-import { protoDropAt, protoDragEnd } from "./prototype-drop.js"; // PROTOTYPE (#29)
+import { protoDropAt, protoDragEnd, protoHalves } from "./prototype-drop.js"; // PROTOTYPE (#29)
 
 /** The gap between Cards, in px, as in style.css (`--gap`). */
 export const GAP = 8;
@@ -124,7 +124,7 @@ function place(m, target, zone) {
     replaceNode(target, split(type, after ? [target, m] : [m, target]));
   }
   L.root = normalize(L.root);
-  makeRoom(m);
+  if (!protoHalves()) makeRoom(m); // PROTOTYPE (#29): with halves, a drop takes half its target, nothing else moves
 }
 /** Gives the branch `m` joined a bigger share in each Split around it, one Card's worth, so room
  *  is shared by how many Cards each side holds and a new Split doesn't fold while the window has
@@ -283,6 +283,81 @@ export function wouldFit(moving, target, zone, kind = "viewer") {
 }
 const treeRoom = () => { const r = document.getElementById("tree").getBoundingClientRect(); return { w: r.width, h: r.height }; };
 
+// ---------- PROTOTYPE (#29): previewing a drop ----------
+/** Where every shown Card would be if `moving` (a node, or a new Viewer when null) dropped on side
+ *  `zone` of `target`: tried on a copy of the Layout and laid out as flexbox and the fold rules
+ *  will. Each entry: { id, label, rect, tabs (in a folded Split or Stack), moved }. */
+export function protoPreview(moving, target, zone) {
+  const real = L.root, mru = L.mru;
+  const copy = (n) => (n.type === "leaf" ? { ...n, card: { kind: n.card.kind, label: n.card.label() } } : { ...n, kids: n.kids.map(copy), sizes: [...n.sizes] });
+  L.root = copy(real);
+  try {
+    let m = moving ? find(moving.id) : leaf({ kind: "viewer", label: "new Viewer" }), t = find(target.id);
+    if (moving) {
+      const keep = t.type !== "leaf" ? leaves(t).find((l) => l.id !== m.id) : null;
+      remove(m);
+      if (!find(t.id)) t = keep ? find(keep.id) : L.root;
+    }
+    place(m, t, zone);
+    L.mru = [m.id, ...mru.filter((x) => x !== m.id)];
+    const tr = document.getElementById("tree").getBoundingClientRect(), out = [];
+    rectsAt(L.root, tr.left, tr.top, tr.width, tr.height, out);
+    return out.map((o) => ({ ...o, moved: o.id === m.id }));
+  } finally {
+    L.root = real;
+    L.mru = mru;
+  }
+}
+function rectsAt(n, x, y, w, h, out) {
+  if (n.type === "leaf") { out.push({ id: n.id, label: n.card.label, rect: { left: x, top: y, width: w, height: h }, tabs: 0 }); return; }
+  const need = n.type === "stack" ? null : splitNeed(n);
+  if (!need || w < need.w - 0.5 || h < need.h - 0.5) {
+    const a = find(activeOf(n));
+    out.push({ id: a.id, label: a.card.label, rect: { left: x, top: y + TAB_H, width: w, height: h - TAB_H }, tabs: leaves(n).length });
+    return;
+  }
+  const row = n.type === "row", total = (row ? w : h) - (n.kids.length - 1) * GAP;
+  const mins = n.kids.map((k) => stackedMin(k)[row ? "w" : "h"]), size = [], frozen = n.kids.map(() => false);
+  for (let again = true; again;) {
+    again = false;
+    const free = total - size.reduce((acc, v, i) => acc + (frozen[i] ? v : 0), 0);
+    const grow = n.sizes.reduce((acc, v, i) => acc + (frozen[i] ? 0 : v), 0);
+    n.kids.forEach((_, i) => {
+      if (frozen[i]) return;
+      const v = (free * n.sizes[i]) / grow;
+      if (v < mins[i]) { size[i] = mins[i]; frozen[i] = true; again = true; } else size[i] = v;
+    });
+  }
+  let at = row ? x : y;
+  n.kids.forEach((k, i) => {
+    if (row) rectsAt(k, at, y, size[i], h, out); else rectsAt(k, x, at, w, size[i], out);
+    at += size[i] + GAP;
+  });
+}
+/** Saves the Layout so a live preview can be undone: every node's kids and shares, and the order
+ *  of use. */
+export function protoSave() {
+  const nodes = [];
+  const walk = (n) => { if (n.type !== "leaf") { nodes.push([n, [...n.kids], [...n.sizes]]); n.kids.forEach(walk); } };
+  walk(L.root);
+  return { root: L.root, mru: [...L.mru], nodes };
+}
+export function protoRestore(saved) {
+  for (const [n, kids, sizes] of saved.nodes) { n.kids = kids; n.sizes = sizes; }
+  L.root = saved.root;
+  L.mru = saved.mru;
+  render();
+}
+/** Drops `moving` on side `zone` of `target` for real, as letting go does. */
+export function protoApply(moving, target, zone) {
+  const keep = target.type !== "leaf" ? leaves(target).find((l) => l !== moving) : null;
+  remove(moving);
+  if (!find(target.id)) target = keep || L.root;
+  place(moving, target, zone);
+  L.mru = [moving.id, ...L.mru.filter((x) => x !== moving.id)];
+  render();
+}
+
 // ---------- drawing ----------
 /** Draws the Layout, keeping every Card's element (and so the terminal) as it is. */
 export function render() {
@@ -407,7 +482,7 @@ export function startDrag(e, what, label, onDragged) {
       ghost.style.left = ev.clientX + 12 + "px";
       ghost.style.top = ev.clientY + 12 + "px";
       drop = protoDropAt(ev.clientX, ev.clientY, what.node || null); // PROTOTYPE (#29)
-      zone.style.display = drop ? "flex" : "none";
+      zone.style.display = drop && !drop.hideZone ? "flex" : "none"; // PROTOTYPE (#29)
       if (!drop) return;
       Object.assign(zone.style, { left: drop.rect.left + "px", top: drop.rect.top + "px", width: drop.rect.width + "px", height: drop.rect.height + "px" });
       zone.classList.toggle("nofit", !drop.fits);
