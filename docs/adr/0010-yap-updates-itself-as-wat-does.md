@@ -13,4 +13,5 @@ yap replaces its own install with a newer GitHub release, after checking the rel
 - `SHA256SUMS` catches a broken download, not a release replaced by someone who controls the repository: both come from the same place.
 - `checkForUpdates` is the only Setting a Workspace file can't override, since updates are for the whole app.
 - Debug builds never check or install: they don't run from an install.
+- On macOS the restart has LaunchServices open the bundle only once the old process has exited, as Sparkle does. Opening it while the old one runs (`open -n`, Tauri's restart) starts a second instance with its own Dock icon, and the icon pinned to the Dock no longer opens yap.
 - After a restart, Claude Code's Conversations resume (#11), but other Programs end, and an Agent waiting with `--wait` gets exit 1.

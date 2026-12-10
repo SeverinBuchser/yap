@@ -195,7 +195,41 @@ pub(crate) fn restart(app: &AppHandle) {
 /// Saves the windows' state, so every window comes back, and relaunches.
 fn restart_now(app: &AppHandle) {
     app::save_and_close_all(app);
+    #[cfg(target_os = "macos")]
+    if relaunch_once_gone() {
+        app.exit(0);
+        return;
+    }
     app.restart();
+}
+
+/// macOS: has LaunchServices open the bundle once this process has exited, as Sparkle does, and
+/// says whether that's arranged. Tauri's restart runs `open -n` while this process still runs:
+/// `-n` makes the new one a second instance with a Dock icon of its own, and the icon pinned to the
+/// Dock stays with the instance that quit, and no longer opens yap.
+#[cfg(target_os = "macos")]
+fn relaunch_once_gone() -> bool {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    let Some(bundle) = std::env::current_exe().and_then(std::fs::canonicalize).ok().and_then(|exe| {
+        let bundle = exe.parent()?.parent()?.parent()?.to_owned();
+        bundle.extension().is_some_and(|ext| ext == "app").then_some(bundle)
+    }) else {
+        return false;
+    };
+    // `$1` is this process, `$2` the bundle. A process group of its own, so it outlives this one.
+    let script = r#"while kill -0 "$1" 2>/dev/null; do sleep 0.1; done; exec /usr/bin/open "$2""#;
+    Command::new("/bin/sh")
+        .args(["-c", script, "yap-relaunch"])
+        .arg(std::process::id().to_string())
+        .arg(bundle)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .is_ok()
 }
 
 /// The page's Install button. What it installs is the release on offer, whatever the page says.
