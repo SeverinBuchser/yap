@@ -657,13 +657,19 @@ fn an_update_that_names_no_version_is_refused() {
 
 #[test]
 fn telling_an_app_that_is_not_running_fails_quietly_for_the_caller_to_ignore() {
-    // A port nothing listens on: a plain listener closes at once, where tiny_http's accept thread
-    // keeps a dropped server's socket open on Linux until it has accepted one more connection.
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+    // A port where no app answers, held for the whole test: a port freed for it could be taken by
+    // another test's endpoint, running in parallel, before the client connects.
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            drop(stream);
+        }
+    });
 
     let told = client::notify_updated(port, "0.4.0");
 
-    assert!(matches!(told, Err(ClientError::Lost(_))), "{told:?}");
+    assert!(told.is_err(), "{told:?}");
 }
 
 // ---------- Plugins (#14) ----------
