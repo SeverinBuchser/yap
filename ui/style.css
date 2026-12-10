@@ -503,8 +503,14 @@ body.dragging .pluginframe, body.resizing-x .pluginframe, body.resizing-y .plugi
 .p29-marker.on .pic.z-center .tabs b + b { transform: none; }
 .p29-marker.on .pic.z-center .new { transform: none; opacity: 1; }
 .p29-outlines { position: fixed; inset: 0; z-index: 3000; pointer-events: none; }
+.p29-outlines { animation: p29in .15s ease-out; transition: opacity .15s; }
+.p29-outlines.leaving { opacity: 0; }
+@keyframes p29in { from { opacity: 0; } }
+.p29-out.fresh { opacity: 0; transform: scale(.94); }
+.p29-out.fresh.in { opacity: 1; transform: none; }
+.p29-out.gone { opacity: 0; }
 .p29-outlines.fan { z-index: 55; } /* under the fan (.smenu, 60) */
-.p29-out { position: fixed; border-radius: var(--r); border: 2px dashed color-mix(in srgb, var(--yap-wash) 45%, transparent); background: color-mix(in srgb, var(--yap-background) 55%, transparent); display: grid; place-items: center; }
+.p29-out { position: fixed; border-radius: var(--r); border: 2px dashed color-mix(in srgb, var(--yap-wash) 45%, transparent); background: color-mix(in srgb, var(--yap-background) 55%, transparent); display: grid; place-items: center; transition: left .18s cubic-bezier(.2,.8,.2,1), top .18s cubic-bezier(.2,.8,.2,1), width .18s cubic-bezier(.2,.8,.2,1), height .18s cubic-bezier(.2,.8,.2,1), opacity .15s, transform .18s, border-color .15s, background-color .15s; }
 .p29-out span { font: 600 12px var(--ui); color: var(--yap-text); background: var(--yap-raised); padding: 3px 10px; border-radius: 999px; }
 .p29-out.moved { border: 2px solid var(--yap-highlight); background: color-mix(in srgb, var(--yap-highlight) 18%, transparent); }
 .p29-out.moved span { background: var(--yap-highlight); color: var(--yap-on-accent); }

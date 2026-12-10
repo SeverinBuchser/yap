@@ -75,12 +75,45 @@ export function protoDropAt(x, y, moving) {
   showOutlines(d && protoPreview(moving, d.target, d.zone));
   return d && { ...d, hideZone: true };
 }
+/** Shows `list` (from protoPreview) as outlines, or hides them when null. An outline is kept per
+ *  Card and glides to its new place when the preview changes; a new one starts where its Card is
+ *  now (or fades in, for a Card not yet open), and the layer fades out when hidden. */
 function showOutlines(list, fan = false) {
-  if (!list) { outlines?.remove(); outlines = null; return; }
-  if (!outlines) { outlines = h("div", { class: "p29-outlines" }); document.body.append(outlines); }
+  if (!list) {
+    if (!outlines || outlines.dataset.leaving) return;
+    const layer = outlines;
+    layer.dataset.leaving = "1";
+    layer.classList.add("leaving");
+    layer.leaveTimer = setTimeout(() => { layer.remove(); if (outlines === layer) outlines = null; }, 160);
+    return;
+  }
+  if (outlines?.dataset.leaving) {
+    clearTimeout(outlines.leaveTimer);
+    delete outlines.dataset.leaving;
+    outlines.classList.remove("leaving");
+  }
+  if (!outlines) { outlines = h("div", { class: "p29-outlines" }); outlines.byId = new Map(); document.body.append(outlines); }
   outlines.classList.toggle("fan", fan);
-  outlines.replaceChildren(...list.map((o) => h("div", { class: "p29-out" + (o.moved ? " moved" : ""), style: `left:${o.rect.left}px;top:${o.rect.top}px;width:${o.rect.width}px;height:${o.rect.height}px` },
-    h("span", {}, o.label + (o.tabs ? `  · ${o.tabs} tabs` : "")))));
+  const box = (r) => `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
+  const seen = new Set();
+  for (const o of list) {
+    seen.add(o.id);
+    const text = o.label + (o.tabs ? `  · ${o.tabs} tabs` : "");
+    let el = outlines.byId.get(o.id);
+    if (!el) {
+      const now = document.querySelector(`#tree .card[data-l="${o.id}"]`)?.getBoundingClientRect();
+      el = h("div", { class: "p29-out" + (now && now.width ? "" : " fresh"), style: now && now.width ? box(now) : box(o.rect) }, h("span"));
+      outlines.byId.set(o.id, el);
+      outlines.append(el);
+      el.getBoundingClientRect(); // so the move below transitions
+    }
+    el.classList.remove("gone");
+    el.classList.toggle("moved", o.moved);
+    el.firstChild.textContent = text;
+    el.style.cssText = box(o.rect);
+    if (el.classList.contains("fresh")) requestAnimationFrame(() => el.classList.add("in"));
+  }
+  for (const [id, el] of outlines.byId) if (!seen.has(id)) el.classList.add("gone");
 }
 function markerDrop(x, y, moving) {
   const c = cardAt(x, y);
