@@ -6,7 +6,7 @@ A terminal for running Claude Code, with plugins.
 
 yap is a terminal for macOS and Linux, built mainly to run Claude Code. Plugins add to it, and [wat](https://github.com/SeverinBuchser/wat) is the first: its Rounds open next to, or over, the tab whose agent asked.
 
-> Status: early. One window per Workspace, with Terminals, Viewers and the History, driven by you and by the Agents running in it. No plugins yet. See [`DESIGN.md`](DESIGN.md) for the plan.
+> Status: early. One window per Workspace, with Terminals, Viewers and the History, driven by you and by the Agents running in it, and Plugins that draw Cards of their own ([`docs/plugins.md`](docs/plugins.md)). See [`DESIGN.md`](DESIGN.md) for the plan.
 
 ## Install
 

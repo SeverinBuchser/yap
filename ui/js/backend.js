@@ -70,6 +70,15 @@ export const replyWait = (id, text, references) => invoke("reply_wait", { id, te
 /** Ends the wait `id`: its Card was closed without a Reply. */
 export const closeWait = (id) => invoke("close_wait", { id });
 
+/** A Plugin's `send(message)`, for the command waiting on its Card `id` (fails when none waits). */
+export const pluginSend = (id, message) => invoke("plugin_send", { id, message });
+
+/** A Plugin's `respond(response)`: the command waiting on its Card `id` prints it. */
+export const pluginRespond = (id, response) => invoke("plugin_respond", { id, response });
+
+/** Tells the command waiting on Plugin's Card `id` that you closed it without a response. */
+export const pluginClose = (id) => invoke("plugin_close", { id });
+
 /** Installs the release the notice at the foot of the window offers. */
 export const installUpdate = () => invoke("install_update").catch((e) => console.error("yap:", e));
 
@@ -86,7 +95,9 @@ export const notify = (title, body) => invoke("notify", { title, body }).catch((
  *  `{ kind: "workspace" }` when the Workspace or the Settings changed, `{ kind: "update", state, version,
  *  message }` as self-update moves along, `{ kind: "confirm_restart", text }` when a restart would stop work, and the Cards the CLI asks for: `{ kind: "file", root, path, wait }`,
  *  `{ kind: "history", root, path, commit, wait }` or `{ kind: "terminal", run }`, `wait` being
- *  `{ id, terminal, message }` or null. */
+ *  `{ id, terminal, message }` or null; and a Plugin's Card: `{ kind: "plugin", id, name, page, input }`, then
+ *  `{ kind: "plugin_message", id, message }` from its command and `{ kind: "plugin_close", id }` when
+ *  its command has gone. */
 export function listenRemote(onRequest) {
   const requests = new Channel();
   requests.onmessage = onRequest;

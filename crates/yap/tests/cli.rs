@@ -9,9 +9,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use yap_core::server::{App, Server, Show, Wait};
+use yap_core::server::{App, PluginCard, Server, Show, Wait};
 use yap_core::update::Version;
-use yap_core::{Reference, Reply, ReplyWait, Store, Waits, WindowId, Windows};
+use yap_core::{Plugins, Reference, Reply, ReplyWait, Store, Waits, WindowId, Windows, data_folder};
 
 const YAP: &str = env!("CARGO_BIN_EXE_yap");
 
@@ -23,8 +23,13 @@ struct FakeApp {
     shown: Mutex<Vec<(Show, Option<Wait>)>>,
     /// The Terminals the commands said they run in.
     terminals: Mutex<Vec<u32>>,
-    /// Where it keeps what the windows remember.
-    _data: Repo,
+    /// Where it keeps what the windows remember, and, as yap's data folder, its Plugins.
+    data: Repo,
+    plugins: Plugins,
+    plugin_cards: Mutex<Vec<PluginCard>>,
+    /// What commands sent to Plugins, and the Plugins' Cards the app closed.
+    plugin_messages: Mutex<Vec<(u64, serde_json::Value)>>,
+    plugin_closed: Mutex<Vec<u64>>,
 }
 
 impl App for FakeApp {
@@ -48,6 +53,22 @@ impl App for FakeApp {
     }
 
     fn focus(&self, _window: WindowId) {}
+
+    fn plugins(&self) -> &Plugins {
+        &self.plugins
+    }
+
+    fn open_plugin(&self, _window: WindowId, card: PluginCard) {
+        self.plugin_cards.lock().unwrap().push(card);
+    }
+
+    fn plugin_message(&self, id: u64, message: serde_json::Value) {
+        self.plugin_messages.lock().unwrap().push((id, message));
+    }
+
+    fn close_plugin(&self, id: u64) {
+        self.plugin_closed.lock().unwrap().push(id);
+    }
 
     fn waiting(&self, _terminal: u32, _message: &str) -> Option<ReplyWait> {
         None
@@ -95,6 +116,11 @@ impl Drop for Repo {
     }
 }
 
+/// The Plugin in the core's `tests/fixtures/echo`, which uses the whole interface.
+fn echo_plugin() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../yap-core/tests/fixtures/echo")
+}
+
 struct Running {
     port: u16,
     app: Arc<FakeApp>,
@@ -107,13 +133,41 @@ fn start() -> Running {
     let data = Repo::new();
     let windows = Windows::new(None, Store::new(data.0.join("yap")));
     windows.open(&repo.0).unwrap();
-    let app = Arc::new(FakeApp { windows, shown: Mutex::default(), terminals: Mutex::default(), _data: data });
+    // The commands find yap's data folder from the environment `yap_in` gives them.
+    let folder = data_folder(true, |key| data_env(&data.0, key)).unwrap();
+    let app = Arc::new(FakeApp {
+        windows,
+        shown: Mutex::default(),
+        terminals: Mutex::default(),
+        plugins: Plugins::in_data_folder(&folder),
+        plugin_cards: Mutex::default(),
+        plugin_messages: Mutex::default(),
+        plugin_closed: Mutex::default(),
+        data,
+    });
     let server = Server::bind(0).unwrap();
     let port = server.port();
     let waits = Arc::new(Waits::new());
     let (a, w) = (Arc::clone(&app), Arc::clone(&waits));
     std::thread::spawn(move || server.serve(a, w));
     Running { port, app, waits, repo }
+}
+
+/// What a command run with `yap_in` sees of the environment that decides yap's data folder.
+fn data_env(home: &Path, key: &str) -> Option<String> {
+    match key {
+        "HOME" => Some(home.to_string_lossy().into_owned()),
+        "XDG_STATE_HOME" => Some(home.join("state").to_string_lossy().into_owned()),
+        _ => None,
+    }
+}
+
+/// `yap` with `args`, as `yap` is, but with `home` as the home folder, so yap's data folder, where
+/// Plugins are installed, is in it.
+fn yap_in(home: &Path, port: u16, dir: &Path, args: &[&str]) -> Command {
+    let mut command = yap(port, dir, args);
+    command.env("HOME", home).env("XDG_STATE_HOME", home.join("state"));
+    command
 }
 
 /// `yap` with `args`, run in `dir`, talking to the app on `port`.
@@ -331,6 +385,15 @@ fn bad_arguments_exit_2_without_reaching_the_app() {
         &["frobnicate"],
         &["open", "src/auth.rs", "--message", "hi"],
         &["terminal", "--wait"],
+        &["plugin"],
+        &["plugin", "open"],
+        &["plugin", "open", "echo", "a", "b"],
+        &["plugin", "open", "echo", "--messages"],
+        &["plugin", "frobnicate"],
+        &["plugin", "install"],
+        &["plugin", "uninstall", "a", "b"],
+        &["plugin", "list", "x"],
+        &["open", "src/auth.rs", "--messages"],
     ] {
         let output = yap(running.port, &running.repo.0, args).output().unwrap();
         assert_eq!(output.status.code(), Some(2), "yap {args:?}: {}", stderr(&output));
@@ -344,7 +407,17 @@ fn help_lists_the_commands() {
     let output = yap(1, Path::new("/"), &["help"]).output().unwrap();
 
     assert_eq!(output.status.code(), Some(0));
-    for command in ["yap save", "yap open", "yap history", "yap terminal", "yap agent-help"] {
+    for command in [
+        "yap save",
+        "yap open",
+        "yap history",
+        "yap terminal",
+        "yap agent-help",
+        "yap plugin install",
+        "yap plugin uninstall",
+        "yap plugin list",
+        "yap plugin open",
+    ] {
         assert!(stdout(&output).contains(command), "help doesn't list {command}");
     }
 }
@@ -394,4 +467,199 @@ fn update_takes_no_arguments() {
     let output = yap(running.port, &running.repo.0, &["update", "now"]).output().unwrap();
 
     assert_eq!(output.status.code(), Some(2));
+}
+
+// ---------- Plugins (#14) ----------
+
+impl Running {
+    /// The Plugin's Card the app was asked to show, once it was.
+    fn plugin_card(&self) -> PluginCard {
+        let start = Instant::now();
+        loop {
+            if let Some(card) = self.app.plugin_cards.lock().unwrap().first() {
+                return card.clone();
+            }
+            assert!(start.elapsed() < TIMEOUT, "no Plugin's Card was shown");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// A command in `repo` as `yap_in` makes it, with the echo Plugin installed.
+    fn plugin_command(&self, args: &[&str]) -> Command {
+        yap_in(&self.app.data.0, self.port, &self.repo.0, args)
+    }
+
+    fn install_echo(&self) {
+        let output = self.plugin_command(&["plugin", "install", echo_plugin().to_str().unwrap()]).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    }
+}
+
+#[test]
+fn plugins_are_installed_listed_updated_and_uninstalled() {
+    let running = start();
+    let run = |args: &[&str]| running.plugin_command(args).output().unwrap();
+    let folder = echo_plugin();
+
+    let installed = run(&["plugin", "install", folder.to_str().unwrap()]);
+    let again = run(&["plugin", "install", folder.to_str().unwrap()]);
+    let listed = run(&["plugin", "list"]);
+    let removed = run(&["plugin", "uninstall", "echo"]);
+    let none = run(&["plugin", "list"]);
+    let unknown = run(&["plugin", "uninstall", "echo"]);
+
+    assert_eq!(stdout(&installed), "installed the Plugin echo\n");
+    assert_eq!(stdout(&again), "updated the Plugin echo\n");
+    assert_eq!(stdout(&listed), "echo\n");
+    assert_eq!(stdout(&removed), "uninstalled the Plugin echo\n");
+    assert_eq!((stdout(&none).as_str(), unknown.status.code()), ("", Some(1)));
+    assert!(stderr(&unknown).contains("no Plugin echo is installed"), "{}", stderr(&unknown));
+}
+
+#[test]
+fn a_plugin_for_another_interface_is_refused_saying_so() {
+    let running = start();
+    let newer = Repo::new();
+    std::fs::write(newer.0.join("plugin.json"), r#"{"name":"newer","interface":99}"#).unwrap();
+    std::fs::write(newer.0.join("index.html"), "<p></p>").unwrap();
+    std::fs::write(newer.0.join("plugin.js"), "1").unwrap();
+
+    let output = running.plugin_command(&["plugin", "install", newer.0.to_str().unwrap()]).output().unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("interface 99"), "{}", stderr(&output));
+    assert_eq!(stdout(&running.plugin_command(&["plugin", "list"]).output().unwrap()), "");
+}
+
+#[test]
+fn open_shows_the_plugins_card_with_the_files_json_as_input_and_prints_nothing() {
+    let running = start();
+    running.install_echo();
+    std::fs::write(running.repo.0.join("round.json"), r#"{"title":"Round 1","questions":[1,2]}"#).unwrap();
+
+    let output = running.plugin_command(&["plugin", "open", "echo", "round.json"]).output().unwrap();
+
+    assert_eq!((output.status.code(), stdout(&output)), (Some(0), String::new()), "{}", stderr(&output));
+    let card = running.plugin_card();
+    assert_eq!((card.name.as_str(), card.input), ("echo", serde_json::json!({"title":"Round 1","questions":[1,2]})));
+}
+
+#[test]
+fn open_with_wait_prints_the_plugins_response() {
+    let running = start();
+    running.install_echo();
+    let child = running.plugin_command(&["plugin", "open", "echo", "--wait"]).spawn().unwrap();
+    let card = running.plugin_card();
+
+    running.app.plugins.respond(card.id, serde_json::json!({ "answers": ["yes"] })).unwrap();
+    let output = child.wait_with_output().unwrap();
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "{\"answers\":[\"yes\"]}\n");
+}
+
+#[test]
+fn open_with_wait_prints_closed_when_you_close_the_card() {
+    let running = start();
+    running.install_echo();
+    let child = running.plugin_command(&["plugin", "open", "echo", "--wait"]).spawn().unwrap();
+    let card = running.plugin_card();
+
+    running.app.plugins.close(card.id).unwrap();
+    let output = child.wait_with_output().unwrap();
+
+    assert_eq!(output.status.code(), Some(0));
+    assert!(stdout(&output).starts_with("Closed: "), "{}", stdout(&output));
+}
+
+#[test]
+fn open_with_messages_exchanges_messages_with_the_plugin() {
+    let running = start();
+    running.install_echo();
+    let mut child = running
+        .plugin_command(&["plugin", "open", "echo", "--wait", "--messages"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let card = running.plugin_card();
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"{\"draft\":\"x\"}\nnot json\n{\"draft\":\"y\"}\n")
+        .unwrap();
+
+    let sent = |n: usize| running.app.plugin_messages.lock().unwrap().len() >= n;
+    wait_for(|| sent(2), "the messages never reached the Plugin");
+    running.app.plugins.send(card.id, serde_json::json!({ "from": "plugin" })).unwrap();
+    running.app.plugins.respond(card.id, serde_json::json!({ "done": true })).unwrap();
+    let output = child.wait_with_output().unwrap();
+
+    assert_eq!(
+        *running.app.plugin_messages.lock().unwrap(),
+        vec![(card.id, serde_json::json!({ "draft": "x" })), (card.id, serde_json::json!({ "draft": "y" }))]
+    );
+    assert_eq!(stdout(&output), "{\"message\":{\"from\":\"plugin\"}}\n{\"response\":{\"done\":true}}\n");
+}
+
+#[test]
+fn a_command_killed_while_it_waits_closes_the_plugins_card() {
+    let running = start();
+    running.install_echo();
+    let mut child = running.plugin_command(&["plugin", "open", "echo", "--wait"]).spawn().unwrap();
+    let card = running.plugin_card();
+
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    wait_for(|| *running.app.plugin_closed.lock().unwrap() == vec![card.id], "the Card stayed open");
+}
+
+#[test]
+fn a_wait_on_a_plugin_exits_1_when_yap_quits_unlike_closing_the_card() {
+    // An app that shows the Card, then quits without an ending.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0; 4096];
+        let _ = std::io::Read::read(&mut stream, &mut request);
+        let _ = std::io::Write::write_all(
+            &mut stream,
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"kind\":\"opened\",\"id\":1}\n",
+        );
+        drop(stream);
+    });
+    let running = start();
+    running.install_echo();
+
+    let output =
+        yap_in(&running.app.data.0, port, &running.repo.0, &["plugin", "open", "echo", "--wait"]).output().unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("quit"), "{}", stderr(&output));
+    assert!(!stdout(&output).starts_with("Closed"));
+}
+
+#[test]
+fn opening_a_plugin_that_isnt_installed_or_a_file_that_isnt_json_doesnt_start_yap() {
+    let running = start();
+    running.install_echo();
+    std::fs::write(running.repo.0.join("bad.json"), "{").unwrap();
+
+    for (args, why) in [
+        (&["plugin", "open", "nope"][..], "no Plugin nope is installed"),
+        (&["plugin", "open", "echo", "bad.json"], "isn't JSON"),
+        (&["plugin", "open", "echo", "gone.json"], "can't read"),
+    ] {
+        // On a port nothing listens on: it fails before starting the app.
+        let output = yap_in(&running.app.data.0, free_port(), &running.repo.0, args).output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "yap {args:?}");
+        assert!(stderr(&output).contains(why), "yap {args:?}: {}", stderr(&output));
+    }
+}
+
+/// Waits for `condition`, up to `TIMEOUT`.
+fn wait_for(condition: impl Fn() -> bool, failure: &str) {
+    let start = Instant::now();
+    while !condition() {
+        assert!(start.elapsed() < TIMEOUT, "{failure}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }

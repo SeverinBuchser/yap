@@ -3,10 +3,10 @@
 // into a Stack while its Cards don't fit. Resizing the window runs no script.
 //
 // A node is { id, type: "leaf", card } or { id, type: "row" | "col" | "stack", kids, sizes }.
-// A card is a Terminal, a Viewer, the History, a Search, the Find Card or the Settings Card:
+// A card is a Terminal, a Viewer, the History, a Search, the Find Card, the Settings Card or a Plugin's:
 // { kind, el, closable(), label(), iconEl(), title(), saved(), badges?(), dispose?() }, kind being "terminal",
-// "viewer", "history", "search", "find" or "settings"; `badges()` gives what its tab shows after the name (an Agent's
-// dot, a mark while an Agent waits on it), and `saved()` what's saved of it.
+// "viewer", "history", "search", "find", "settings" or "plugin"; `badges()` gives what its tab shows after the name (an Agent's
+// dot, a mark while an Agent waits on it), and `saved()` what's saved of it, or null when it doesn't come back.
 
 import { h } from "./dom.js";
 
@@ -43,10 +43,23 @@ export function start(saved, make) {
 }
 
 /** The Layout as it's saved: `{ type: "leaf", card, used }`, `used` counting the Cards used more
- *  recently, or `{ type, kids, sizes }`. */
-export function save(n = L.root) {
-  if (n.type === "leaf") return { type: "leaf", card: n.card.saved(), used: Math.max(0, L.mru.indexOf(n.id)) };
-  return { type: n.type, kids: n.kids.map((k) => save(k)), sizes: n.sizes };
+ *  recently, or `{ type, kids, sizes }`. A Card that isn't saved (`saved()` gives null: a Plugin's)
+ *  is left out; a Layout of nothing else is saved as a Search. */
+export function save() {
+  return saved(L.root) ?? { type: "leaf", card: { kind: "search" }, used: 0 };
+}
+function saved(n) {
+  if (n.type === "leaf") {
+    const card = n.card.saved();
+    return card && { type: "leaf", card, used: Math.max(0, L.mru.indexOf(n.id)) };
+  }
+  const kids = [], sizes = [];
+  n.kids.forEach((k, i) => {
+    const s = saved(k);
+    if (s) { kids.push(s); sizes.push(n.sizes[i]); }
+  });
+  if (kids.length < 2) return kids[0] ?? null;
+  return { type: n.type, kids, sizes };
 }
 
 export const leaves = (n) => (n.type === "leaf" ? [n] : n.kids.flatMap(leaves));
@@ -210,7 +223,8 @@ function foldCSS() {
   ${N} > .kids :is(.node, .kids, .slot) { display: contents; }
   ${N} > .kids :is(.tabs, .gutter) { display: none; }
   ${N} > .kids .card { grid-area: 1 / 1; }
-  ${N} > .kids .card:not([data-l="${activeOf(n)}"]) { visibility: hidden; }`;
+  ${N} > .kids .card:not([data-l="${activeOf(n)}"]) { visibility: hidden; }
+  ${N} > .kids .card:not([data-l="${activeOf(n)}"]) .hole { anchor-name: none !important; }`;
     if (n.type === "stack") out.push(body);
     else {
       const need = splitNeed(n);

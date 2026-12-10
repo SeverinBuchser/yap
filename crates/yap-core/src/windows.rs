@@ -169,6 +169,11 @@ impl Windows {
         self.state().quitting = true;
     }
 
+    /// Whether yap is quitting, so that a window closing isn't you closing it.
+    pub fn is_quitting(&self) -> bool {
+        self.state().quitting
+    }
+
     /// A window's Workspace has another identity, as `yap save` makes it: remembers it as that.
     pub fn changed(&self) {
         self.remember();

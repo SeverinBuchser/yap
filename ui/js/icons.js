@@ -10,6 +10,8 @@ export const TERMINAL = svg('<rect x="1.5" y="2" width="11" height="10" rx="1.5"
 export const HISTORY = svg('<circle cx="4" cy="3" r="1.6"/><circle cx="4" cy="11" r="1.6"/><circle cx="10.5" cy="4.5" r="1.6"/><path d="M4 4.6v4.8M10.5 6.1c0 2.6-6.5 1.6-6.5 3.3"/>');
 /** The Settings: two sliders. */
 export const SETTINGS = svg('<path d="M2 4h10M2 10h10"/><circle cx="5" cy="4" r="1.6" fill="var(--yap-background)"/><circle cx="9" cy="10" r="1.6" fill="var(--yap-background)"/>');
+/** A Plugin: a box. */
+export const PLUGIN = svg('<path d="M7 1.5l5 2.5v6l-5 2.5-5-2.5V4z"/><path d="M2 4l5 2.5L12 4M7 6.5v6"/>');
 /** The split button: a Card with a new one beside it. */
 export const SPLIT = svg('<rect x="1.5" y="2" width="11" height="10" rx="2"/><path d="M7 2v10"/><path d="M9.75 5.6v2.8M8.35 7h2.8"/>');
 /** A Search, at `size` px. */

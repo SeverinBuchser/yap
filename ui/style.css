@@ -476,3 +476,9 @@ body.dragging, body.dragging * { cursor: grabbing !important; user-select: none;
 .settings .pdots i.acc { margin-left: auto; border-radius: 2px; }
 .settings .tname { font-size: 12px; color: var(--yap-text); display: flex; justify-content: space-between; gap: 6px; }
 .settings .tapp { color: var(--yap-text-muted); font-size: 11px; }
+
+/* A Plugin's Card (js/plugincard.js): its page is a frame in #plugins, kept over the Card's hole by CSS anchors. */
+#plugins { position: fixed; inset: 0; z-index: 1; pointer-events: none; }
+.pluginframe { position: fixed; border: 0; background: transparent; pointer-events: auto; border-radius: 0 0 var(--r) var(--r); }
+/* While Cards are dragged or resized, the pointer stays with the page: a frame would take it. */
+body.dragging .pluginframe, body.resizing-x .pluginframe, body.resizing-y .pluginframe { pointer-events: none; }

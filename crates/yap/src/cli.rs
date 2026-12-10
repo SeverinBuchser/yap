@@ -1,5 +1,6 @@
 //! The CLI Agents (and you) drive the running app with (ADR 0005, issue #5): `yap <path>`,
-//! `yap open`, `yap history` and `yap terminal` post to its endpoint, starting the app when it isn't
+//! `yap open`, `yap history`, `yap terminal` and `yap plugin open` post to its endpoint, `yap plugin
+//! install`, `uninstall` and `list` manage the Plugins in yap's own folder (issue #14), starting the app when it isn't
 //! running (in a new window for `yap <path>` when another is open, #20), `yap update` installs the newest release (issue #17), and `yap save` saves the Workspace it has open (issue #10); with `--wait` they block until you reply and print the Reply (issue #6).
 
 use std::net::TcpStream;
@@ -9,9 +10,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 
-use yap_core::client::{self, ClientError};
+use yap_core::client::{self, ClientError, PluginEnd, PluginSignal};
 use yap_core::update::{Releases, Updater};
-use yap_core::{OpenWorkspace, Workspace, is_workspace_file, server};
+use yap_core::{CLOSED, OpenWorkspace, Plugins, Workspace, data_folder, is_workspace_file, server};
 
 /// The skill `agent-help` prints: the one yap's Claude Code plugin gives Claude inside yap (ADR 0006).
 const AGENT_HELP: &str = include_str!("../../../claude-plugin/skills/yap/SKILL.md");
@@ -34,13 +35,25 @@ const USAGE: &str = "usage: yap                      start yap in this folder
                                 show the History, narrowed to a file, with a commit selected
        yap terminal [--run <command>]
                                 open a Terminal in the Workspace root, running the command
+       yap plugin install <folder>
+                                copy a Plugin into yap's own folder, or update it
+       yap plugin uninstall <name>
+                                remove a Plugin
+       yap plugin list          show the Plugins that are installed
+       yap plugin open <name> [<file>] [--wait [--message <text>] [--messages]]
+                                open the Plugin's Card, with the JSON in the file as its input
        yap update               install the newest release of yap in place of this one
        yap agent-help           print the guide for Agents (the yap skill)
        yap help                 print this
        yap --version            print the version
 
 --wait blocks until you reply on the Card and prints the Reply as JSON:
-{\"kind\":\"done\"}, {\"kind\":\"reply\",\"text\":…,\"references\":[…]}, or `Closed: …`.";
+{\"kind\":\"done\"}, {\"kind\":\"reply\",\"text\":…,\"references\":[…]}, or `Closed: …`.
+
+plugin open --wait blocks until the Plugin responds and prints its response as JSON, or `Closed: …` when
+you close the Card; if the command ends first, the Card closes. With --messages, every line on stdin
+that is JSON goes to the Plugin as a message, and what the Plugin sends comes out as {\"message\":…}
+lines, the response as {\"response\":…}. Quitting yap exits 1.";
 
 /// A command line the CLI understood.
 #[derive(Debug, PartialEq)]
@@ -50,6 +63,7 @@ enum Request {
     Open { path: PathBuf, wait: Option<String> },
     History { path: Option<PathBuf>, commit: Option<String>, wait: Option<String> },
     Terminal { run: Option<String> },
+    PluginOpen { name: String, file: Option<PathBuf>, wait: Option<String>, messages: bool },
 }
 
 /// Runs the CLI with `args` (without the program name) and returns the exit code.
@@ -75,6 +89,18 @@ pub(crate) fn run(args: &[String]) -> i32 {
             eprintln!("yap: update takes no arguments\n{USAGE}");
             2
         }
+        [command, sub, rest @ ..]
+            if command == "plugin" && matches!(sub.as_str(), "install" | "uninstall" | "list") =>
+        {
+            match manage_plugins(sub, rest) {
+                Ok(()) => 0,
+                Err(ManageError::Usage(message)) => {
+                    eprintln!("yap: {message}\n{USAGE}");
+                    2
+                }
+                Err(ManageError::Failed(message)) => fail(&message),
+            }
+        }
         _ => match parse(args) {
             Ok(request) => send(request),
             Err(message) => {
@@ -89,12 +115,14 @@ fn parse(args: &[String]) -> Result<Request, String> {
     let (command, rest) = args.split_first().ok_or("no command")?;
     let mut words = Vec::new();
     let (mut wait, mut force, mut message, mut commit, mut run) = (false, false, None, None, None);
+    let mut messages = false;
     let mut rest = rest.iter();
     while let Some(arg) = rest.next() {
         let mut value = |flag: &str| rest.next().cloned().ok_or(format!("{flag} needs a value"));
         match arg.as_str() {
             "--wait" => wait = true,
             "--force" => force = true,
+            "--messages" => messages = true,
             "--message" | "-m" => message = Some(value(arg)?),
             "--commit" => commit = Some(value(arg)?),
             "--run" => run = Some(value(arg)?),
@@ -105,12 +133,32 @@ fn parse(args: &[String]) -> Result<Request, String> {
     if message.is_some() && !wait {
         return Err("--message goes with --wait".to_owned());
     }
+    if messages && !wait {
+        return Err("--messages goes with --wait".to_owned());
+    }
     let wait = wait.then(|| message.unwrap_or_default());
     let only = |allowed: &[(&str, bool)]| match allowed.iter().find(|(_, given)| *given) {
         Some((flag, _)) => Err(format!("{command} takes no {flag}")),
         None => Ok(()),
     };
+    if messages && command != "plugin" {
+        return Err(format!("{command} takes no --messages"));
+    }
     match command.as_str() {
+        "plugin" => {
+            only(&[("--commit", commit.is_some()), ("--run", run.is_some()), ("--force", force)])?;
+            let mut words = words.into_iter();
+            if words.next().as_deref() != Some(Path::new("open")) {
+                return Err("plugin takes install, uninstall, list or open".to_owned());
+            }
+            let name =
+                words.next().and_then(|n| n.to_str().map(str::to_owned)).ok_or("plugin open takes a Plugin's name")?;
+            let file = words.next();
+            if words.next().is_some() {
+                return Err("plugin open takes a name and a file at most".to_owned());
+            }
+            Ok(Request::PluginOpen { name, file, wait, messages })
+        }
         "open" => {
             only(&[("--commit", commit.is_some()), ("--run", run.is_some()), ("--force", force)])?;
             let [path] = <[PathBuf; 1]>::try_from(words).map_err(|_| "open takes one path".to_owned())?;
@@ -163,6 +211,9 @@ fn send(request: Request) -> i32 {
         Err(e) => return fail(&e),
     };
     let (route, body) = match request {
+        Request::PluginOpen { name, file, wait, messages } => {
+            return open_plugin(&mut stream, port, &here, &name, file.as_deref(), wait, messages);
+        }
         Request::Workspace { path } => {
             ("/workspace", serde_json::json!({ "path": text(&server::absolute(&path, &here)) }))
         }
@@ -194,6 +245,117 @@ fn send(request: Request) -> i32 {
         }
         Err(ClientError::Refused(message)) => fail(&message),
         Err(e) => fail(&e.to_string()),
+    }
+}
+
+/// The Plugins installed in yap's own folder.
+fn plugins() -> Result<Plugins, String> {
+    let folder = data_folder(cfg!(debug_assertions), |key| std::env::var(key).ok()).ok_or("HOME isn't set")?;
+    Ok(Plugins::in_data_folder(&folder))
+}
+
+/// Why `yap plugin install|uninstall|list` failed.
+enum ManageError {
+    /// The command line is wrong: say so, and show the usage.
+    Usage(String),
+    /// The command was right and couldn't be done.
+    Failed(String),
+}
+
+/// `yap plugin install|uninstall|list`: they change yap's own folder, so they need no running app.
+fn manage_plugins(command: &str, args: &[String]) -> Result<(), ManageError> {
+    let plugins = plugins().map_err(ManageError::Failed)?;
+    match (command, args) {
+        ("install", [folder]) => {
+            let installed = plugins.install(Path::new(folder)).map_err(|e| ManageError::Failed(e.to_string()))?;
+            let verb = if installed.updated { "updated" } else { "installed" };
+            println!("{verb} the Plugin {}", installed.name);
+            Ok(())
+        }
+        ("uninstall", [name]) => {
+            plugins.uninstall(name).map_err(|e| ManageError::Failed(e.to_string()))?;
+            println!("uninstalled the Plugin {name}");
+            Ok(())
+        }
+        ("list", []) => {
+            for plugin in plugins.list() {
+                match plugin.problem {
+                    Some(problem) => println!("{}  can't be opened: {problem}", plugin.name),
+                    None => println!("{}", plugin.name),
+                }
+            }
+            Ok(())
+        }
+        ("install", _) => Err(ManageError::Usage("plugin install takes one folder".to_owned())),
+        ("uninstall", _) => Err(ManageError::Usage("plugin uninstall takes one name".to_owned())),
+        _ => Err(ManageError::Usage("plugin list takes no arguments".to_owned())),
+    }
+}
+
+/// The JSON in `file`, which is what a Plugin's `open` gets.
+fn read_input(file: &Path) -> Result<serde_json::Value, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("can't read {}: {e}", file.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{} isn't JSON: {e}", file.display()))
+}
+
+/// `yap plugin open`: opens the Plugin's Card. With `wait`, holds until the Plugin responds and prints
+/// its response, or `Closed: …`. With `messages`, lines of JSON on stdin go to the Plugin, and what
+/// it sends comes out as lines.
+fn open_plugin(
+    stream: &mut TcpStream,
+    port: u16,
+    here: &Path,
+    name: &str,
+    file: Option<&Path>,
+    wait: Option<String>,
+    messages: bool,
+) -> i32 {
+    let input = match file.map(|file| read_input(&server::absolute(file, here))).transpose() {
+        Ok(input) => input.unwrap_or(serde_json::Value::Null),
+        Err(e) => return fail(&e),
+    };
+    let waiting = wait.is_some();
+    let body = with_wait(in_terminal(serde_json::json!({ "name": name, "input": input })), wait).to_string();
+    if !waiting {
+        return match client::post(stream, port, "/plugin/open", &body) {
+            Ok(_) => 0,
+            Err(e) => fail(&e.to_string()),
+        };
+    }
+    let ended = client::open_plugin(stream, port, &body, |signal| match signal {
+        PluginSignal::Opened(id) if messages => {
+            std::thread::spawn(move || forward_stdin(port, id));
+        }
+        PluginSignal::Opened(_) => {}
+        PluginSignal::Message(message) if messages => println!("{}", serde_json::json!({ "message": message })),
+        // Without `--messages`, only the response is printed.
+        PluginSignal::Message(_) => {}
+    });
+    match ended {
+        Ok(PluginEnd::Response(response)) if messages => println!("{}", serde_json::json!({ "response": response })),
+        Ok(PluginEnd::Response(response)) => println!("{response}"),
+        Ok(PluginEnd::Closed) => println!("Closed: {CLOSED}"),
+        Err(ClientError::Refused(message)) => return fail(&message),
+        Err(e) => return fail(&e.to_string()),
+    }
+    0
+}
+
+/// Sends each line of stdin that is JSON to the Plugin of Card `id`, until stdin ends or the Card
+/// does. Best effort: a line that isn't JSON, or a Card that has closed, only says so.
+fn forward_stdin(port: u16, id: u64) {
+    for line in std::io::stdin().lines().map_while(Result::ok) {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(message) = serde_json::from_str::<serde_json::Value>(&line) else {
+            eprintln!("yap: a message must be JSON: {line}");
+            continue;
+        };
+        if let Err(e) = client::plugin_message(port, id, &message) {
+            eprintln!("yap: {e}");
+            return;
+        }
     }
 }
 
@@ -267,6 +429,13 @@ fn start_for(request: &Request, here: &Path) -> Result<Start, String> {
         Request::History { path, commit, .. } => {
             let path = path.as_ref().map(there);
             server::check_history(path.as_deref(), commit.as_deref(), Some(here), &in_here()?)?;
+        }
+        Request::PluginOpen { name, file, .. } => {
+            plugins()?.load(name).map_err(|e| e.to_string())?;
+            if let Some(file) = file {
+                read_input(&there(file))?;
+            }
+            return Ok(Start::Windows);
         }
         Request::Terminal { .. } => {}
     }

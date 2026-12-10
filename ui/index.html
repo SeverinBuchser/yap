@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>yap</title>
+<!-- A Plugin's page is a frame, loaded from `srcdoc`. This keeps any Plugin from navigating its own frame to somewhere that gets its data out (ADR 0009). -->
+<meta http-equiv="Content-Security-Policy" content="frame-src 'none'">
 <link rel="stylesheet" href="vendor/xterm/xterm.css">
 <link rel="stylesheet" href="style.css">
 <script src="vendor/xterm/xterm.js"></script>
@@ -17,6 +19,8 @@
 <header id="titlebar" data-tauri-drag-region><span id="windot"></span><span id="wintitle">yap</span><button class="chip ico barsearch" title="Search files, the History, a Terminal"></button></header>
 <!-- The Layout: Cards in Splits and Stacks (js/layout.js). Its fold rules go into #folds. -->
 <div id="stage"><div id="tree"></div></div>
+<!-- Plugins' pages, over their Cards (js/plugincard.js): outside the Layout, as moving a frame reloads it. -->
+<div id="plugins"></div>
 <div id="ask"><button id="askBtn">Ask the agent about this</button><button id="refBtn">Add reference</button></div>
 <div id="toast"></div>
 <div id="notices"></div>

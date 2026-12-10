@@ -12,9 +12,10 @@ use std::thread::JoinHandle;
 use common::Folder;
 use common::session::{Home, Running, wait_until};
 use yap_core::client::{self, ClientError};
-use yap_core::server::{App, Server, Show, Wait};
+use yap_core::client::{PluginEnd, PluginSignal};
+use yap_core::server::{App, PluginCard, Server, Show, Wait};
 use yap_core::update::Version;
-use yap_core::{Program, Reference, Reply, ReplyWait, Store, Waits, WindowId, Windows};
+use yap_core::{Plugins, Program, Reference, Reply, ReplyWait, Store, Waits, WindowId, Windows};
 
 #[derive(Default)]
 struct Shown {
@@ -23,6 +24,10 @@ struct Shown {
     made: Vec<WindowId>,
     waiting: Vec<(u32, String)>,
     updated: Vec<Version>,
+    plugin_cards: Vec<(WindowId, PluginCard)>,
+    /// What commands sent to Plugins, and the Plugins' Cards the app closed.
+    plugin_messages: Vec<(u64, serde_json::Value)>,
+    plugin_closed: Vec<u64>,
 }
 
 struct FakeApp {
@@ -34,6 +39,7 @@ struct FakeApp {
     terminal: Option<Arc<Running>>,
     /// Your home folder.
     home: Option<std::path::PathBuf>,
+    plugins: Plugins,
 }
 
 impl App for FakeApp {
@@ -59,6 +65,22 @@ impl App for FakeApp {
 
     fn focus(&self, window: WindowId) {
         self.shown.lock().unwrap().focused.push(window);
+    }
+
+    fn plugins(&self) -> &Plugins {
+        &self.plugins
+    }
+
+    fn open_plugin(&self, window: WindowId, card: PluginCard) {
+        self.shown.lock().unwrap().plugin_cards.push((window, card));
+    }
+
+    fn plugin_message(&self, id: u64, message: serde_json::Value) {
+        self.shown.lock().unwrap().plugin_messages.push((id, message));
+    }
+
+    fn close_plugin(&self, id: u64) {
+        self.shown.lock().unwrap().plugin_closed.push(id);
     }
 
     fn waiting(&self, terminal: u32, message: &str) -> Option<ReplyWait> {
@@ -95,7 +117,10 @@ fn start_with(terminal: Option<Arc<Running>>) -> Endpoint {
     let windows = Windows::new(None, Store::new(data.path().join("yap")));
     let window = windows.open(folder.path()).unwrap().id;
     let home = Some(data.path().to_path_buf());
-    let app = Arc::new(FakeApp { windows, shown: Mutex::default(), terminals: Mutex::default(), terminal, home });
+    let plugins = Plugins::new(data.path().join("plugins"));
+    plugins.install(&echo_plugin()).unwrap();
+    let app =
+        Arc::new(FakeApp { windows, shown: Mutex::default(), terminals: Mutex::default(), terminal, home, plugins });
     let waits = Arc::new(Waits::new());
     let (a, w) = (Arc::clone(&app), Arc::clone(&waits));
     std::thread::spawn(move || server.serve(a, w));
@@ -143,6 +168,11 @@ impl Endpoint {
         wait_until(|| self.cards().iter().any(|(_, w)| w.is_some()), "nothing waited");
         self.cards().into_iter().find_map(|(_, w)| w).unwrap()
     }
+}
+
+/// The Plugin in `tests/fixtures/echo`, installed in every endpoint.
+fn echo_plugin() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/echo")
 }
 
 /// Sends `request` as raw HTTP and returns the status line.
@@ -611,4 +641,203 @@ fn telling_an_app_that_is_not_running_fails_quietly_for_the_caller_to_ignore() {
     let told = client::notify_updated(port, "0.4.0");
 
     assert!(matches!(told, Err(ClientError::Lost(_))), "{told:?}");
+}
+
+// ---------- Plugins (#14) ----------
+
+/// A command waiting on a Plugin's Card, and what it has heard.
+type PluginWait = (JoinHandle<Result<PluginEnd, ClientError>>, Arc<Mutex<Vec<PluginSignal>>>);
+
+impl Endpoint {
+    /// The Plugins' Cards the app was asked to show, once there is one.
+    fn plugin_card(&self) -> (WindowId, PluginCard) {
+        wait_until(|| !self.app.shown.lock().unwrap().plugin_cards.is_empty(), "no Plugin's Card was shown");
+        self.app.shown.lock().unwrap().plugin_cards[0].clone()
+    }
+
+    /// Opens the echo Plugin waiting, on a thread of its own, and collects what it hears.
+    fn open_plugin_waiting(&self, body: serde_json::Value) -> PluginWait {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let (port, sink) = (self.port, Arc::clone(&heard));
+        let waiting = std::thread::spawn(move || {
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            client::open_plugin(&mut stream, port, &body.to_string(), |signal| sink.lock().unwrap().push(signal))
+        });
+        (waiting, heard)
+    }
+}
+
+#[test]
+fn opening_a_plugin_shows_its_card_with_the_input_in_the_window_used_last() {
+    let endpoint = start();
+
+    let printed =
+        endpoint.post("/plugin/open", serde_json::json!({ "name": "echo", "input": { "title": "Hello" } })).unwrap();
+
+    assert_eq!(printed, "");
+    let (window, card) = endpoint.plugin_card();
+    assert_eq!(window, endpoint.window);
+    assert_eq!((card.name.as_str(), card.input), ("echo", serde_json::json!({ "title": "Hello" })));
+    assert!(card.page.contains("Content-Security-Policy") && card.page.contains("<h3 id=\"input\">"));
+}
+
+#[test]
+fn a_plugin_without_input_is_opened_with_null() {
+    let endpoint = start();
+
+    endpoint.post("/plugin/open", serde_json::json!({ "name": "echo" })).unwrap();
+
+    assert_eq!(endpoint.plugin_card().1.input, serde_json::Value::Null);
+}
+
+#[test]
+fn a_plugin_opened_from_a_terminal_lands_in_that_terminals_window() {
+    let endpoint = start();
+    let (_other, other_window) = endpoint.another_window();
+    endpoint.app.terminals.lock().unwrap().insert(3, endpoint.window);
+    assert_ne!(other_window, endpoint.window);
+
+    endpoint.post("/plugin/open", serde_json::json!({ "name": "echo", "terminal": 3 })).unwrap();
+
+    assert_eq!(endpoint.plugin_card().0, endpoint.window);
+}
+
+#[test]
+fn a_plugin_that_is_not_installed_or_has_a_bad_name_is_refused_and_shows_nothing() {
+    let endpoint = start();
+
+    for name in ["nope", "../echo", ""] {
+        let result = endpoint.post("/plugin/open", serde_json::json!({ "name": name }));
+        assert!(matches!(result, Err(ClientError::Refused(_))), "{name:?}: {result:?}");
+    }
+    let waiting = endpoint.post_waiting("/plugin/open", serde_json::json!({ "name": "nope", "wait": true }));
+    assert!(matches!(waiting.join().unwrap(), Err(ClientError::Refused(_))));
+    assert!(endpoint.app.shown.lock().unwrap().plugin_cards.is_empty());
+}
+
+#[test]
+fn a_waiting_command_hears_the_plugins_messages_and_then_its_response() {
+    let endpoint = start();
+    let (waiting, heard) = endpoint.open_plugin_waiting(serde_json::json!({ "name": "echo", "wait": true }));
+    let (_, card) = endpoint.plugin_card();
+
+    endpoint.app.plugins.send(card.id, serde_json::json!({ "draft": 1 })).unwrap();
+    endpoint.app.plugins.send(card.id, serde_json::json!({ "draft": 2 })).unwrap();
+    endpoint.app.plugins.respond(card.id, serde_json::json!({ "answers": ["a"] })).unwrap();
+
+    assert_eq!(waiting.join().unwrap().unwrap(), PluginEnd::Response(serde_json::json!({ "answers": ["a"] })));
+    assert_eq!(
+        *heard.lock().unwrap(),
+        vec![
+            PluginSignal::Opened(card.id),
+            PluginSignal::Message(serde_json::json!({ "draft": 1 })),
+            PluginSignal::Message(serde_json::json!({ "draft": 2 })),
+        ]
+    );
+}
+
+#[test]
+fn closing_a_plugins_card_ends_the_wait_as_closed() {
+    let endpoint = start();
+    let (waiting, _heard) = endpoint.open_plugin_waiting(serde_json::json!({ "name": "echo", "wait": true }));
+    let (_, card) = endpoint.plugin_card();
+
+    endpoint.app.plugins.close(card.id).unwrap();
+
+    assert_eq!(waiting.join().unwrap().unwrap(), PluginEnd::Closed);
+}
+
+#[test]
+fn a_waiting_command_sends_the_plugin_messages() {
+    let endpoint = start();
+    let (waiting, _heard) = endpoint.open_plugin_waiting(serde_json::json!({ "name": "echo", "wait": true }));
+    let (_, card) = endpoint.plugin_card();
+
+    client::plugin_message(endpoint.port, card.id, &serde_json::json!({ "draft": "x" })).unwrap();
+
+    assert_eq!(
+        endpoint.app.shown.lock().unwrap().plugin_messages,
+        vec![(card.id, serde_json::json!({ "draft": "x" }))]
+    );
+    endpoint.app.plugins.respond(card.id, serde_json::json!(null)).unwrap();
+    waiting.join().unwrap().unwrap();
+}
+
+#[test]
+fn a_message_for_a_card_no_command_waits_on_is_refused() {
+    let endpoint = start();
+    endpoint.post("/plugin/open", serde_json::json!({ "name": "echo" })).unwrap();
+    let (_, card) = endpoint.plugin_card();
+
+    let result = client::plugin_message(endpoint.port, card.id, &serde_json::json!(1));
+
+    assert!(matches!(result, Err(ClientError::Refused(_))), "{result:?}");
+    assert!(endpoint.app.shown.lock().unwrap().plugin_messages.is_empty());
+}
+
+#[test]
+fn a_command_that_ends_first_closes_its_plugins_card() {
+    let endpoint = start();
+    let mut stream = TcpStream::connect(("127.0.0.1", endpoint.port)).unwrap();
+    let body = serde_json::json!({ "name": "echo", "wait": true }).to_string();
+    write!(
+        stream,
+        "POST /plugin/open HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        endpoint.port,
+        body.len()
+    )
+    .unwrap();
+    let (_, card) = endpoint.plugin_card();
+
+    drop(stream);
+
+    wait_until(|| endpoint.app.shown.lock().unwrap().plugin_closed == vec![card.id], "the Card stayed open");
+}
+
+#[test]
+fn a_plugin_that_responds_to_a_card_nothing_waits_on_is_told_so() {
+    let endpoint = start();
+    endpoint.post("/plugin/open", serde_json::json!({ "name": "echo" })).unwrap();
+    let (_, card) = endpoint.plugin_card();
+
+    assert!(endpoint.app.plugins.respond(card.id, serde_json::json!(1)).is_err());
+    assert!(endpoint.app.plugins.send(card.id, serde_json::json!(1)).is_err());
+}
+
+#[test]
+fn the_agent_that_waits_on_a_plugins_card_shows_blocked_until_it_responds() {
+    let home = Home::new();
+    let terminal = Arc::new(Running::start(&home.program(Program::new("/bin/sh"))));
+    let endpoint = start_with(Some(Arc::clone(&terminal)));
+    let (waiting, _heard) = endpoint
+        .open_plugin_waiting(serde_json::json!({ "name": "echo", "wait": true, "message": "Round 1", "terminal": 7 }));
+    let (_, card) = endpoint.plugin_card();
+    let blocked =
+        |running: &Running| running.session.overview().agent.is_some_and(|a| a.kind.as_deref() == Some("reply"));
+    assert!(blocked(&terminal), "the Agent wasn't blocked while it waited");
+
+    endpoint.app.plugins.respond(card.id, serde_json::json!(null)).unwrap();
+    waiting.join().unwrap().unwrap();
+
+    wait_until(|| !blocked(&terminal), "the Agent stayed blocked after the response");
+}
+
+#[test]
+fn an_opened_card_with_no_id_is_an_error_not_card_zero() {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0; 1024];
+        let _ = stream.read(&mut request).unwrap();
+        stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"kind\":\"opened\"}\n").unwrap();
+    });
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let mut heard = Vec::new();
+
+    let result = client::open_plugin(&mut stream, port, "{}", |signal| heard.push(signal));
+
+    app.join().unwrap();
+    assert!(matches!(result, Err(ClientError::Refused(_))), "{result:?}");
+    assert!(heard.is_empty());
 }

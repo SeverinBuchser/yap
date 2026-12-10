@@ -12,8 +12,8 @@ use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 
 use yap_core::server::Server;
 use yap_core::{
-    Appearance, Frame, Node, OpenError, Opened, SettingsScope, ShellIntegration, Store, Theme, Waits, WindowId,
-    Windows, create_settings, data_folder, settings_file, step_zoom,
+    Appearance, Frame, Node, OpenError, Opened, Plugins, SettingsScope, ShellIntegration, Store, Theme, Waits,
+    WindowId, Windows, create_settings, data_folder, settings_file, step_zoom,
 };
 
 use crate::files;
@@ -43,8 +43,9 @@ pub(crate) enum Start {
 /// as it was saved (#11).
 pub(crate) fn run(path: Option<PathBuf>, last: bool) {
     let env = |key: &str| std::env::var(key).ok();
-    let store =
-        Store::new(data_folder(cfg!(debug_assertions), env).unwrap_or_else(|| std::env::temp_dir().join("yap")));
+    let data = data_folder(cfg!(debug_assertions), env).unwrap_or_else(|| std::env::temp_dir().join("yap"));
+    let plugins = Arc::new(Plugins::in_data_folder(&data));
+    let store = Store::new(data);
     let settings = settings_file(cfg!(debug_assertions), |key| std::env::var(key).ok());
     if let Some(folder) = settings.as_deref().and_then(yap_core::themes_folder) {
         // Best effort: edits to your settings file, and new theme files, can only be followed in
@@ -76,10 +77,11 @@ pub(crate) fn run(path: Option<PathBuf>, last: bool) {
         .plugin(tauri_plugin_notification::init())
         .setup({
             let (windows, sessions, waits) = (Arc::clone(&windows), Arc::clone(&sessions), Arc::clone(&waits));
+            let plugins = Arc::clone(&plugins);
             move |app| {
                 let launch = Launch { integration: integration(), claude_plugin: claude_plugin(app.handle()) };
                 app.manage(Arc::new(Registry::new(store, launch)));
-                let remote = Arc::new(Remote::new(app.handle().clone(), Arc::clone(&windows), sessions));
+                let remote = Arc::new(Remote::new(app.handle().clone(), Arc::clone(&windows), sessions, plugins));
                 app.manage(Arc::clone(&remote));
                 // Linux has no menu bar: yap's bar sits below the system's title bar, and the update
                 // is offered in the window's notice.
@@ -103,6 +105,7 @@ pub(crate) fn run(path: Option<PathBuf>, last: bool) {
         .manage(windows)
         .manage(sessions)
         .manage(waits)
+        .manage(plugins)
         .on_menu_event(|app, event| menu::clicked(app, event.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
             terminals::open_session,
@@ -117,6 +120,9 @@ pub(crate) fn run(path: Option<PathBuf>, last: bool) {
             remote::listen_remote,
             remote::reply_wait,
             remote::close_wait,
+            remote::plugin_send,
+            remote::plugin_respond,
+            remote::plugin_close,
             remote::notify,
             windows::open_workspace_dialog,
             window_workspace,

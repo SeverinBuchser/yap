@@ -49,7 +49,7 @@ A list of commands you search and run by name, as VS Code's Command Palette does
 
 Right-clicking yap's Dock icon lists the Workspaces you opened most recently. Picking one opens it.
 
-## Plugin Cards in the Search
+## Plugins' Cards in the Search
 
 Open a Plugin's Card by hand, from the Search, as you open the History. At first only `yap plugin open` opens one (#14), because wat's Card needs a Round to show.
 

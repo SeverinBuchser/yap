@@ -1,5 +1,5 @@
 // The window: a title bar with the search, and Cards in a Layout you arrange: Terminals, Viewers,
-// the History, Searches, the Find Card and the Settings Card. It shows what the CLI asks for (ADR 0005), keeps the Target, and tells
+// the History, Searches, the Find Card, the Settings Card and Plugins' Cards. It shows what the CLI asks for (ADR 0005), keeps the Target, and tells
 // you when an Agent is done or blocked where you can't see it.
 
 import { h, base, notice } from "./dom.js";
@@ -11,6 +11,7 @@ import { Search } from "./search.js";
 import { FindCard } from "./findcard.js";
 import { SettingsCard } from "./settings.js";
 import { History } from "./history.js";
+import { PluginCard, pluginCard } from "./plugincard.js";
 import { splitButton, closeFan, fanOpen } from "./splitmenu.js";
 import { openPalette, closePalette, paletteOpen } from "./palette.js";
 import { openFind, findKey, checkFind, selectedText } from "./find.js";
@@ -208,7 +209,11 @@ const NOTIFIED_MS = 5 * 60 * 1000;
 /** The Terminal of the last notification, and when. Notifications report no click, so the window
  *  coming forward soon after, while that Agent still waits for you, shows its Terminal. */
 let notified = null;
+/** Whether the window lost the focus only to a Plugin's page in it, which isn't the window coming forward. */
+let toPlugin = false;
+addEventListener("blur", () => { toPlugin = document.hasFocus() && !!document.activeElement?.classList.contains("pluginframe"); });
 addEventListener("focus", () => {
+  if (toPlugin) { toPlugin = false; return; }
   const card = notified?.card;
   const waiting = card && ["done", "blocked"].includes(card.overview.state) && Date.now() - notified.at < NOTIFIED_MS;
   if (waiting && nodeOfCard(card) && !visible(card)) touch(nodeOfCard(card).id);
@@ -268,6 +273,13 @@ async function showRemote(request) {
   if (request.kind === "notice") { notice(request.text); return; }
   if (request.kind === "update") { showUpdate(request); return; }
   if (request.kind === "confirm_restart") { confirmRestart(request.text); return; }
+  // What the command that opened a Plugin's Card says, or that it has gone (and so the Card closes).
+  if (request.kind === "plugin_message") { pluginCard(request.id)?.receive(request.message); return; }
+  if (request.kind === "plugin_close") {
+    const card = pluginCard(request.id);
+    if (card && nodeOfCard(card)) { card.ended = true; closeCard(nodeOfCard(card)); }
+    return;
+  }
   // The Place may have joined just now: its Badge is shown right away.
   await refreshWorkspace().catch((e) => console.error("yap:", e));
   let card = null;
@@ -277,7 +289,7 @@ async function showRemote(request) {
     const terminal = newTerminal({ run: request.run });
     addTab(terminal);
     startTerminal(terminal);
-  }
+  } else if (request.kind === "plugin") addTab(new PluginCard(request));
   if (card && request.wait) addWait(card, request.wait);
 }
 

@@ -1,5 +1,6 @@
 //! What the CLI asks of the windows (ADR 0005): the endpoint's `App`, which hands each page the Cards
-//! to show, and the Tauri commands that answer an Agent waiting for a Reply (issue #6).
+//! to show, the Tauri commands that answer an Agent waiting for a Reply (issue #6), and those a
+//! Plugin's Card calls through its page (issue #14).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -9,9 +10,9 @@ use tauri::AppHandle;
 use tauri::State;
 use tauri::ipc::Channel;
 
-use yap_core::server::{App, Show, Wait};
+use yap_core::server::{App, PluginCard, Show, Wait};
 use yap_core::update::Version;
-use yap_core::{Reference, Reply, ReplyWait, Waits, WindowId, Windows};
+use yap_core::{Plugins, Reference, Reply, ReplyWait, Waits, WindowId, Windows};
 
 use crate::terminals::Sessions;
 use crate::update::UpdateInfo;
@@ -34,6 +35,22 @@ pub(crate) enum Request {
     },
     Terminal {
         run: Option<String>,
+    },
+    /// A Plugin's Card, with the page to load into its sandboxed iframe and what its `open` gets.
+    Plugin {
+        id: u64,
+        name: String,
+        page: String,
+        input: serde_json::Value,
+    },
+    /// What the command that opened the Plugin's Card `id` sent it.
+    PluginMessage {
+        id: u64,
+        message: serde_json::Value,
+    },
+    /// Close the Plugin's Card `id`: the command that opened it has gone.
+    PluginClose {
+        id: u64,
     },
     /// Something you should know, shown until you dismiss it.
     Notice {
@@ -77,12 +94,13 @@ pub(crate) struct Remote {
     app: AppHandle,
     windows: Arc<Windows>,
     sessions: Arc<Sessions>,
+    plugins: Arc<Plugins>,
     pages: Mutex<HashMap<WindowId, Page>>,
 }
 
 impl Remote {
-    pub(crate) fn new(app: AppHandle, windows: Arc<Windows>, sessions: Arc<Sessions>) -> Self {
-        Self { app, windows, sessions, pages: Mutex::default() }
+    pub(crate) fn new(app: AppHandle, windows: Arc<Windows>, sessions: Arc<Sessions>, plugins: Arc<Plugins>) -> Self {
+        Self { app, windows, sessions, plugins, pages: Mutex::default() }
     }
 
     /// Window `id` is there, its page not yet loaded.
@@ -90,9 +108,11 @@ impl Remote {
         self.pages().insert(id, Page::Loading(Vec::new()));
     }
 
-    /// Window `id` is gone.
+    /// Window `id` is gone. Its Plugins' Cards went with it: their commands hear that you closed them,
+    /// or that yap is quitting.
     pub(crate) fn remove_window(&self, id: WindowId) {
         self.pages().remove(&id);
+        self.plugins.window_gone(id, self.windows.is_quitting());
     }
 
     /// Tells you `text` in window `id`.
@@ -185,6 +205,28 @@ impl App for Remote {
         windows::focus(&self.app, window);
     }
 
+    fn plugins(&self) -> &Plugins {
+        &self.plugins
+    }
+
+    fn open_plugin(&self, window: WindowId, card: PluginCard) {
+        self.send(window, Request::Plugin { id: card.id, name: card.name, page: card.page, input: card.input });
+    }
+
+    fn plugin_message(&self, id: u64, message: serde_json::Value) {
+        let window = self.plugins.window_of(id);
+        if let Some(window) = window {
+            self.send(window, Request::PluginMessage { id, message });
+        }
+    }
+
+    fn close_plugin(&self, id: u64) {
+        let window = self.plugins.forget(id);
+        if let Some(window) = window {
+            self.send(window, Request::PluginClose { id });
+        }
+    }
+
     fn waiting(&self, terminal: u32, message: &str) -> Option<ReplyWait> {
         Some(self.sessions.get(terminal).ok()?.wait_for_reply(message))
     }
@@ -232,4 +274,25 @@ pub(crate) fn notify(app: AppHandle, title: String, body: String) {
     use tauri_plugin_notification::NotificationExt;
     // Best effort: notifications the user turned off for yap don't stop anything.
     let _ = app.notification().builder().title(title).body(body).show();
+}
+
+/// A Plugin's `send(message)`: tells the command waiting on its Card. Fails when none waits, which
+/// the page ignores.
+#[tauri::command]
+pub(crate) fn plugin_send(plugins: State<'_, Arc<Plugins>>, id: u64, message: serde_json::Value) -> Result<(), String> {
+    plugins.send(id, message).map_err(|e| e.to_string())
+}
+
+/// A Plugin's `respond(response)`: the command waiting on its Card prints it. The page closes the Card.
+#[tauri::command]
+pub(crate) fn plugin_respond(plugins: State<'_, Arc<Plugins>>, id: u64, response: serde_json::Value) {
+    // With no command waiting there's no one to tell; the Card closes either way.
+    let _ = plugins.respond(id, response);
+}
+
+/// You closed the Plugin's Card `id`: the command waiting on it hears so.
+#[tauri::command]
+pub(crate) fn plugin_close(plugins: State<'_, Arc<Plugins>>, id: u64) {
+    // Already ended is fine: the Card closes either way.
+    let _ = plugins.close(id);
 }

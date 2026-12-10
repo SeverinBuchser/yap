@@ -1,17 +1,20 @@
-//! The CLI's endpoint on `127.0.0.1` (ADR 0005): `yap open`, `yap history` and `yap terminal` post
-//! here, and a command run with `--wait` holds its request open until you reply on the Card it
-//! opened (issue #6). The endpoint picks the window a command acts on (#20), and checks the request
+//! The CLI's endpoint on `127.0.0.1` (ADR 0005): `yap open`, `yap history`, `yap terminal` and
+//! `yap plugin open` post here, and a command run with `--wait` holds its request open until you
+//! reply on the Card it opened (issue #6); a Plugin's Card, until its Plugin responds (issue #14). The endpoint picks the window a command acts on (#20), and checks the request
 //! against that window's Workspace before the app shows anything.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::Duration;
 
 use serde::Deserialize;
 use tiny_http::{Method, Request, Response};
 
 use crate::outside::check_outside;
 use crate::place::PlaceError;
+use crate::plugin::{PluginError, PluginEvent, Plugins};
 use crate::reply::Waits;
 use crate::session::ReplyWait;
 use crate::update::Version;
@@ -20,6 +23,11 @@ use crate::workspace::{FileAt, Workspace};
 
 /// The port the app listens on and the CLI connects to, unless `YAP_PORT` says otherwise.
 pub const PORT: u16 = 4787;
+
+/// How often a command waiting on a Plugin's Card is written to when there's nothing to tell it: a
+/// write that fails means it has gone, and its Card closes. The trial (#14) found it shut within a
+/// second at this rate, without making any noise.
+const KEEPALIVE: Duration = Duration::from_millis(500);
 
 /// The largest body read: far above any real request, so a bad client can't fill the memory.
 const MAX_BODY: u64 = 1_000_000;
@@ -49,6 +57,19 @@ pub struct Wait {
     pub message: String,
 }
 
+/// A Plugin's Card the CLI asks the app to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginCard {
+    /// Names the Card to `Plugins::send`, `respond` and `close`, and to a command's messages.
+    pub id: u64,
+    /// The Plugin's name.
+    pub name: String,
+    /// The page to load into the Card's sandboxed iframe (`Plugin::page`).
+    pub page: String,
+    /// What the Plugin's `open` is called with: the JSON the command gave, or `null`.
+    pub input: serde_json::Value,
+}
+
 /// What the app does for the endpoint. Called on the request's own thread.
 pub trait App: Send + Sync {
     /// The windows that are open, each with its Workspace (ADR 0004).
@@ -62,6 +83,14 @@ pub trait App: Send + Sync {
     fn open_window(&self, window: WindowId);
     /// Shows `card` in `window`, as a tab on the Card used last; with `wait`, an Agent waits on it.
     fn show(&self, window: WindowId, card: Show, wait: Option<Wait>);
+    /// The installed Plugins, and the Plugins' Cards that are open.
+    fn plugins(&self) -> &Plugins;
+    /// Shows a Plugin's `card` in `window`, as a tab on the Card used last.
+    fn open_plugin(&self, window: WindowId, card: PluginCard);
+    /// Delivers `message` to the Plugin of Card `id`, as its `receive` gets it.
+    fn plugin_message(&self, id: u64, message: serde_json::Value);
+    /// Closes the Plugin's Card `id`, as its command has gone.
+    fn close_plugin(&self, id: u64);
     /// Brings `window` to the front.
     fn focus(&self, window: WindowId);
     /// Shows Terminal `terminal`'s Agent as blocked while the guard lives; `None` when there's no
@@ -142,6 +171,15 @@ fn handle(mut request: Request, port: u16, app: &dyn App, waits: &Waits) {
                 "/history" => parse(&raw).map_or_else(|e| e, |r| history(r, app, waits)),
                 "/terminal" => parse(&raw).map_or_else(|e| e, |r| terminal(r, app)),
                 "/updated" => parse(&raw).map_or_else(|e| e, |r| updated(r, app)),
+                "/plugin/message" => parse(&raw).map_or_else(|e| e, |r| plugin_message(r, app)),
+                "/plugin/open" => match parse(&raw).and_then(|r| plugin_open(r, app)) {
+                    Ok(Opened::Now(answer)) | Err(answer) => answer,
+                    Ok(Opened::Waiting(waiting)) => {
+                        // The answer is a stream that stays open, so it's written by hand.
+                        stream(request.into_writer(), waiting, app);
+                        return;
+                    }
+                },
                 _ => (404, "not found".to_owned()),
             },
         }
@@ -170,6 +208,24 @@ struct WaitRequest {
     /// The Terminal the CLI runs in (`YAP_TERMINAL`).
     #[serde(default)]
     terminal: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct PluginOpenRequest {
+    /// The installed Plugin's name.
+    name: String,
+    /// What its `open` is called with, as JSON.
+    #[serde(default)]
+    input: serde_json::Value,
+    #[serde(flatten)]
+    wait: WaitRequest,
+}
+
+#[derive(Deserialize)]
+struct PluginMessageRequest {
+    /// The Plugin's Card, as `plugin open --wait` told the command.
+    id: u64,
+    message: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -358,6 +414,87 @@ fn terminal(request: TerminalRequest, app: &dyn App) -> Answer {
             (200, String::new())
         }
         Err(answer) => answer,
+    }
+}
+
+/// What `yap plugin open` came to: done, or a command waiting on the Card.
+enum Opened {
+    Now(Answer),
+    Waiting(Waiting),
+}
+
+/// A command waiting on a Plugin's Card.
+struct Waiting {
+    id: u64,
+    events: Receiver<PluginEvent>,
+    /// The Agent that ran the command shows as blocked while the guard lives.
+    _blocked: Option<ReplyWait>,
+}
+
+/// `yap plugin open`: the Plugin's Card, as a tab on the Card used last in the window the command acts
+/// on, with the file's JSON as its input (#14). With `--wait`, the answer stays open (`stream`).
+fn plugin_open(request: PluginOpenRequest, app: &dyn App) -> Result<Opened, Answer> {
+    let plugin = app.plugins().load(&request.name).map_err(|e| (409, e.to_string()))?;
+    let routed = route(app, request.wait.terminal, None)?;
+    let (id, events) = app.plugins().open_card(routed.id, request.wait.wait);
+    // Blocked while it waits: the Agent itself reports working while its command runs.
+    let blocked = events.as_ref().and_then(|_| {
+        let message = request.wait.message.filter(|m| !m.is_empty());
+        let message = message.unwrap_or_else(|| format!("The {} Card waits for you", plugin.name));
+        request.wait.terminal.and_then(|t| app.waiting(t, &message))
+    });
+    app.open_plugin(routed.id, PluginCard { id, name: plugin.name.clone(), page: plugin.page(), input: request.input });
+    Ok(match events {
+        Some(events) => Opened::Waiting(Waiting { id, events, _blocked: blocked }),
+        None => Opened::Now((200, String::new())),
+    })
+}
+
+/// `yap plugin open … --wait`: tells the command, one JSON object per line, that the Card `opened`
+/// with its `id`, each `message` its Plugin sends, and how it ended: `response` or `closed`. A blank
+/// line every `KEEPALIVE` finds out whether the command has gone, which closes the Card. If yap quits
+/// the stream just stops, so the command can tell that from you closing the Card.
+fn stream(mut out: Box<dyn Write + Send>, waiting: Waiting, app: &dyn App) {
+    let Waiting { id, events, _blocked } = waiting;
+    let write = |out: &mut Box<dyn Write + Send>, text: &str| out.write_all(text.as_bytes()).and_then(|()| out.flush());
+    let line = |value: serde_json::Value| format!("{value}\n");
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n";
+    let mut result =
+        write(&mut out, head).and_then(|()| write(&mut out, &line(serde_json::json!({ "kind": "opened", "id": id }))));
+    while result.is_ok() {
+        result = match events.recv_timeout(KEEPALIVE) {
+            Ok(PluginEvent::Message(message)) => {
+                write(&mut out, &line(serde_json::json!({ "kind": "message", "message": message })))
+            }
+            Ok(PluginEvent::Response(response)) => {
+                // Best effort: the Card has ended either way, and a command that went before it
+                // read the ending has no one left to tell.
+                let _ = write(&mut out, &line(serde_json::json!({ "kind": "response", "response": response })));
+                return;
+            }
+            Ok(PluginEvent::Closed) => {
+                // Best effort, as for the response above.
+                let _ = write(&mut out, &line(serde_json::json!({ "kind": "closed" })));
+                return;
+            }
+            Err(RecvTimeoutError::Timeout) => write(&mut out, "\n"),
+            // The app is quitting.
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+    }
+    // The command has gone: its Card goes with it.
+    app.plugins().forget(id);
+    app.close_plugin(id);
+}
+
+/// `yap plugin open … --messages`: a message from the command, to the Plugin's `receive`.
+fn plugin_message(request: PluginMessageRequest, app: &dyn App) -> Answer {
+    match app.plugins().is_waiting(request.id) {
+        true => {
+            app.plugin_message(request.id, request.message);
+            (200, String::new())
+        }
+        false => (409, PluginError::NotWaiting.to_string()),
     }
 }
 
