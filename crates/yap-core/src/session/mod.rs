@@ -133,9 +133,9 @@ impl Program {
         self
     }
 
-    /// Gives a Claude Code the Program starts yap's plugin in `dir`, after the plugin folders you set
+    /// Gives the Claude Code the Program starts yap's Claude Code plugin in `dir`, after the plugin folders you set
     /// yourself (ADR 0006): a Claude started anywhere else never sees it.
-    pub fn with_plugin(self, dir: &Path) -> Self {
+    pub fn with_claude_plugin(self, dir: &Path) -> Self {
         let yours = self.env.iter().rev().find(|(k, _)| k == PLUGIN_DIRS).map(|(_, v)| v.clone());
         let yours = yours.or_else(|| std::env::var(PLUGIN_DIRS).ok()).filter(|dirs| !dirs.is_empty());
         let plugin = dir.to_string_lossy();

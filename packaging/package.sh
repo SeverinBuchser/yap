@@ -5,7 +5,7 @@
 #   packaging/package.sh macos <yap.app> <asset-stem> <out-dir>   -> <asset-stem>.zip (yap.app)
 #
 # Tauri builds both: `tauri build --no-bundle` makes the Linux binary, which carries the Claude Code
-# plugin itself; `tauri build --bundles app` the macOS bundle, with the plugin inside. Runs the
+# plugin itself; `tauri build --bundles app` the macOS bundle, with it inside. Runs the
 # binary's `--version` first, as the smoke test.
 # The release workflow calls this; run it locally to check an asset by hand.
 set -euo pipefail

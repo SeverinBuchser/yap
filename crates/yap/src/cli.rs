@@ -13,8 +13,8 @@ use yap_core::client::{self, ClientError};
 use yap_core::update::{Releases, Updater};
 use yap_core::{OpenWorkspace, Workspace, is_workspace_file, server};
 
-/// The skill `agent-help` prints: the one the plugin gives Claude Code inside yap (ADR 0006).
-const AGENT_HELP: &str = include_str!("../../../plugin/skills/yap/SKILL.md");
+/// The skill `agent-help` prints: the one yap's Claude Code plugin gives Claude inside yap (ADR 0006).
+const AGENT_HELP: &str = include_str!("../../../claude-plugin/skills/yap/SKILL.md");
 
 /// How long the CLI waits for an app it started to listen.
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(15);

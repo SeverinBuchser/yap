@@ -70,10 +70,10 @@ impl Sessions {
 }
 
 /// How each Session is started: with the shell integration and yap's
-/// plugin when they're there.
+/// Claude Code plugin when they're there.
 pub(crate) struct Launch {
     pub(crate) integration: Option<ShellIntegration>,
-    pub(crate) plugin: Option<PathBuf>,
+    pub(crate) claude_plugin: Option<PathBuf>,
 }
 
 impl Launch {
@@ -85,8 +85,8 @@ impl Launch {
         }
         // yap's own variables go last, over the Workspace's.
         program = program.env("YAP_TERMINAL", id.to_string());
-        if let Some(plugin) = &self.plugin {
-            program = program.with_plugin(plugin);
+        if let Some(plugin) = &self.claude_plugin {
+            program = program.with_claude_plugin(plugin);
         }
         match &self.integration {
             Some(integration) => program.with_integration(integration),

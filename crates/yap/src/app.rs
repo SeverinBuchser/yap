@@ -77,7 +77,7 @@ pub(crate) fn run(path: Option<PathBuf>, last: bool) {
         .setup({
             let (windows, sessions, waits) = (Arc::clone(&windows), Arc::clone(&sessions), Arc::clone(&waits));
             move |app| {
-                let launch = Launch { integration: integration(), plugin: plugin(app.handle()) };
+                let launch = Launch { integration: integration(), claude_plugin: claude_plugin(app.handle()) };
                 app.manage(Arc::new(Registry::new(store, launch)));
                 let remote = Arc::new(Remote::new(app.handle().clone(), Arc::clone(&windows), sessions));
                 app.manage(Arc::clone(&remote));
@@ -342,35 +342,35 @@ fn integration() -> Option<ShellIntegration> {
 
 /// The files of yap's Claude Code plugin, as the repository has them, for the build to carry: a Linux
 /// release is one binary, with no bundle to put them in.
-const PLUGIN_FILES: [(&str, &str); 2] = [
-    (".claude-plugin/plugin.json", include_str!("../../../plugin/.claude-plugin/plugin.json")),
-    ("skills/yap/SKILL.md", include_str!("../../../plugin/skills/yap/SKILL.md")),
+const CLAUDE_PLUGIN_FILES: [(&str, &str); 2] = [
+    (".claude-plugin/plugin.json", include_str!("../../../claude-plugin/.claude-plugin/plugin.json")),
+    ("skills/yap/SKILL.md", include_str!("../../../claude-plugin/skills/yap/SKILL.md")),
 ];
 
 /// The folder of yap's Claude Code plugin (ADR 0006): the repository's copy in a dev build, so
 /// changes to the skill show at once, else the one bundled with the app on macOS, and on Linux the
 /// one the binary carries, written to yap's own temp folder.
-fn plugin(app: &AppHandle) -> Option<PathBuf> {
+fn claude_plugin(app: &AppHandle) -> Option<PathBuf> {
     let dir = if cfg!(debug_assertions) {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../claude-plugin")
     } else if cfg!(target_os = "macos") {
-        app.path().resource_dir().ok()?.join("plugin")
+        app.path().resource_dir().ok()?.join("claude-plugin")
     } else {
-        let dir = std::env::temp_dir().join(format!("yap-{}", yap_core::VERSION)).join("plugin");
+        let dir = std::env::temp_dir().join(format!("yap-{}", yap_core::VERSION)).join("claude-plugin");
         // Best effort: without it, Claude in yap only lacks the yap skill.
-        write_plugin(&dir)
-            .inspect_err(|e| eprintln!("yap: can't write yap's plugin to {}: {e}", dir.display()))
+        write_claude_plugin(&dir)
+            .inspect_err(|e| eprintln!("yap: can't write yap's Claude Code plugin to {}: {e}", dir.display()))
             .ok()?;
         dir
     };
     // Best effort: without it, Claude in yap only lacks the yap skill.
-    let dir = dir.canonicalize().inspect_err(|e| eprintln!("yap: can't find yap's plugin: {e}")).ok()?;
+    let dir = dir.canonicalize().inspect_err(|e| eprintln!("yap: can't find yap's Claude Code plugin: {e}")).ok()?;
     Some(dir)
 }
 
-/// Writes the plugin the binary carries into `dir`, over what an earlier start left.
-fn write_plugin(dir: &Path) -> std::io::Result<()> {
-    for (path, contents) in PLUGIN_FILES {
+/// Writes the Claude Code plugin the binary carries into `dir`, over what an earlier start left.
+fn write_claude_plugin(dir: &Path) -> std::io::Result<()> {
+    for (path, contents) in CLAUDE_PLUGIN_FILES {
         let file = dir.join(path);
         if let Some(folder) = file.parent() {
             std::fs::create_dir_all(folder)?;

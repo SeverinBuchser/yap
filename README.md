@@ -152,7 +152,7 @@ ui/                          the page: Cards in a Layout, terminals drawn by xte
 crates/yap-core              Sessions, Workspaces, the shell integration and the CLI's endpoint, free of any UI dependency
 crates/yap-core/shell        the shell integration scripts for zsh, bash and fish
 crates/yap                   the Tauri app and the `yap` CLI, one binary
-plugin/                      the Claude Code plugin with the yap skill, bundled with the app (carried in the binary on Linux)
+claude-plugin/               the Claude Code plugin with the yap skill, bundled with the app (carried in the binary on Linux)
 install.sh                   installs a release
 packaging/                   packages a build as a release asset (with the Linux launcher entry and icons), and tests install.sh
 scripts/vendor-xterm.sh      copies xterm.js into ui/vendor
