@@ -457,7 +457,7 @@ fn plugin_open(request: PluginOpenRequest, app: &dyn App, waits: &Waits) -> Resu
 fn stream(out: Box<dyn Write + Send>, waiting: Waiting, app: &dyn App, waits: &Waits) {
     let Waiting { id, events, _blocked, reply } = waiting;
     let Some((wait, ending)) = reply else {
-        send_events(out, id, &events, app);
+        send_events(out, id, &events, app, &|| ());
         return;
     };
     std::thread::scope(|scope| {
@@ -468,14 +468,25 @@ fn stream(out: Box<dyn Write + Send>, waiting: Waiting, app: &dyn App, waits: &W
                 let _ = app.plugins().replied(id, reply);
             }
         });
-        send_events(out, id, &events, app);
-        // Ended by now, whichever way: the wait goes, and with it the thread above.
-        let _ = waits.close(wait);
+        // The wait goes before the command hears the Card ended, so no Reply lands after that,
+        // and with it goes the thread above.
+        let end_wait = || {
+            let _ = waits.close(wait);
+        };
+        send_events(out, id, &events, app, &end_wait);
+        end_wait();
     });
 }
 
-/// Writes the Card's `events` to the command, as `stream` says, until one ends it.
-fn send_events(mut out: Box<dyn Write + Send>, id: u64, events: &Receiver<PluginEvent>, app: &dyn App) {
+/// Writes the Card's `events` to the command, as `stream` says, until one ends it. `ending` runs
+/// before the command hears the ending.
+fn send_events(
+    mut out: Box<dyn Write + Send>,
+    id: u64,
+    events: &Receiver<PluginEvent>,
+    app: &dyn App,
+    ending: &dyn Fn(),
+) {
     let write = |out: &mut Box<dyn Write + Send>, text: &str| out.write_all(text.as_bytes()).and_then(|()| out.flush());
     let line = |value: serde_json::Value| format!("{value}\n");
     let head = "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n";
@@ -487,17 +498,20 @@ fn send_events(mut out: Box<dyn Write + Send>, id: u64, events: &Receiver<Plugin
                 write(&mut out, &line(serde_json::json!({ "kind": "message", "message": message })))
             }
             Ok(PluginEvent::Response(response)) => {
+                ending();
                 // Best effort: the Card has ended either way, and a command that went before it
                 // read the ending has no one left to tell.
                 let _ = write(&mut out, &line(serde_json::json!({ "kind": "response", "response": response })));
                 return;
             }
             Ok(PluginEvent::Closed) => {
+                ending();
                 // Best effort, as for the response above.
                 let _ = write(&mut out, &line(serde_json::json!({ "kind": "closed" })));
                 return;
             }
             Ok(PluginEvent::Replied(reply)) => {
+                ending();
                 // Best effort, as above. The Card stays open.
                 let _ = write(&mut out, &line(serde_json::json!({ "kind": "reply", "reply": reply })));
                 return;
