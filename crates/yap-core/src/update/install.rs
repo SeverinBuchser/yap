@@ -252,8 +252,11 @@ fn replace_file(src: &Path, dest: &Path) -> io::Result<()> {
 fn swap_bundle(app: &Path, new: &Path, old: &Path) -> Result<(), UpdateError> {
     fs::rename(app, old).map_err(io_at(app))?;
     if let Err(error) = fs::rename(new, app) {
-        // Best-effort: if even this fails, the error below is all there is to say.
-        let _ = fs::rename(old, app);
+        // Best-effort: if even this fails, the error below is what's returned, and this says where the
+        // old bundle is left.
+        if let Err(restore) = fs::rename(old, app) {
+            eprintln!("yap: can't put the old {} back from {}: {restore}", app.display(), old.display());
+        }
         return Err(io_at(app)(error));
     }
     Ok(())

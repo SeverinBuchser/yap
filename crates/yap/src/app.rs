@@ -45,7 +45,7 @@ pub(crate) fn run(path: Option<PathBuf>, last: bool) {
     let env = |key: &str| std::env::var(key).ok();
     let data = data_folder(cfg!(debug_assertions), env).unwrap_or_else(|| std::env::temp_dir().join("yap"));
     let plugins = Arc::new(Plugins::in_data_folder(&data));
-    let store = Store::new(data);
+    let store = Store::new(data.clone());
     let settings = settings_file(cfg!(debug_assertions), |key| std::env::var(key).ok());
     if let Some(folder) = settings.as_deref().and_then(yap_core::themes_folder) {
         // Best effort: edits to your settings file, and new theme files, can only be followed in
@@ -92,7 +92,7 @@ pub(crate) fn run(path: Option<PathBuf>, last: bool) {
                 } else {
                     None
                 };
-                app.manage(Arc::new(SelfUpdate::new(update_item)));
+                app.manage(Arc::new(SelfUpdate::new(update_item, &data)));
                 for window in &opened {
                     windows::create(app.handle(), window.id)?;
                 }

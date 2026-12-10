@@ -3,6 +3,7 @@
 
 mod common;
 
+use common::Folder;
 use common::session::{Home, Running, wait_until};
 use yap_core::update::{Announced, restart_warning};
 use yap_core::{AgentState, Program, Running as Runs, ShellIntegration};
@@ -104,4 +105,16 @@ fn each_version_is_announced_once() {
         [announced.first_time(&v1), announced.first_time(&v1), announced.first_time(&v2), announced.first_time(&v2)];
 
     assert_eq!(told, [true, false, true, false]);
+}
+
+#[test]
+fn a_version_announced_before_a_relaunch_is_not_announced_again() {
+    let folder = Folder::new();
+    let (v1, v2) = ("0.2.0".parse().unwrap(), "0.3.0".parse().unwrap());
+    assert!(Announced::stored_in(folder.path()).first_time(&v1));
+
+    let mut relaunched = Announced::stored_in(folder.path());
+
+    assert!(!relaunched.first_time(&v1));
+    assert!(relaunched.first_time(&v2));
 }

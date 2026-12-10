@@ -1,6 +1,6 @@
 //! Seam A: the app menu's update item, which shows where self-update stands and what a click does.
 
-use yap_core::update::{Action, Release, Status};
+use yap_core::update::{Action, Release, SharedStatus, Status};
 
 fn release(tag: &str) -> Release {
     Release { tag: tag.into(), version: tag.parse().unwrap(), assets: Vec::new() }
@@ -80,4 +80,87 @@ fn an_install_ends_installed_or_failed() {
 
     assert_eq!(Status::after_install(version.clone(), Ok(())), Status::Installed(version.clone()));
     assert_eq!(Status::after_install(version, Err("disk full".into())), Status::Failed("disk full".into()));
+}
+
+fn version(text: &str) -> yap_core::update::Version {
+    text.parse().unwrap()
+}
+
+#[test]
+fn a_lookup_that_finishes_after_yap_update_installed_leaves_the_restart_offered() {
+    let shared = SharedStatus::default();
+    let before = shared.begin_check().unwrap();
+
+    shared.installed(version("0.2.0"));
+    let changed = shared.end_check(before, Ok(Some(release("v0.3.0"))), false);
+
+    assert!(!changed);
+    assert_eq!(shared.get(), Status::Installed(version("0.2.0")));
+}
+
+#[test]
+fn a_lookup_does_not_start_while_another_runs() {
+    let shared = SharedStatus::default();
+
+    let first = shared.begin_check();
+    let second = shared.begin_check();
+
+    assert!(first.is_some());
+    assert!(second.is_none());
+    assert_eq!(shared.get(), Status::Checking);
+}
+
+#[test]
+fn a_lookup_ends_in_what_it_found() {
+    let shared = SharedStatus::default();
+    let before = shared.begin_check().unwrap();
+
+    let changed = shared.end_check(before, Ok(Some(release("v0.2.0"))), false);
+
+    assert!(changed);
+    assert_eq!(shared.get(), Status::Available(release("v0.2.0")));
+}
+
+#[test]
+fn only_one_of_two_installs_of_the_offered_release_starts() {
+    let shared = SharedStatus::default();
+    let before = shared.begin_check().unwrap();
+    shared.end_check(before, Ok(Some(release("v0.2.0"))), false);
+
+    let first = shared.begin_install();
+    let second = shared.begin_install();
+
+    assert_eq!(first, Some(release("v0.2.0")));
+    assert_eq!(second, None);
+    assert_eq!(shared.get(), Status::Installing(version("0.2.0")));
+}
+
+#[test]
+fn nothing_installs_when_no_release_is_offered() {
+    let shared = SharedStatus::default();
+
+    assert_eq!(shared.begin_install(), None);
+    assert_eq!(shared.get(), Status::Idle);
+}
+
+#[test]
+fn an_install_ends_installed_or_failed_in_the_shared_status() {
+    let shared = SharedStatus::default();
+
+    shared.end_install(version("0.2.0"), Ok(()));
+    assert_eq!(shared.get(), Status::Installed(version("0.2.0")));
+
+    let shared = SharedStatus::default();
+    shared.end_install(version("0.2.0"), Err("disk full".into()));
+    assert_eq!(shared.get(), Status::Failed("disk full".into()));
+}
+
+#[test]
+fn a_restart_is_only_allowed_once_an_update_is_installed() {
+    let shared = SharedStatus::default();
+    let not_yet = shared.restart_allowed();
+    shared.installed(version("0.2.0"));
+
+    assert!(!not_yet);
+    assert!(shared.restart_allowed());
 }

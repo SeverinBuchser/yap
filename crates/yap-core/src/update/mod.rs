@@ -10,7 +10,7 @@ mod version;
 pub use install::{Archive, Target, Updater};
 pub use releases::Releases;
 pub use restart::{Announced, restart_warning};
-pub use status::{Action, Status};
+pub use status::{Action, SharedStatus, Status};
 pub use version::{Version, VersionError, release_offered};
 
 /// One published release of yap.

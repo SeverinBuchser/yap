@@ -2,14 +2,16 @@
 //! the app menu and in a notice, installing it, and restarting into it. What decides each step is
 //! in `yap_core::update`; this only wires it to Tauri.
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
 use tauri::menu::MenuItem;
-use tauri::{AppHandle, Manager, State, Wry};
+use tauri::{AppHandle, Manager, Wry};
 
-use yap_core::update::{Action, Announced, Release, Releases, Status, Updater, Version, restart_warning};
+use yap_core::update::{Action, Announced, Releases, SharedStatus, Status, Updater, Version, restart_warning};
+use yap_core::{checks_for_updates, settings_file};
 
 use crate::app;
 use crate::remote::Remote;
@@ -21,7 +23,8 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Self-update's state, and the menu item that shows it.
 pub(crate) struct SelfUpdate {
-    status: Mutex<Status>,
+    /// Moved along only through its own transitions, which each decide under one lock.
+    status: SharedStatus,
     /// `None` in a dev build, which doesn't run from an install, and when the running executable
     /// can't be found: there's nothing to replace.
     updater: Option<Updater>,
@@ -31,18 +34,16 @@ pub(crate) struct SelfUpdate {
 }
 
 impl SelfUpdate {
-    /// Self-update for the install the running executable belongs to, showing itself in `item`.
-    /// In a dev build it does nothing: it never checks or installs.
-    pub(crate) fn new(item: Option<MenuItem<Wry>>) -> Self {
+    /// Self-update for the install the running executable belongs to, showing itself in `item`, and
+    /// remembering what it announced in `data`, yap's data folder. In a dev build it does nothing:
+    /// it never checks or installs.
+    pub(crate) fn new(item: Option<MenuItem<Wry>>, data: &Path) -> Self {
         let updater = (!cfg!(debug_assertions))
             .then(|| std::env::current_exe().and_then(std::fs::canonicalize).ok())
             .flatten()
             .map(|exe| Updater::new(Releases::from_env(), exe));
-        Self { status: Mutex::default(), updater, item, announced: Mutex::default() }
-    }
-
-    fn status(&self) -> MutexGuard<'_, Status> {
-        self.status.lock().unwrap_or_else(|e| e.into_inner())
+        let announced = Announced::stored_in(data);
+        Self { status: SharedStatus::default(), updater, item, announced: Mutex::new(announced) }
     }
 }
 
@@ -73,8 +74,11 @@ pub(crate) fn start_checking(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         loop {
-            // Read each time, since edits to the Settings apply at once.
-            if crate::windows::settings(&app).check_for_updates {
+            // Read each time, since edits to the Settings apply at once. It's your settings file
+            // itself, not a window's Settings: with no window open (macOS after the last one
+            // closes) `checkForUpdates: false` still holds.
+            let file = settings_file(cfg!(debug_assertions), |key| std::env::var(key).ok());
+            if checks_for_updates(file.as_deref()) {
                 check(&app, true);
             }
             std::thread::sleep(CHECK_INTERVAL);
@@ -82,26 +86,27 @@ pub(crate) fn start_checking(app: &AppHandle) {
     });
 }
 
-fn set_status(app: &AppHandle, status: Status) {
+/// Shows the status as it is now, in the menu item and on every page. Read at the moment of showing, so
+/// two moves that race can't leave the menu on the older one.
+fn publish(app: &AppHandle) {
     let update = app.state::<Arc<SelfUpdate>>();
+    let status = update.status.get();
     if let Some(item) = &update.item {
         // Best effort: the menu keeps its old text.
-        let _ = item.set_text(status.label());
+        let _ = item.set_text(status.label()).inspect_err(|e| eprintln!("yap: can't update the menu item: {e}"));
     }
-    let info = UpdateInfo::from(&status);
-    *update.status() = status;
-    app.state::<Arc<Remote>>().update(info);
+    app.state::<Arc<Remote>>().update(UpdateInfo::from(&status));
 }
 
 /// The app menu's update item was clicked.
 pub(crate) fn clicked(app: &AppHandle) {
-    let action = app.state::<Arc<SelfUpdate>>().status().action();
+    let action = app.state::<Arc<SelfUpdate>>().status.get().action();
     match action {
         Action::Check => {
             let app = app.clone();
             std::thread::spawn(move || check(&app, false));
         }
-        Action::Install(release) => install(app, release),
+        Action::Install(_) => install(app),
         Action::Restart => restart(app),
         Action::Wait => {}
     }
@@ -112,11 +117,8 @@ pub(crate) fn clicked(app: &AppHandle) {
 fn check(app: &AppHandle, quietly: bool) {
     let update = Arc::clone(&app.state::<Arc<SelfUpdate>>());
     let Some(updater) = &update.updater else { return };
-    let before = update.status().clone();
-    if !before.can_check() {
-        return;
-    }
-    set_status(app, Status::Checking);
+    let Some(before) = update.status.begin_check() else { return };
+    publish(app);
     let found = updater.newer().map_err(|e| e.to_string());
     match &found {
         Ok(Some(release)) => announce(app, &update, &release.version),
@@ -124,7 +126,9 @@ fn check(app: &AppHandle, quietly: bool) {
         Err(e) if quietly => eprintln!("yap: can't look for updates: {e}"),
         _ => {}
     }
-    set_status(app, before.after_lookup(found, quietly));
+    if update.status.end_check(before, found, quietly) {
+        publish(app);
+    }
 }
 
 /// Tells you with a system notification that `version` is there, once per version.
@@ -135,31 +139,48 @@ fn announce(app: &AppHandle, update: &SelfUpdate, version: &Version) {
     }
     let body = format!("yap {version} is available: install it from the yap menu");
     // Best effort: notifications you turned off for yap don't stop anything.
-    let _ = app.notification().builder().title("yap").body(body).show();
+    let _ = app
+        .notification()
+        .builder()
+        .title("yap")
+        .body(body)
+        .show()
+        .inspect_err(|e| eprintln!("yap: can't notify: {e}"));
 }
 
-/// Installs `release` on a thread of its own.
-pub(crate) fn install(app: &AppHandle, release: Release) {
+/// Installs the release on offer on a thread of its own, unless one is installing already or none is
+/// on offer: the status moves to `Installing` before the thread starts, so a second click does nothing.
+pub(crate) fn install(app: &AppHandle) {
+    let update = Arc::clone(&app.state::<Arc<SelfUpdate>>());
+    if update.updater.is_none() {
+        return;
+    }
+    let Some(release) = update.status.begin_install() else { return };
+    publish(app);
     let app = app.clone();
     std::thread::spawn(move || {
-        let update = Arc::clone(&app.state::<Arc<SelfUpdate>>());
         let Some(updater) = &update.updater else { return };
-        set_status(&app, Status::Installing(release.version.clone()));
         let result = updater.install(&release).map_err(|e| e.to_string());
-        set_status(&app, Status::after_install(release.version, result));
+        update.status.end_install(release.version, result);
+        publish(&app);
     });
 }
 
 /// `yap update` installed `version`: the menu offers the restart.
 pub(crate) fn installed(app: &AppHandle, version: Version) {
-    if app.state::<Arc<SelfUpdate>>().updater.is_some() {
-        set_status(app, Status::Installed(version));
+    let update = app.state::<Arc<SelfUpdate>>();
+    if update.updater.is_some() {
+        update.status.installed(version);
+        publish(app);
     }
 }
 
 /// Restarts into the installed version: at once, or after asking when it would stop a Terminal's
 /// Program or a working Agent.
 pub(crate) fn restart(app: &AppHandle) {
+    if !app.state::<Arc<SelfUpdate>>().status.restart_allowed() {
+        return;
+    }
     let app = app.clone();
     // Asking the OS what runs in each Terminal must not block the main thread.
     std::thread::spawn(move || {
@@ -177,23 +198,23 @@ fn restart_now(app: &AppHandle) {
     app.restart();
 }
 
-/// The page's Install button.
+/// The page's Install button. What it installs is the release on offer, whatever the page says.
 #[tauri::command]
-pub(crate) fn install_update(app: AppHandle, update: State<'_, Arc<SelfUpdate>>) {
-    let status = update.status().clone();
-    if let Action::Install(release) = status.action() {
-        install(&app, release);
-    }
+pub(crate) fn install_update(app: AppHandle) {
+    install(&app);
 }
 
-/// The page's Restart button.
+/// The page's Restart button; nothing happens unless an update is installed.
 #[tauri::command]
 pub(crate) fn restart_update(app: AppHandle) {
     restart(&app);
 }
 
-/// The page's answer to the question restarting asked: restart anyway.
+/// The page's answer to the question restarting asked: restart anyway, which is only for an update
+/// that is installed.
 #[tauri::command]
 pub(crate) fn restart_anyway(app: AppHandle) {
-    restart_now(&app);
+    if app.state::<Arc<SelfUpdate>>().status.restart_allowed() {
+        restart_now(&app);
+    }
 }
