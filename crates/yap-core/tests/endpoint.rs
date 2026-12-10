@@ -12,6 +12,7 @@ use common::Folder;
 use common::session::{Home, Running, wait_until};
 use yap_core::client::{self, ClientError};
 use yap_core::server::{App, Server, Show, Wait};
+use yap_core::update::Version;
 use yap_core::{OpenWorkspace, Program, Reference, Reply, ReplyWait, Waits};
 
 #[derive(Default)]
@@ -19,6 +20,7 @@ struct Shown {
     cards: Vec<(Show, Option<Wait>)>,
     focused: usize,
     waiting: Vec<(u32, String)>,
+    updated: Vec<Version>,
 }
 
 struct FakeApp {
@@ -45,6 +47,10 @@ impl App for FakeApp {
         self.shown.lock().unwrap().waiting.push((terminal, message.to_owned()));
         let running = self.terminal.as_ref().filter(|_| terminal == 7)?;
         Some(running.session.wait_for_reply(message))
+    }
+
+    fn update_installed(&self, version: Version) {
+        self.shown.lock().unwrap().updated.push(version);
     }
 }
 
@@ -373,4 +379,34 @@ fn the_waiting_agents_terminal_shows_it_blocked_until_you_reply() {
     waiting.join().unwrap().unwrap();
 
     assert!(!blocked(&terminal), "the Agent stayed blocked after the Reply");
+}
+
+#[test]
+fn yap_update_tells_the_app_which_version_it_installed() {
+    let endpoint = start();
+
+    let told = client::notify_updated(endpoint.port, "0.4.0");
+
+    assert!(told.is_ok(), "{told:?}");
+    let updated = endpoint.app.shown.lock().unwrap().updated.clone();
+    assert_eq!(updated, ["0.4.0".parse::<Version>().unwrap()]);
+}
+
+#[test]
+fn an_update_that_names_no_version_is_refused() {
+    let endpoint = start();
+
+    let told = client::notify_updated(endpoint.port, "latest");
+
+    assert!(matches!(told, Err(ClientError::Refused(_))), "{told:?}");
+    assert!(endpoint.app.shown.lock().unwrap().updated.is_empty());
+}
+
+#[test]
+fn telling_an_app_that_is_not_running_fails_quietly_for_the_caller_to_ignore() {
+    let port = Server::bind(0).unwrap().port();
+
+    let told = client::notify_updated(port, "0.4.0");
+
+    assert!(matches!(told, Err(ClientError::Lost(_))), "{told:?}");
 }

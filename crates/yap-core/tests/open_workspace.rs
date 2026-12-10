@@ -462,3 +462,53 @@ fn the_zoom_steps_by_ten_percent_between_50_and_200() {
 
     assert_eq!(zooms, [110.0, 90.0, 200.0, 50.0]);
 }
+
+#[test]
+fn yap_checks_for_updates_unless_your_settings_say_not() {
+    let home = home();
+
+    let default = OpenWorkspace::open(&home.path().join("a"), Some(home.path().join("missing.json"))).unwrap();
+    let off = with_settings(&home, r#"{ "checkForUpdates": false }"#);
+
+    assert_eq!((default.settings().check_for_updates, off.settings().check_for_updates), (true, false));
+}
+
+#[test]
+fn a_workspace_file_cannot_turn_the_update_check_back_on() {
+    let home = home();
+    home.write("settings.json", r#"{ "checkForUpdates": false }"#);
+    home.write("app.yap-workspace", &format!(r#"{{ {FOLDERS}, "checkForUpdates": true }}"#));
+    home.write("app.code-workspace", &format!(r#"{{ {FOLDERS}, "settings": {{ "yap.checkForUpdates": true }} }}"#));
+
+    let settings = |file: &str| {
+        let open = OpenWorkspace::open(&home.path().join(file), Some(home.path().join("settings.json"))).unwrap();
+        open.settings().check_for_updates
+    };
+
+    assert_eq!((settings("app.yap-workspace"), settings("app.code-workspace")), (false, false));
+}
+
+#[test]
+fn a_workspace_file_cannot_turn_the_update_check_off() {
+    let home = home();
+    home.write("app.yap-workspace", &format!(r#"{{ {FOLDERS}, "checkForUpdates": false }}"#));
+
+    let open =
+        OpenWorkspace::open(&home.path().join("app.yap-workspace"), Some(home.path().join("none.json"))).unwrap();
+
+    assert!(open.settings().check_for_updates);
+}
+
+#[test]
+fn a_bad_update_check_setting_is_ignored_and_reported() {
+    let home = home();
+    let open = with_settings(&home, r#"{ "checkForUpdates": "no" }"#);
+
+    let notices = Arc::new(Mutex::new(Vec::new()));
+    let heard = Arc::clone(&notices);
+    open.listen(move |told| heard.lock().unwrap().extend(told));
+
+    let notices = notices.lock().unwrap();
+    assert!(open.settings().check_for_updates);
+    assert!(notices.iter().any(|n| n.contains("checkForUpdates")), "{notices:?}");
+}

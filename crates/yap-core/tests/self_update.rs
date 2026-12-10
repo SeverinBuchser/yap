@@ -1,0 +1,262 @@
+//! Seam A: self-update through the core crate's public interface, against a `mockito` GitHub and a
+//! throwaway folder: which release is offered, looking releases up and downloading them, and
+//! replacing an install with one.
+
+mod common;
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use common::Folder;
+use common::releases::{FakeRelease, FakeReleases, write_executable, zip};
+use yap_core::update::{Asset, Release, Releases, Target, UpdateError, Updater, Version, release_offered};
+
+fn release(tag: &str) -> Release {
+    Release { tag: tag.into(), version: tag.parse().unwrap(), assets: Vec::new() }
+}
+
+fn offered_tag(running: &str, tags: &[&str]) -> Option<String> {
+    let releases: Vec<Release> = tags.iter().map(|t| release(t)).collect();
+    release_offered(&running.parse().unwrap(), &releases).map(|r| r.tag.clone())
+}
+
+#[test]
+fn versions_compare_numerically_and_pre_releases_by_their_identifiers() {
+    let order = ["0.0.9", "0.0.10", "0.1.0-alpha", "0.1.0-alpha.2", "0.1.0-alpha.10", "0.1.0-beta", "0.1.0", "1.0.0"];
+
+    let parsed: Vec<Version> = order.iter().map(|v| v.parse().unwrap()).collect();
+
+    assert!(parsed.windows(2).all(|w| w[0] < w[1]), "out of order: {parsed:?}");
+}
+
+#[test]
+fn a_tag_parses_with_or_without_its_v() {
+    let tagged: Version = "v0.1.0-rc.1".parse().unwrap();
+
+    assert_eq!(tagged.to_string(), "0.1.0-rc.1");
+}
+
+#[test]
+fn a_stable_install_is_offered_only_the_newest_newer_stable_release() {
+    let tags = ["v0.3.0-rc.1", "v0.2.0", "v0.1.0", "v0.0.1"];
+
+    assert_eq!(offered_tag("0.1.0", &tags).as_deref(), Some("v0.2.0"));
+}
+
+#[test]
+fn a_stable_install_is_offered_nothing_when_only_pre_releases_are_newer() {
+    assert_eq!(offered_tag("0.1.0", &["v0.2.0-rc.1", "v0.1.0"]), None);
+}
+
+#[test]
+fn a_pre_release_install_is_offered_the_newest_release_stable_or_not() {
+    assert_eq!(offered_tag("0.1.0-rc.1", &["v0.1.0", "v0.2.0-rc.1"]).as_deref(), Some("v0.2.0-rc.1"));
+    assert_eq!(offered_tag("0.1.0-rc.1", &["v0.1.0-rc.2", "v0.1.0"]).as_deref(), Some("v0.1.0"));
+}
+
+#[test]
+fn a_current_install_is_offered_nothing() {
+    assert_eq!(offered_tag("0.2.0", &["v0.2.0", "v0.1.0"]), None);
+}
+
+#[test]
+fn releases_are_listed_from_the_github_api_without_drafts_or_unversioned_tags() {
+    let mut github = mockito::Server::new();
+    let body = serde_json::json!([
+        { "tag_name": "v0.2.0", "draft": true, "assets": [] },
+        { "tag_name": "nightly", "draft": false, "assets": [] },
+        { "tag_name": "v0.1.0", "draft": false, "assets": [
+            { "name": "SHA256SUMS", "browser_download_url": "https://example.test/SHA256SUMS" }
+        ] }
+    ]);
+    let list = github
+        .mock("GET", "/repos/SeverinBuchser/yap/releases")
+        .match_query(mockito::Matcher::Any)
+        .match_header("user-agent", mockito::Matcher::Regex("^yap/".into()))
+        .with_body(body.to_string())
+        .create();
+
+    let releases = Releases::new(&format!("{}/repos/SeverinBuchser/yap", github.url())).list().unwrap();
+
+    list.assert();
+    assert_eq!(
+        releases,
+        [Release {
+            tag: "v0.1.0".into(),
+            version: "0.1.0".parse().unwrap(),
+            assets: vec![Asset { name: "SHA256SUMS".into(), url: "https://example.test/SHA256SUMS".into() }],
+        }]
+    );
+}
+
+#[test]
+fn a_refused_release_lookup_is_an_error_naming_the_status() {
+    let mut github = mockito::Server::new();
+    github
+        .mock("GET", mockito::Matcher::Any)
+        .with_status(403)
+        .with_body(r#"{"message":"API rate limit exceeded"}"#)
+        .create();
+
+    let error = Releases::new(&github.url()).list().unwrap_err();
+
+    assert!(matches!(error, UpdateError::Api { status: 403, .. }), "{error:?}");
+    assert!(error.to_string().contains("API rate limit exceeded"), "{error}");
+}
+
+const TAG: &str = "v9.0.0";
+const MACOS: &str = "aarch64-apple-darwin";
+
+/// The release `TAG` as the fake GitHub lists it, and the updater of the install `exe` from there.
+fn release_and_updater(github: &FakeReleases, exe: &Path) -> (Release, Updater) {
+    let releases = Releases::new(&github.api());
+    let release = releases.list().unwrap().into_iter().find(|r| r.tag == TAG).expect("the fake release is listed");
+    (release, Updater::new(releases, exe.to_owned()).target(Target::new(MACOS)))
+}
+
+/// A release asset, as `packaging/package.sh macos` makes it: `yap.app` in a `.zip`, its binary and
+/// `Info.plist` holding `binary`.
+fn asset(binary: &str) -> (String, Vec<u8>) {
+    let archive = zip("yap.app", &[("Contents/MacOS/yap", binary), ("Contents/Info.plist", binary)]);
+    (format!("yap-{TAG}-{MACOS}.zip"), archive)
+}
+
+/// Writes a `yap.app` bundle at `app` whose binary holds `binary`; returns the binary.
+fn write_bundle(app: &Path, binary: &str) -> PathBuf {
+    let exe = app.join("Contents/MacOS/yap");
+    fs::create_dir_all(app.join("Contents")).unwrap();
+    fs::write(app.join("Contents/Info.plist"), binary).unwrap();
+    write_executable(&exe, binary);
+    exe
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()
+}
+
+#[test]
+fn installing_a_release_replaces_the_app_bundle_as_a_whole() {
+    let (name, archive) = asset("new binary");
+    let github = FakeReleases::new(vec![FakeRelease::new(TAG).asset(&name, archive)]);
+    let apps = Folder::new();
+    let app = apps.path().join("yap.app");
+    let exe = write_bundle(&app, "old binary");
+    fs::write(app.join("Contents/stale"), "only in the old bundle").unwrap();
+    let (release, updater) = release_and_updater(&github, &exe);
+
+    updater.install(&release).unwrap();
+
+    assert_eq!(fs::read_to_string(&exe).unwrap(), "new binary");
+    assert_eq!(fs::read_to_string(app.join("Contents/Info.plist")).unwrap(), "new binary");
+    assert!(!app.join("Contents/stale").exists(), "the old bundle's files outlived the update");
+    assert_eq!(names(apps.path()), ["yap.app"], "the update left files beside the bundle");
+}
+
+#[test]
+fn a_hash_mismatch_leaves_the_install_untouched() {
+    let (name, archive) = asset("tampered binary");
+    let github = FakeReleases::new(vec![FakeRelease::new(TAG).asset(&name, archive).wrong_hash_for(&name)]);
+    let apps = Folder::new();
+    let exe = write_bundle(&apps.path().join("yap.app"), "old binary");
+    let (release, updater) = release_and_updater(&github, &exe);
+
+    let error = updater.install(&release).unwrap_err();
+
+    assert!(matches!(error, UpdateError::HashMismatch { .. }), "{error:?}");
+    assert_eq!(fs::read_to_string(&exe).unwrap(), "old binary");
+    assert_eq!(names(apps.path()), ["yap.app"], "the update left files beside the bundle");
+}
+
+#[test]
+fn a_release_without_this_platforms_asset_is_refused() {
+    let (name, archive) = asset("new binary");
+    let github = FakeReleases::new(vec![FakeRelease::new(TAG).asset(&name, archive)]);
+    let apps = Folder::new();
+    let exe = write_bundle(&apps.path().join("yap.app"), "old binary");
+    let (release, updater) = release_and_updater(&github, &exe);
+    let updater = updater.target(Target::new("x86_64-apple-darwin"));
+
+    let error = updater.install(&release).unwrap_err();
+
+    assert!(matches!(error, UpdateError::NoAsset { .. }), "{error:?}");
+    assert_eq!(fs::read_to_string(&exe).unwrap(), "old binary");
+}
+
+#[test]
+fn a_release_without_checksums_is_refused() {
+    let (name, archive) = asset("new binary");
+    let github = FakeReleases::new(vec![FakeRelease::new(TAG).asset(&name, archive)]);
+    let apps = Folder::new();
+    let exe = write_bundle(&apps.path().join("yap.app"), "old binary");
+    let (mut release, updater) = release_and_updater(&github, &exe);
+    release.assets.retain(|a| a.name != "SHA256SUMS");
+
+    let error = updater.install(&release).unwrap_err();
+
+    assert!(matches!(error, UpdateError::NoChecksums(_)), "{error:?}");
+    assert_eq!(fs::read_to_string(&exe).unwrap(), "old binary");
+}
+
+#[test]
+fn an_install_in_a_folder_that_cannot_be_written_is_refused_with_a_pointer_to_the_install_script() {
+    let (name, archive) = asset("new binary");
+    let github = FakeReleases::new(vec![FakeRelease::new(TAG).asset(&name, archive)]);
+    let apps = Folder::new();
+    let exe = write_bundle(&apps.path().join("yap.app"), "old binary");
+    let (release, updater) = release_and_updater(&github, &exe);
+    fs::set_permissions(apps.path(), fs::Permissions::from_mode(0o555)).unwrap();
+
+    let error = updater.install(&release).unwrap_err();
+
+    fs::set_permissions(apps.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(error, UpdateError::NotWritable { .. }), "{error:?}");
+    assert!(error.to_string().contains("install.sh"), "{error}");
+    assert_eq!(fs::read_to_string(&exe).unwrap(), "old binary");
+}
+
+#[test]
+fn a_bundle_that_cannot_be_moved_is_refused_with_a_pointer_to_the_install_script() {
+    let (name, archive) = asset("new binary");
+    let github = FakeReleases::new(vec![FakeRelease::new(TAG).asset(&name, archive)]);
+    let apps = Folder::new();
+    let app = apps.path().join("yap.app");
+    let exe = write_bundle(&app, "old binary");
+    let (release, updater) = release_and_updater(&github, &exe);
+    fs::set_permissions(&app, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let error = updater.install(&release).unwrap_err();
+
+    fs::set_permissions(&app, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(error, UpdateError::NotWritable { .. }), "{error:?}");
+    assert!(error.to_string().contains("install.sh"), "{error}");
+    assert_eq!(fs::read_to_string(&exe).unwrap(), "old binary");
+}
+
+#[test]
+fn a_binary_outside_an_app_bundle_is_not_an_install_to_replace() {
+    let (name, archive) = asset("new binary");
+    let github = FakeReleases::new(vec![FakeRelease::new(TAG).asset(&name, archive)]);
+    let dirs = Folder::new();
+    // `Contents/MacOS/yap`, but in a folder that isn't a `.app`.
+    let exe = write_bundle(&dirs.path().join("Review"), "old binary");
+    let (release, updater) = release_and_updater(&github, &exe);
+
+    let error = updater.install(&release).unwrap_err();
+
+    assert!(matches!(error, UpdateError::NotAnInstall { .. }), "{error:?}");
+    assert_eq!(fs::read_to_string(&exe).unwrap(), "old binary");
+}
+
+#[test]
+fn an_install_is_offered_the_newer_release_github_lists() {
+    let github = FakeReleases::new(vec![FakeRelease::new("v0.3.0"), FakeRelease::new("v0.2.0")]);
+    let apps = Folder::new();
+    let exe = write_bundle(&apps.path().join("yap.app"), "old binary");
+    let updater = Updater::new(Releases::new(&github.api()), exe).running_as("0.2.0".parse().unwrap());
+
+    let offered = updater.newer().unwrap();
+
+    assert_eq!(offered.map(|r| r.tag).as_deref(), Some("v0.3.0"));
+    assert!(github.looked_up());
+}

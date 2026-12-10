@@ -150,6 +150,7 @@ body.resizing-y { cursor: row-resize; user-select: none; }
 #notices { position: fixed; z-index: 1999; right: 14px; bottom: 14px; display: flex; flex-direction: column; gap: 8px; max-width: min(520px, calc(100% - 28px)); }
 .notice { display: flex; gap: 10px; align-items: flex-start; background: var(--panel2); border: 1px solid var(--orange); border-radius: 10px; padding: 8px 8px 8px 14px; box-shadow: 0 12px 32px #000a; overflow-wrap: anywhere; user-select: text; }
 .notice button { flex: none; width: 20px; height: 20px; color: var(--dim); font-size: 11px; }
+.notice button.action { width: auto; padding: 0 10px; color: var(--bg); background: var(--orange); border-radius: 6px; font: 600 12px var(--ui); }
 
 /* ---------- inside a Card or the Peek: shed detail as the room shrinks ---------- */
 .crumbs .d { color: var(--muted); }

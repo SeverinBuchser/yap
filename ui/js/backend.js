@@ -52,11 +52,21 @@ export const replyWait = (id, text, references) => invoke("reply_wait", { id, te
 /** Ends the wait `id`: its Card was closed without a Reply. */
 export const closeWait = (id) => invoke("close_wait", { id });
 
+/** Installs the release the notice at the foot of the window offers. */
+export const installUpdate = () => invoke("install_update").catch((e) => console.error("yap:", e));
+
+/** Restarts into the update that is installed, asking first when that would stop work. */
+export const restartUpdate = () => invoke("restart_update").catch((e) => console.error("yap:", e));
+
+/** Restarts into the update that is installed, without asking. */
+export const restartAnyway = () => invoke("restart_anyway").catch((e) => console.error("yap:", e));
+
 /** Shows a system notification. */
 export const notify = (title, body) => invoke("notify", { title, body }).catch((e) => console.error("yap:", e));
 
 /** Calls `onRequest(request)` with each thing to show: `{ kind: "notice", text }` to tell you,
- *  `{ kind: "workspace" }` when the Workspace or the Settings changed, and the Cards the CLI asks for: `{ kind: "file", root, path, wait }`,
+ *  `{ kind: "workspace" }` when the Workspace or the Settings changed, `{ kind: "update", state, version,
+ *  message }` as self-update moves along, `{ kind: "confirm_restart", text }` when a restart would stop work, and the Cards the CLI asks for: `{ kind: "file", root, path, wait }`,
  *  `{ kind: "history", root, path, commit, wait }` or `{ kind: "terminal", run }`, `wait` being
  *  `{ id, terminal, message }` or null. */
 export function listenRemote(onRequest) {

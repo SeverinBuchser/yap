@@ -17,9 +17,22 @@ The file only needs what you want to change:
 | `font.size` | `13` | The font size of Terminals only |
 | `zoom` | `100` | The window's zoom, in percent, from 50 to 200. ⌘+ and ⌘− change it for one window, and ⌘0 goes back to this. |
 | `defaultAgent` | `"claude"` | The Agent a Prompt starts: a command name, without flags |
+| `checkForUpdates` | `true` | Whether yap looks for a newer release at launch and then daily: see [Updates](#updates). `false` turns the check off. |
 
 It's JSON, with comments and trailing commas allowed. yap ignores keys it doesn't know. It also ignores a bad value, and says so in the window. If the whole file isn't valid JSON, yap keeps the Settings it had.
 
-A [Workspace file](workspace-file.md) can override any of them, key by key: one that sets only `font.size` keeps your `font.family`.
+A [Workspace file](workspace-file.md) can override any of them but `checkForUpdates`, key by key: one that sets only `font.size` keeps your `font.family`. Updates are for the whole app, so only your Settings file sets `checkForUpdates`; a Workspace file that sets it is ignored.
 
 A debug build of yap reads `~/.config/yap-dev/settings.json` instead. `YAP_SETTINGS` points any build at another file.
+
+## Updates
+
+yap updates itself. At launch, and then daily, the app looks for a newer release on GitHub: a stable install is offered stable releases only, a pre-release install the newest of either kind. Only the app checks. The commands Agents run never do.
+
+When it finds one, yap shows a notice at the foot of the window with an Install button, and sends one system notification per version. The yap menu offers the same: **Check for Updates…**, then **Install yap X.Y.Z**, then **Restart to Run yap X.Y.Z**.
+
+Installing checks the download against the release's `SHA256SUMS`, then replaces the `yap.app` the running binary belongs to. An install yap can't write to is refused, and the message points to `install.sh`. `yap update` does the same from a shell, then tells a running app, whose menu offers the restart.
+
+Restarting happens only when you choose it. If a Terminal runs a Program or a working Agent, yap asks first, and names them: "Terminal 2 (claude, working) and Terminal 3 (npm run dev) will stop." Otherwise it restarts at once. After a restart, Claude Code's Conversations resume; other Programs end, and an Agent waiting with `--wait` gets exit 1.
+
+A debug build never checks or installs: its menu has no update items, and `yap update` says it's a dev build.

@@ -8,9 +8,11 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
 use yap_core::server::{App, Show, Wait};
+use yap_core::update::Version;
 use yap_core::{OpenWorkspace, Reference, Reply, ReplyWait, Waits};
 
 use crate::terminals::Sessions;
+use crate::update::UpdateInfo;
 
 /// What the page is asked to show: a Card for the CLI, or something to tell you.
 #[derive(Clone, Serialize)]
@@ -36,6 +38,15 @@ pub(crate) enum Request {
     },
     /// The Workspace or the Settings changed.
     Workspace,
+    /// Where self-update stands (ADR 0010), for the notice at the foot of the window.
+    Update {
+        #[serde(flatten)]
+        info: UpdateInfo,
+    },
+    /// Restarting would stop `text`'s Terminals: ask first.
+    ConfirmRestart {
+        text: String,
+    },
 }
 
 /// An Agent waiting on a Card, as the page shows it in the reply bar.
@@ -81,6 +92,17 @@ impl Remote {
         self.send(Request::Workspace);
     }
 
+    /// Tells the page where self-update stands.
+    pub(crate) fn update(&self, info: UpdateInfo) {
+        self.send(Request::Update { info });
+    }
+
+    /// Asks you, in the window, whether to restart although `text` would stop.
+    pub(crate) fn confirm_restart(&self, text: String) {
+        self.focus();
+        self.send(Request::ConfirmRestart { text });
+    }
+
     fn send(&self, request: Request) {
         let mut page = self.page.lock().unwrap_or_else(|e| e.into_inner());
         match &mut *page {
@@ -119,6 +141,10 @@ impl App for Remote {
 
     fn waiting(&self, terminal: u32, message: &str) -> Option<ReplyWait> {
         Some(self.sessions.get(terminal).ok()?.wait_for_reply(message))
+    }
+
+    fn update_installed(&self, version: Version) {
+        crate::update::installed(&self.app, version);
     }
 }
 

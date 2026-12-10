@@ -8,8 +8,10 @@
 mod app;
 mod cli;
 mod files;
+mod menu;
 mod remote;
 mod terminals;
+mod update;
 
 use std::path::PathBuf;
 

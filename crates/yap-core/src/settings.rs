@@ -1,4 +1,4 @@
-//! yap's Settings (#13): the font, its size, the zoom and the default Agent, from your
+//! yap's Settings (#13): the font, its size, the zoom, the default Agent and whether to check for updates, from your
 //! `settings.json`, with what a Workspace file sets over them key by key.
 
 use std::path::{Path, PathBuf};
@@ -27,11 +27,20 @@ pub struct Settings {
     pub zoom: f64,
     /// The Agent a Prompt starts when none runs: a command name.
     pub default_agent: String,
+    /// Whether the app looks for a newer release, at launch and daily (ADR 0010). Only your
+    /// `settings.json` sets it: a Workspace file can't.
+    pub check_for_updates: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { font_family: "Menlo".to_owned(), font_size: 13.0, zoom: 100.0, default_agent: "claude".to_owned() }
+        Self {
+            font_family: "Menlo".to_owned(),
+            font_size: 13.0,
+            zoom: 100.0,
+            default_agent: "claude".to_owned(),
+            check_for_updates: true,
+        }
     }
 }
 
@@ -42,6 +51,8 @@ pub(crate) struct Layer {
     font_size: Option<f64>,
     zoom: Option<f64>,
     default_agent: Option<String>,
+    /// Set by your settings file only (`parse`): a Workspace file's Layer never holds it.
+    check_for_updates: Option<bool>,
 }
 
 /// The keys of a Layer in the file it's read from.
@@ -87,12 +98,15 @@ impl Layer {
             zoom,
             font_family: text("font.family", font("family"), "the name of a font", named),
             default_agent: text("defaultAgent", get("defaultAgent"), "a command name, without flags", command),
+            check_for_updates: None,
         }
     }
 
-    /// The Settings with this Layer over `below`.
+    /// The Settings with this Layer over `below`, as a Workspace file sets them: not
+    /// `check_for_updates`, which updates the whole app and so is yours alone (ADR 0010).
     pub(crate) fn over(&self, below: Settings) -> Settings {
         Settings {
+            check_for_updates: below.check_for_updates,
             font_family: self.font_family.clone().unwrap_or(below.font_family),
             font_size: self.font_size.unwrap_or(below.font_size),
             zoom: self.zoom.unwrap_or(below.zoom),
@@ -101,11 +115,25 @@ impl Layer {
     }
 }
 
+impl Layer {
+    /// The Settings with your settings file's Layer over `below`: all of them.
+    pub(crate) fn over_as_yours(&self, below: Settings) -> Settings {
+        Settings { check_for_updates: self.check_for_updates.unwrap_or(below.check_for_updates), ..self.over(below) }
+    }
+}
+
 /// What a settings file's `text` sets, and the bad values in it; or why it can't be read at all.
 pub(crate) fn parse(text: &str) -> Result<(Layer, Vec<String>), String> {
     let object = jsonc::parse_object(text)?;
     let mut problems = Vec::new();
-    let layer = Layer::read(|key| object.get(key), &mut problems);
+    let mut layer = Layer::read(|key| object.get(key), &mut problems);
+    layer.check_for_updates = object.get("checkForUpdates").and_then(|value| {
+        let on = value.as_bool();
+        if on.is_none() {
+            problems.push(format!("checkForUpdates should be true or false, not {value}"));
+        }
+        on
+    });
     Ok((layer, problems))
 }
 

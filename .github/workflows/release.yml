@@ -143,6 +143,31 @@ jobs:
             echo "tag=$PUSHED_TAG" >> "$GITHUB_OUTPUT"
           fi
 
+  # Self-update finds releases in the API's list of releases, not through `releases/latest` as install.sh
+  # does, so a release missing from that list is never offered to an install. The list can lag behind a
+  # publish, so give it a few minutes before failing.
+  offered:
+    name: Check self-update can see the release
+    needs: release
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Wait for the release in the list of releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          for _ in $(seq 1 30); do
+            # The same request as `Releases::list` in yap-core.
+            if gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name' |
+              grep -qxF "$TAG"; then
+              echo "$TAG is in the list of releases"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::$TAG is published but missing from the list of releases, so yap update won't offer it"
+          exit 1
+
   # Installs the release just published with the install script, as a user would, into a throwaway HOME.
   install:
     name: Install the release (${{ matrix.os }})

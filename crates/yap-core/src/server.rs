@@ -14,6 +14,7 @@ use crate::open_workspace::OpenWorkspace;
 use crate::place::PlaceError;
 use crate::reply::Waits;
 use crate::session::ReplyWait;
+use crate::update::Version;
 use crate::workspace::Workspace;
 
 /// The port the app listens on and the CLI connects to, unless `YAP_PORT` says otherwise.
@@ -56,6 +57,8 @@ pub trait App: Send + Sync {
     /// Shows Terminal `terminal`'s Agent as blocked while the guard lives; `None` when there's no
     /// such Terminal.
     fn waiting(&self, terminal: u32, message: &str) -> Option<ReplyWait>;
+    /// `yap update` installed `version` in place of the running app's install (ADR 0010).
+    fn update_installed(&self, version: Version);
 }
 
 /// Why the endpoint couldn't start.
@@ -128,6 +131,7 @@ fn handle(mut request: Request, port: u16, app: &dyn App, waits: &Waits) {
                 "/open" => parse(&raw).map_or_else(|e| e, |r| open(r, app, waits)),
                 "/history" => parse(&raw).map_or_else(|e| e, |r| history(r, app, waits)),
                 "/terminal" => parse(&raw).map_or_else(|e| e, |r| terminal(r, app)),
+                "/updated" => parse(&raw).map_or_else(|e| e, |r| updated(r, app)),
                 _ => (404, "not found".to_owned()),
             },
         }
@@ -281,6 +285,23 @@ pub fn check_history(
 
 fn no_history(folder: &Path) -> String {
     format!("{} isn't in a git repository, so it has no History", folder.display())
+}
+
+#[derive(Deserialize)]
+struct UpdatedRequest {
+    /// The version `yap update` installed.
+    version: String,
+}
+
+/// `yap update`: the app's menu offers the restart into the version just installed.
+fn updated(request: UpdatedRequest, app: &dyn App) -> Answer {
+    match request.version.parse() {
+        Ok(version) => {
+            app.update_installed(version);
+            (200, String::new())
+        }
+        Err(e) => (400, e.to_string()),
+    }
 }
 
 /// `yap terminal`: a new Terminal in the Workspace root.

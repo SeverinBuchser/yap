@@ -17,6 +17,7 @@ import { showPeek, peekSoon, peekLeave, hidePeek, expandPeek, peekShown } from "
 import { listenRemote, seenSession, notify, zoom, editSettings, savedLayout, saveLayout } from "./backend.js";
 import { W, fontStack, inGit, badgeText, historyPlaces, onWorkspace, refreshWorkspace } from "./workspace.js";
 import { HISTORY, search } from "./icons.js";
+import { showUpdate, confirmRestart } from "./update.js";
 
 const terminals = () => leaves(L.root).filter((l) => l.card.kind === "terminal").map((l) => l.card);
 
@@ -252,6 +253,8 @@ document.querySelector("#titlebar .barsearch").addEventListener("click", openSea
 // ---------- what the CLI asks for ----------
 async function showRemote(request) {
   if (request.kind === "notice") { notice(request.text); return; }
+  if (request.kind === "update") { showUpdate(request); return; }
+  if (request.kind === "confirm_restart") { confirmRestart(request.text); return; }
   // The Place may have joined just now: its Badge is shown right away.
   await refreshWorkspace().catch((e) => console.error("yap:", e));
   let card = null;

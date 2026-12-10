@@ -16,8 +16,10 @@ use yap_core::{
 };
 
 use crate::files::{self, Finds, Watched};
+use crate::menu;
 use crate::remote::{self, Remote};
 use crate::terminals::{self, Launch, Sessions};
+use crate::update::{self, SelfUpdate};
 
 /// How often yap saves what changed in the window.
 const SAVE_INTERVAL: Duration = Duration::from_millis(500);
@@ -87,6 +89,9 @@ pub(crate) fn run(path: Option<PathBuf>) {
                 });
                 let remote = Arc::new(Remote::new(app.handle().clone(), Arc::clone(&open), sessions));
                 app.manage(Arc::clone(&remote));
+                let (menu, update_item) = menu::build(app.handle())?;
+                app.set_menu(menu)?;
+                app.manage(Arc::new(SelfUpdate::new(update_item)));
                 restore_frame(app.handle(), frame);
                 apply_zoom(app.handle());
                 follow(&open, app.handle(), &remote);
@@ -95,11 +100,13 @@ pub(crate) fn run(path: Option<PathBuf>) {
                 }
                 serve(remote, waits);
                 keep_saving(app.handle().clone());
+                update::start_checking(app.handle());
                 Ok(())
             }
         })
         .manage(sessions)
         .manage(waits)
+        .on_menu_event(|app, event| menu::clicked(app, event.id().as_ref()))
         .manage(Arc::new(Watched::default()))
         .manage(Arc::new(Finds::default()))
         .invoke_handler(tauri::generate_handler![
@@ -121,6 +128,9 @@ pub(crate) fn run(path: Option<PathBuf>) {
             save_layout,
             zoom,
             edit_settings,
+            update::install_update,
+            update::restart_update,
+            update::restart_anyway,
             files::workspace_files,
             files::find_text,
             files::file_change,
@@ -266,7 +276,7 @@ fn save(app: &AppHandle) -> Result<(), String> {
 }
 
 /// Saves the window's state for the last time: yap is quitting.
-fn save_and_close(app: &AppHandle) {
+pub(crate) fn save_and_close(app: &AppHandle) {
     if let Err(e) = save(app) {
         eprintln!("yap: {e}");
     }

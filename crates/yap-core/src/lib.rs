@@ -18,6 +18,7 @@ pub mod server;
 mod session;
 mod settings;
 mod shell;
+pub mod update;
 mod watch;
 mod workspace;
 mod workspace_file;

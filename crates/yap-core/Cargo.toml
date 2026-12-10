@@ -17,8 +17,12 @@ portable-pty.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 tiny_http.workspace = true
+ureq.workspace = true
 
 [dev-dependencies]
+mockito.workspace = true
 serde_json.workspace = true

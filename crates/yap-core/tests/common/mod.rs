@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+pub(crate) mod releases;
 pub(crate) mod session;
 
 /// A fresh folder in the temp folder, removed when dropped.

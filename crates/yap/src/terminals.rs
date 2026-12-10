@@ -29,6 +29,15 @@ impl Default for Sessions {
 }
 
 impl Sessions {
+    /// What restarting yap would stop, as `(Terminal number, what runs)`, in Terminal order.
+    pub(crate) fn stopping(&self) -> Vec<(u32, String)> {
+        let sessions: Vec<_> =
+            self.open.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(id, s)| (*id, Arc::clone(s))).collect();
+        let mut stopping: Vec<_> = sessions.iter().filter_map(|(id, s)| Some((*id, s.stops_on_restart()?))).collect();
+        stopping.sort();
+        stopping
+    }
+
     /// Session `id`, taken out of the map so the lock is held only for the lookup.
     pub(crate) fn get(&self, id: u32) -> Result<Arc<Session>, String> {
         let open = self.open.lock().unwrap_or_else(|e| e.into_inner());

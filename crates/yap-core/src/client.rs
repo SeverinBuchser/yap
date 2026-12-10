@@ -37,3 +37,10 @@ pub fn post(stream: &mut TcpStream, port: u16, path: &str, body: &str) -> Result
         None => Err(ClientError::AppQuit),
     }
 }
+
+/// Tells the app listening on `port` that `yap update` installed `version`, so its menu offers the
+/// restart. `Err` when no app listens, which is fine: the next launch runs the new version.
+pub fn notify_updated(port: u16, version: &str) -> Result<(), ClientError> {
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).map_err(ClientError::Lost)?;
+    post(&mut stream, port, "/updated", &serde_json::json!({ "version": version }).to_string()).map(drop)
+}

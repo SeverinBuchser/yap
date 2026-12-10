@@ -37,6 +37,14 @@ tiny_http = "0.12"
 tauri-plugin-notification = "2.8.1"
 # The CLI's error chains in the binary.
 anyhow = "1"
+# Self-update (ADR 0010) checks each downloaded release asset against its `SHA256SUMS`.
+sha2 = "0.10"
+# Self-update unpacks a release beside the install, so it moves in by a rename on one file system.
+tempfile = "3"
+# Blocking HTTP for self-update: no async runtime in the core.
+ureq = "3"
+# A fake GitHub for self-update's tests.
+mockito = "1.7"
 
 
 # CODING_STANDARDS.md, "Enforced by tooling". CI denies every warning.

@@ -146,7 +146,7 @@ impl OpenWorkspace {
     /// The Settings that apply: yours, with the Workspace file's over them.
     pub fn settings(&self) -> Settings {
         let state = self.state();
-        state.contents.settings.over(state.user.over(Settings::default()))
+        state.contents.settings.over(state.user.over_as_yours(Settings::default()))
     }
 
     /// The variables of a new Terminal, read now, and what's wrong with the env file.

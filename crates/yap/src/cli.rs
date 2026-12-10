@@ -1,13 +1,16 @@
 //! The CLI Agents (and you) drive the running app with (ADR 0005, issue #5): `yap <path>`,
 //! `yap open`, `yap history` and `yap terminal` post to its endpoint, starting the app when it isn't
-//! running, and `yap save` saves the Workspace it has open (issue #10); with `--wait` they block until you reply and print the Reply (issue #6).
+//! running, `yap update` installs the newest release (issue #17), and `yap save` saves the Workspace it has open (issue #10); with `--wait` they block until you reply and print the Reply (issue #6).
 
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use anyhow::Context;
+
 use yap_core::client::{self, ClientError};
+use yap_core::update::{Releases, Updater};
 use yap_core::{OpenWorkspace, Workspace, is_workspace_file, server};
 
 /// The skill `agent-help` prints: the one the plugin gives Claude Code inside yap (ADR 0006).
@@ -31,6 +34,7 @@ const USAGE: &str = "usage: yap                      start yap in this folder
                                 show the History, narrowed to a file, with a commit selected
        yap terminal [--run <command>]
                                 open a Terminal in the Workspace root, running the command
+       yap update               install the newest release of yap in place of this one
        yap agent-help           print the guide for Agents (the yap skill)
        yap help                 print this
        yap --version            print the version
@@ -62,6 +66,14 @@ pub(crate) fn run(args: &[String]) -> i32 {
         [command] if command == "agent-help" => {
             print!("{AGENT_HELP}");
             0
+        }
+        [command] if command == "update" => match update() {
+            Ok(()) => 0,
+            Err(e) => fail(&format!("{e:#}")),
+        },
+        [command, ..] if command == "update" => {
+            eprintln!("yap: update takes no arguments\n{USAGE}");
+            2
         }
         _ => match parse(args) {
             Ok(request) => send(request),
@@ -263,6 +275,26 @@ fn launch(workspace: &Path) -> std::io::Result<()> {
             .spawn()
             .map(drop),
     }
+}
+
+/// `yap update`: installs the release this install is offered, and tells a running app, whose menu
+/// then offers the restart. Never in a debug build, which doesn't run from an install (ADR 0010).
+fn update() -> anyhow::Result<()> {
+    anyhow::ensure!(!cfg!(debug_assertions), "this is a dev build, which doesn't update itself");
+    let exe = std::env::current_exe().and_then(std::fs::canonicalize).context("can't find the running yap")?;
+    let updater = Updater::new(Releases::from_env(), exe);
+    let running = updater.running().clone();
+    let Some(release) = updater.newer().context("can't look for a newer release")? else {
+        println!("yap {running} is up to date");
+        return Ok(());
+    };
+    println!("installing yap {}", release.version);
+    updater.install(&release).with_context(|| format!("can't install yap {}", release.version))?;
+    println!("updated yap {running} to {}", release.version);
+    if client::notify_updated(port(), &release.version.to_string()).is_ok() {
+        println!("the running yap app now offers a restart in its menu");
+    }
+    Ok(())
 }
 
 fn fail(message: &str) -> i32 {

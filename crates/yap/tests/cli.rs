@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use yap_core::server::{App, Server, Show, Wait};
+use yap_core::update::Version;
 use yap_core::{OpenWorkspace, Reference, Reply, ReplyWait, Waits};
 
 const YAP: &str = env!("CARGO_BIN_EXE_yap");
@@ -37,6 +38,8 @@ impl App for FakeApp {
     fn waiting(&self, _terminal: u32, _message: &str) -> Option<ReplyWait> {
         None
     }
+
+    fn update_installed(&self, _version: Version) {}
 }
 
 /// A git repository in the temp folder, removed when dropped.
@@ -345,4 +348,24 @@ fn a_wait_fails_when_the_app_quits_before_you_reply() {
 
     assert_eq!(output.status.code(), Some(1));
     assert!(stderr(&output).contains("quit"), "{}", stderr(&output));
+}
+
+#[test]
+fn update_in_a_dev_build_says_it_is_a_dev_build_and_changes_nothing() {
+    let running = start();
+
+    let output = yap(running.port, &running.repo.0, &["update"]).output().unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("dev build"), "{}", stderr(&output));
+    assert!(stdout(&output).is_empty(), "{}", stdout(&output));
+}
+
+#[test]
+fn update_takes_no_arguments() {
+    let running = start();
+
+    let output = yap(running.port, &running.repo.0, &["update", "now"]).output().unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
 }

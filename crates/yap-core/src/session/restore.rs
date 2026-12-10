@@ -26,6 +26,20 @@ impl Session {
         self.shared.state().restore.clone()
     }
 
+    /// What yap restarting into a new version would end in this Session, when you should be asked
+    /// first: a working Agent (`claude, working`) or another Program (its command line). `None`
+    /// at a shell's prompt, and for an Agent that isn't working, whose Conversation resumes (#11).
+    pub fn stops_on_restart(&self) -> Option<String> {
+        match running(&self.shared)? {
+            Running::Agent { name } => {
+                let working = self.overview().agent.is_some_and(|a| a.state == AgentState::Working);
+                working.then(|| format!("{name}, working"))
+            }
+            Running::Program { name } => Some(self.shared.state().command.clone().unwrap_or(name)),
+            Running::Prompt { .. } | Running::Shell { .. } => None,
+        }
+    }
+
     /// Resumes `conversation` once the shell is at its prompt, without sending the Agent anything.
     /// Does nothing for an Agent that yap has no adapter for, or in
     /// a shell without integration.
