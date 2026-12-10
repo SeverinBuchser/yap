@@ -9,9 +9,10 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use tauri::ipc::{CommandArg, CommandItem, InvokeError};
+use tauri::window::Color;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
 
-use yap_core::{Frame, Node, OpenWorkspace, Saved, Saver, Settings, Store, WindowId, Windows, Workspace};
+use yap_core::{Appearance, Frame, Node, OpenWorkspace, Saved, Saver, Settings, Store, WindowId, Windows, Workspace};
 
 use crate::files::Watched;
 use crate::remote::Remote;
@@ -148,6 +149,7 @@ pub(crate) fn create(app: &AppHandle, id: WindowId) -> Result<(), String> {
         }
     };
     let cascade = others.iter().find_map(|other| app.get_webview_window(&label(*other)));
+    apply_native_theme(app, id);
     show_window(&webview, frame, cascade.as_ref());
     crate::app::apply_zoom(app, id);
     crate::app::follow(&open, app, &remote, id);
@@ -155,6 +157,63 @@ pub(crate) fn create(app: &AppHandle, id: WindowId) -> Result<(), String> {
         remote.notice(id, unreadable);
     }
     Ok(())
+}
+
+/// What of the Theme the native window shows: its title bar, scrollbars and menus, and the colour behind
+/// the page.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Native {
+    /// Follow the system's appearance, rather than the Theme's.
+    follows_system: bool,
+    appearance: Appearance,
+    canvas: Option<[u8; 4]>,
+}
+
+impl Native {
+    pub(crate) fn of(open: &OpenWorkspace) -> Self {
+        let theme = open.theme();
+        Self { follows_system: open.follows_system(), appearance: theme.appearance, canvas: theme.rgba("canvas") }
+    }
+}
+
+/// Makes the native window wear the Theme's kind (ADR 0011): light or dark, or the system's own when the
+/// Theme follows it, and the Theme's canvas behind the page. Tauri sets the native theme for the whole
+/// app on macOS and Linux, so this runs for the window that's in use. Best effort: the page is themed
+/// all the same.
+pub(crate) fn apply_native_theme(app: &AppHandle, id: WindowId) {
+    let (Some(window), Some(webview)) = (app.state::<Arc<Registry>>().get(id), app.get_webview_window(&label(id)))
+    else {
+        return;
+    };
+    let native = Native::of(&window.open);
+    let set = || -> tauri::Result<()> {
+        if native.follows_system {
+            webview.set_theme(None)?;
+            window.open.set_system_appearance(appearance_of(webview.theme()?));
+        } else {
+            webview.set_theme(Some(match native.appearance {
+                Appearance::Light => tauri::Theme::Light,
+                Appearance::Dark => tauri::Theme::Dark,
+            }))?;
+        }
+        webview.set_background_color(native.canvas.map(|[r, g, b, a]| Color(r, g, b, a)))
+    };
+    if let Err(e) = set() {
+        eprintln!("yap: can't set the window's theme: {e}");
+    }
+}
+
+/// The system is now in `theme`'s mode, as window `id` reports.
+pub(crate) fn system_changed(app: &AppHandle, id: WindowId, theme: tauri::Theme) {
+    let Some(window) = app.state::<Arc<Registry>>().get(id) else { return };
+    window.open.set_system_appearance(appearance_of(theme));
+}
+
+fn appearance_of(theme: tauri::Theme) -> Appearance {
+    match theme {
+        tauri::Theme::Light => Appearance::Light,
+        _ => Appearance::Dark,
+    }
 }
 
 /// Window `id` is gone: drops what it kept, and ends its Terminals.

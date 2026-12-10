@@ -2,6 +2,7 @@
 //! Tauri commands the page calls are in `files` (files and the History), `terminals` (Sessions) and
 //! `remote` (what the CLI asked for); `windows` makes the windows.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,8 +12,8 @@ use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 
 use yap_core::server::Server;
 use yap_core::{
-    Frame, Node, OpenError, Opened, ShellIntegration, Store, Waits, WindowId, Windows, create_settings, data_folder,
-    settings_file, step_zoom,
+    Appearance, Frame, Node, OpenError, Opened, ShellIntegration, Store, Theme, Waits, WindowId, Windows,
+    create_settings, data_folder, settings_file, step_zoom,
 };
 
 use crate::files;
@@ -45,8 +46,9 @@ pub(crate) fn run(path: Option<PathBuf>, last: bool) {
         Store::new(data_folder(cfg!(debug_assertions), env).unwrap_or_else(|| std::env::temp_dir().join("yap")));
     let settings = settings_file(cfg!(debug_assertions), |key| std::env::var(key).ok());
     if let Some(folder) = settings.as_deref().and_then(Path::parent) {
-        // Best effort: edits to your settings file can only be followed in a folder that's there.
-        let _ = std::fs::create_dir_all(folder);
+        // Best effort: edits to your settings file, and new theme files, can only be followed in
+        // folders that are there.
+        let _ = std::fs::create_dir_all(folder.join("themes"));
     }
     let windows = Arc::new(Windows::new(settings, store.clone()));
     let start = match path {
@@ -146,7 +148,12 @@ pub(crate) fn run(path: Option<PathBuf>, last: bool) {
             let Some(id) = windows::id_of(window.label()) else { return };
             match event {
                 WindowEvent::Moved(_) | WindowEvent::Resized(_) => note_frame(app, id),
-                WindowEvent::Focused(true) => app.state::<Arc<Windows>>().used(id),
+                WindowEvent::Focused(true) => {
+                    app.state::<Arc<Windows>>().used(id);
+                    // The native theme is the app's, not the window's: it follows the window in use.
+                    windows::apply_native_theme(app, id);
+                }
+                WindowEvent::ThemeChanged(theme) => windows::system_changed(app, id, *theme),
                 // What's open is what comes back: not what's left once Terminals end.
                 WindowEvent::CloseRequested { .. } => save_and_close(app, id),
                 WindowEvent::Destroyed => windows::closed(app, id),
@@ -209,6 +216,7 @@ fn reopen(app: &AppHandle, has_visible_windows: bool) {
 pub(crate) fn follow(open: &Arc<yap_core::OpenWorkspace>, app: &AppHandle, remote: &Arc<Remote>, id: WindowId) {
     let (app, remote, following) = (app.clone(), Arc::clone(remote), Arc::downgrade(open));
     let before = std::sync::Mutex::new(open.settings().zoom);
+    let native = std::sync::Mutex::new(windows::Native::of(open));
     open.listen(move |notices| {
         for notice in notices {
             remote.notice(id, notice);
@@ -222,6 +230,10 @@ pub(crate) fn follow(open: &Arc<yap_core::OpenWorkspace>, app: &AppHandle, remot
                 window.set_zoom(None);
             }
             apply_zoom(&app, id);
+        }
+        let now = windows::Native::of(&open);
+        if std::mem::replace(&mut *native.lock().unwrap_or_else(|e| e.into_inner()), now.clone()) != now {
+            windows::apply_native_theme(&app, id);
         }
         remote.workspace_changed(id);
     });
@@ -423,8 +435,25 @@ pub(crate) struct WorkspaceInfo {
     font: FontInfo,
     /// The window's zoom, in percent.
     zoom: f64,
+    theme: ThemeInfo,
     places: Vec<PlaceInfo>,
     scopes: Vec<ScopeInfo>,
+}
+
+/// The Theme the window wears: its colours by name, and as the CSS variables the page sets (ADR 0009).
+#[derive(Serialize)]
+struct ThemeInfo {
+    name: String,
+    appearance: Appearance,
+    colors: BTreeMap<String, String>,
+    variables: BTreeMap<String, String>,
+}
+
+impl From<Theme> for ThemeInfo {
+    fn from(theme: Theme) -> Self {
+        let variables = theme.variables().into_iter().collect();
+        Self { name: theme.name, appearance: theme.appearance, colors: theme.colors, variables }
+    }
 }
 
 /// The font the Settings choose, its size being Terminals' only.
@@ -474,6 +503,7 @@ pub(crate) async fn window_workspace(window: Win) -> Result<WorkspaceInfo, Strin
         agent: settings.default_agent,
         font: FontInfo { family: settings.font_family, size: settings.font_size },
         zoom: window.zoom(),
+        theme: window.open.theme().into(),
         places: infos.collect(),
         scopes: scopes.map(|s| ScopeInfo { name: s.name, roots: s.roots.iter().map(|r| text(r)).collect() }).collect(),
     })

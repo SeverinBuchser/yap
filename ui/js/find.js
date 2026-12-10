@@ -5,6 +5,7 @@
 import { h } from "./dom.js";
 import { nodeOfCard } from "./layout.js";
 import { chord } from "./keys.js";
+import { colorOf, terminalTheme, findingTheme } from "./theme.js";
 
 /** The most matches the count names. */
 const MAX_COUNT = 1000;
@@ -198,9 +199,10 @@ class TerminalFinder {
 
   constructor(card, changed) {
     const { term, search } = card.finding;
-    Object.assign(this, { card, term, search, text: null, at: -1, total: 0, theme: term.options.theme });
+    Object.assign(this, { card, term, search, text: null, at: -1, total: 0 });
     // The match you're at is selected: the selection looks like one meanwhile.
-    term.options.theme = { ...this.theme, selectionBackground: "#ffca85", selectionInactiveBackground: "#ffca85", selectionForeground: "#15141b" };
+    card.finding.finder = this;
+    term.options.theme = findingTheme();
     this.listening = [
       search.onDidChangeResults(({ resultIndex, resultCount }) => { this.at = resultIndex; this.total = resultCount; changed(); }),
       // Another screen is another text.
@@ -211,7 +213,10 @@ class TerminalFinder {
   settings() {
     return {
       regex: options.regex, caseSensitive: options.matchCase,
-      decorations: { matchBackground: "#5c4a2e", matchOverviewRuler: "#5c4a2e", activeMatchBackground: "#ffca85", activeMatchColorOverviewRuler: "#ffca85" },
+      decorations: {
+        matchBackground: colorOf("findMatch"), matchOverviewRuler: colorOf("findMatch"),
+        activeMatchBackground: colorOf("warning"), activeMatchColorOverviewRuler: colorOf("warning"),
+      },
     };
   }
 
@@ -257,7 +262,8 @@ class TerminalFinder {
     // The addon may still be about to find again after new output. With nothing to find it'd drop
     // the selection, so it's left with the match, no longer highlighted.
     if (found && this.text) this.search.findPrevious(this.text, { ...this.settings(), decorations: undefined, incremental: true }, { noScroll: true });
-    this.term.options.theme = this.theme;
+    this.card.finding.finder = null;
+    this.term.options.theme = terminalTheme();
     if (focus) this.term.focus();
   }
 }

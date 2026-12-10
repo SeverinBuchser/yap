@@ -1,6 +1,6 @@
 //! The Workspace a window has open: the folder or Workspace file it was opened with, the Settings
 //! that apply in it, and the environment of its Terminals. It follows edits to the Workspace file
-//! and to your settings file, and keeps the last good version when one breaks.
+//! and to your settings file and theme files, and keeps the last good version when one breaks.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use crate::place::PlaceError;
 use crate::settings::{self, Layer, Settings};
+use crate::theme::{self, Appearance, Theme, UserThemes};
 use crate::watch::FileWatch;
 use crate::workspace::Workspace;
 use crate::workspace_file::{Contents, WorkspaceFileError, is_workspace_file};
@@ -35,14 +36,16 @@ pub enum OpenError {
 }
 
 /// Hears that the Workspace or the Settings changed, and what to tell you about it.
-type Listener = Box<dyn Fn(Vec<String>) + Send>;
+type Listener = Arc<dyn Fn(Vec<String>) + Send + Sync>;
 
 /// The Workspace a window has open (ADR 0004).
 pub struct OpenWorkspace {
     state: Mutex<State>,
     settings_file: Option<PathBuf>,
+    /// Your `themes/` folder, next to your settings file, with its links resolved, if it's there.
+    themes_folder: Option<PathBuf>,
     listener: Mutex<Option<Listener>>,
-    /// Reports edits to the two files; `None` where the OS gives no way to watch files.
+    /// Reports edits to the files; `None` where the OS gives no way to watch files.
     watch: Option<FileWatch>,
     /// Opened only to show a file (#24): there are no Folders, and nothing to save or remember.
     empty: bool,
@@ -56,6 +59,12 @@ struct State {
     /// What your settings file sets, and the text last read from it.
     user: Layer,
     user_text: Option<String>,
+    /// The theme files in your `themes/` folder.
+    themes: UserThemes,
+    /// Whether the system is in light or dark mode, as the app last said.
+    system: Appearance,
+    /// What was last said about a Theme that doesn't exist, so it's said once.
+    theme_problem: Option<String>,
     /// What to tell you, once someone listens.
     notices: Vec<String>,
 }
@@ -94,12 +103,18 @@ impl OpenWorkspace {
             file: read.file,
             user: Layer::default(),
             user_text: None,
+            themes: UserThemes::default(),
+            system: Appearance::Dark,
+            theme_problem: None,
             notices: read.notices,
         };
+        let themes_folder =
+            settings_file.as_deref().and_then(theme::themes_folder).and_then(|folder| folder.canonicalize().ok());
         let (changes, changed) = mpsc::channel();
         let open = Arc::new(Self {
             state: Mutex::new(state),
             settings_file,
+            themes_folder,
             listener: Mutex::default(),
             watch: start_watch(changes),
             empty,
@@ -110,7 +125,14 @@ impl OpenWorkspace {
         if let Some(file) = open.file() {
             open.watch(&file);
         }
+        if let (Some(watch), Some(folder)) = (&open.watch, &open.themes_folder)
+            && let Err(e) = watch.watch_folder(folder)
+        {
+            eprintln!("yap: {e}");
+        }
         open.reload_settings();
+        open.reload_themes();
+        open.check_theme();
         let following: Weak<Self> = Arc::downgrade(&open);
         std::thread::spawn(move || {
             while changed.recv().is_ok() {
@@ -175,6 +197,47 @@ impl OpenWorkspace {
         state.contents.settings.over(state.user.over_as_yours(Settings::default()))
     }
 
+    /// The Theme the window wears: the one the Settings pick, with the system's appearance as the
+    /// app last said.
+    pub fn theme(&self) -> Theme {
+        let (settings, themes, system) = self.theme_inputs();
+        theme::resolve(&themes, &settings.theme, system).0
+    }
+
+    /// Every Theme there is: the built-in ones and the ones in your `themes/` folder.
+    pub fn themes(&self) -> Vec<Theme> {
+        self.state().themes.all()
+    }
+
+    /// Whether the Theme in use changes with the system's appearance, so the window's own theme
+    /// should follow the system's too.
+    pub fn follows_system(&self) -> bool {
+        self.settings().theme.follows_system()
+    }
+
+    /// Tells the window the system is now in `appearance` (light or dark mode). It's heard like any
+    /// other change when the Theme follows it.
+    pub fn set_system_appearance(&self, appearance: Appearance) {
+        let follows = {
+            let mut state = self.state();
+            if state.system == appearance {
+                return;
+            }
+            state.system = appearance;
+            state.contents.settings.over(state.user.over_as_yours(Settings::default())).theme.follows_system()
+        };
+        if follows {
+            self.tell(Vec::new());
+        }
+    }
+
+    /// The Settings, the Themes and the system's appearance, as one read.
+    fn theme_inputs(&self) -> (Settings, Vec<Theme>, Appearance) {
+        let state = self.state();
+        let settings = state.contents.settings.over(state.user.over_as_yours(Settings::default()));
+        (settings, state.themes.all(), state.system)
+    }
+
     /// The variables of a new Terminal, read now, and what's wrong with the env file.
     pub fn environment(&self) -> (Vec<(String, String)>, Vec<String>) {
         let (contents, file) = {
@@ -221,19 +284,21 @@ impl OpenWorkspace {
 
     /// Calls `listener` whenever the Workspace or the Settings change, with what to tell you about
     /// it, and right away if there's something to tell already.
-    pub fn listen(&self, listener: impl Fn(Vec<String>) + Send + 'static) {
+    pub fn listen(&self, listener: impl Fn(Vec<String>) + Send + Sync + 'static) {
         let notices = std::mem::take(&mut self.state().notices);
         if !notices.is_empty() {
             listener(notices);
         }
-        *self.listener.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(listener));
+        *self.listener.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(listener));
     }
 
     /// Reads the Workspace file and your settings file again, if they changed.
     fn reload(&self) {
         let settings = self.reload_settings();
         let file = self.reload_file();
-        if settings || file {
+        let themes = self.reload_themes();
+        let said = self.check_theme();
+        if settings || file || themes || said {
             let notices = std::mem::take(&mut self.state().notices);
             self.tell(notices);
         }
@@ -264,6 +329,30 @@ impl OpenWorkspace {
         }
         state.user_text = text;
         true
+    }
+
+    /// Reads your theme files again; whether any changed.
+    fn reload_themes(&self) -> bool {
+        let Some(folder) = &self.themes_folder else { return false };
+        let mut state = self.state();
+        let mut notices = Vec::new();
+        let changed = state.themes.reload(folder, &mut notices);
+        state.notices.extend(notices);
+        changed
+    }
+
+    /// Says once that the Settings name a Theme there isn't; whether it did.
+    fn check_theme(&self) -> bool {
+        let (settings, themes, system) = self.theme_inputs();
+        let problem = theme::resolve(&themes, &settings.theme, system).1;
+        let mut state = self.state();
+        if problem == state.theme_problem {
+            return false;
+        }
+        state.theme_problem.clone_from(&problem);
+        let said = problem.is_some();
+        state.notices.extend(problem);
+        said
     }
 
     /// Reads the Workspace file again; whether it changed.
@@ -298,7 +387,9 @@ impl OpenWorkspace {
     }
 
     fn tell(&self, notices: Vec<String>) {
-        match self.listener.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        // Without the lock: what hears it may tell the window more (the system's appearance, say).
+        let listener = self.listener.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        match listener {
             Some(listener) => listener(notices),
             None => self.state().notices.extend(notices),
         }

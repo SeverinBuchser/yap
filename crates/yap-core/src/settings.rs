@@ -1,4 +1,4 @@
-//! yap's Settings (#13): the font, its size, the zoom, the default Agent and whether to check for updates, from your
+//! yap's Settings (#13): the font, its size, the zoom, the default Agent, the Theme and whether to check for updates, from your
 //! `settings.json`, with what a Workspace file sets over them key by key.
 
 use std::path::{Path, PathBuf};
@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::jsonc;
+use crate::theme::{self, ThemeSetting};
 
 /// How much one step zooms, in percent.
 const ZOOM_STEP: f64 = 10.0;
@@ -30,6 +31,8 @@ pub struct Settings {
     /// Whether the app looks for a newer release, at launch and daily (ADR 0010). Only your
     /// `settings.json` sets it: a Workspace file can't.
     pub check_for_updates: bool,
+    /// Which Theme the window wears: a name, or one for light and one for dark (ADR 0011).
+    pub theme: ThemeSetting,
 }
 
 impl Default for Settings {
@@ -40,6 +43,7 @@ impl Default for Settings {
             zoom: 100.0,
             default_agent: "claude".to_owned(),
             check_for_updates: true,
+            theme: ThemeSetting::default(),
         }
     }
 }
@@ -51,12 +55,13 @@ pub(crate) struct Layer {
     font_size: Option<f64>,
     zoom: Option<f64>,
     default_agent: Option<String>,
+    theme: Option<ThemeSetting>,
     /// Set by your settings file only (`parse`): a Workspace file's Layer never holds it.
     check_for_updates: Option<bool>,
 }
 
 /// The keys of a Layer in the file it's read from.
-pub(crate) const KEYS: &[&str] = &["font", "zoom", "defaultAgent"];
+pub(crate) const KEYS: &[&str] = &["font", "zoom", "defaultAgent", "theme"];
 
 impl Layer {
     /// What `get` finds under each key. A bad value sets nothing, and `problems` says so.
@@ -98,6 +103,7 @@ impl Layer {
             zoom,
             font_family: text("font.family", font("family"), "the name of a font", named),
             default_agent: text("defaultAgent", get("defaultAgent"), "a command name, without flags", command),
+            theme: theme::read_setting(get("theme"), problems),
             check_for_updates: None,
         }
     }
@@ -111,6 +117,7 @@ impl Layer {
             font_size: self.font_size.unwrap_or(below.font_size),
             zoom: self.zoom.unwrap_or(below.zoom),
             default_agent: self.default_agent.clone().unwrap_or(below.default_agent),
+            theme: self.theme.clone().unwrap_or(below.theme),
         }
     }
 }

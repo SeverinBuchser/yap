@@ -17,6 +17,7 @@ The file only needs what you want to change:
 | `font.size` | `13` | The font size of Terminals only |
 | `zoom` | `100` | The window's zoom, in percent, from 50 to 200. ⌘+ and ⌘− (Ctrl+Shift+ the same on Linux) change it for one window, and ⌘0 goes back to this. |
 | `defaultAgent` | `"claude"` | The Agent a Prompt starts: a command name, without flags |
+| `theme` | `"Aura Dark"` | The Theme: a name, or `{ "mode": "system", "light": "Aura Light", "dark": "Aura Dark" }` to follow the system's light or dark mode. See [Themes](themes.md), which also says how to write your own. |
 | `checkForUpdates` | `true` | Whether yap looks for a newer release at launch and then daily: see [Updates](#updates). `false` turns the check off. |
 
 It's JSON, with comments and trailing commas allowed. yap ignores keys it doesn't know. It also ignores a bad value, and says so in the window. If the whole file isn't valid JSON, yap keeps the Settings it had.

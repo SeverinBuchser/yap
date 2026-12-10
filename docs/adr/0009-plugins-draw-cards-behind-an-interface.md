@@ -11,7 +11,7 @@ A Plugin (issue #14) draws one kind of Card. It's web code that yap loads into a
 | Plugin | `send(message)` | send the command that opened the Card a message |
 | Plugin | `respond(response)` | respond to that command; yap closes the Card |
 
-yap also sets the Theme's colours as `--yap-*` CSS variables, and its `color-scheme`, on the Plugin page's root, and updates them when the Theme changes (#22). A Plugin uses them like any CSS variable.
+yap also sets the Theme's colours as `--yap-*` CSS variables, and its `color-scheme`, on the Plugin page's root, and updates them when the Theme changes (#22). A Plugin uses them like any CSS variable. A colour's name in kebab case, after `--yap-`, is the variable: `cardBorder` is `--yap-card-border`, `terminal.red` is `--yap-terminal-red`. `docs/themes.md` lists them all.
 
 Inputs, messages and responses are JSON that yap passes on without looking inside, so yap knows nothing about any one Plugin. A Plugin is a folder with `plugin.json` (its name, and the version of the interface it's written for), `index.html` and `plugin.js`. `yap plugin open <name> [<file>] --wait` opens its Card and prints its response, as `--wait` does for a Reply.
 

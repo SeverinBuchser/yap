@@ -10,6 +10,14 @@ A Card listing the scripts a Project defines, so you can run one without remembe
 - Running one opens a Terminal whose Program is that script, in the Project's folder.
 - Open questions: does a finished script's Terminal stay open to show its output and exit code? Can you pin the ones you run often? Should an Agent be able to see and start them too?
 
+## Importing themes
+
+Turning a theme from another tool into a yap Theme file (ADR 0011), so you can keep the one you already have.
+
+- VS Code's and Cursor's themes (`workbench.colorCustomizations`, `tokenColors` and the `terminal.ansi*` colours), iTerm2's `.itermcolors` files, and Ghostty's theme files, which are plain `palette = 4=#...` lines.
+- A command such as `yap theme import <file>`, which writes a file into `~/.config/yap/themes/`.
+- Open questions: which of yap's colours does a terminal-only theme leave out, and which Aura colours stand in? Does an imported Theme keep its source's name?
+
 ## Docker interface
 
 A Card showing the Docker containers on the machine, or the ones the Project's `compose.yaml` starts.

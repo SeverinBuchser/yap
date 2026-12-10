@@ -8,15 +8,9 @@ import { locatePaths, sessionRunning, cancelQueue } from "./backend.js";
 import { startDrag } from "./layout.js";
 import { W, fontStack } from "./workspace.js";
 import { TERMINAL, iconOf } from "./icons.js";
+import { terminalTheme, findingTheme } from "./theme.js";
 
 const { invoke, Channel } = window.__TAURI__.core;
-
-// Aura Dark's terminal colours, from the theme's own `terminal.*` entries, as Cursor shows them.
-const AURA_DARK = {
-  background: "#15141b", foreground: "#cdccce", cursor: "#adacae", cursorAccent: "#2d2d2d", selectionBackground: "#3d375e7f",
-  black: "#15141b", red: "#ff6767", green: "#61ffca", yellow: "#ffca85", blue: "#a277ff", magenta: "#61ffca", cyan: "#a277ff", white: "#cdccce",
-  brightBlack: "#2d2d2d", brightRed: "#ffca85", brightGreen: "#a277ff", brightYellow: "#ffca85", brightBlue: "#a277ff", brightMagenta: "#61ffca", brightCyan: "#61ffca", brightWhite: "#edecee",
-};
 
 /** The fewest columns and rows the terminal keeps before its Split folds: enough for Claude
  *  Code's prompt and a few lines of its output. */
@@ -54,7 +48,7 @@ export function createTerminal(hooks, headExtras, { dir = null, conversation = n
   const el = h("div", { class: "card termcard" }, head, h("div", { class: "frame" }, screen));
 
   const term = new Terminal({
-    theme: AURA_DARK,
+    theme: terminalTheme(),
     fontFamily: fontStack(),
     fontSize: W.font.size,
     cursorBlink: true,
@@ -109,6 +103,10 @@ export function createTerminal(hooks, headExtras, { dir = null, conversation = n
       term.options.fontFamily = fontStack();
       term.options.fontSize = W.font.size;
       if (card.id !== null) fit.fit();
+    },
+    /** Draws it in the Theme's colours. */
+    applyTheme() {
+      term.options.theme = card.finding.finder ? findingTheme() : terminalTheme();
     },
     /** The fewest pixels the Card needs for `MIN_COLS` × `MIN_ROWS`, once it's on screen. */
     minimum() {

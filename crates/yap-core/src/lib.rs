@@ -20,6 +20,7 @@ pub mod server;
 mod session;
 mod settings;
 mod shell;
+mod theme;
 pub mod update;
 mod watch;
 mod windows;
@@ -39,6 +40,7 @@ pub use saved::{Card, FileName, Frame, Node, RestorePoint, Saved, SavedError, Sa
 pub use session::{Overview, Program, ReplyWait, Running, Sent, Session, SessionError, Size};
 pub use settings::{Settings, create_settings, settings_file, step_zoom};
 pub use shell::{IntegrationError, ShellIntegration};
+pub use theme::{Appearance, COLORS, DEFAULT_THEME, Mode, Theme, ThemeSetting, builtin_themes, themes_folder};
 pub use watch::{FileWatch, WatchError};
 pub use windows::{Opened, RouteError, Routed, WindowId, Windows};
 pub use workspace::{FileAt, Folder, ListedFile, Member, Places, Scope, Workspace, reference_path};

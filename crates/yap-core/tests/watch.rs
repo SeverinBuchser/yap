@@ -116,3 +116,31 @@ fn a_file_watched_twice_is_still_reported_after_one_unwatch() {
 
     watching.wait_for_report(&file);
 }
+
+#[test]
+fn a_watched_folder_reports_every_file_in_it_even_one_made_later() {
+    let folder = Folder::new();
+    let watching = Watching::start();
+    watching.watch.watch_folder(&folder.0).unwrap();
+
+    let new = folder.file("new.json", "{}");
+
+    watching.wait_for_report(&new);
+}
+
+#[test]
+fn an_unwatched_folder_reports_nothing() {
+    let folder = Folder::new();
+    let other = Folder::new();
+    let watching = Watching::start();
+    watching.watch.watch_folder(&folder.0).unwrap();
+    let watched = other.file("a.md", "x\n");
+    watching.watch.watch(&watched).unwrap();
+    watching.watch.unwatch_folder(&folder.0);
+
+    folder.file("late.json", "{}");
+    std::fs::write(&watched, "changed\n").unwrap();
+    watching.wait_for_report(&watched);
+
+    assert!(!watching.reported().iter().any(|p| p.starts_with(&folder.0)), "an unwatched folder was reported");
+}

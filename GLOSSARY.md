@@ -54,7 +54,8 @@ _Avoid_: config, preferences, options
 
 **Theme**:
 A named set of colours for the window, its Cards and its Terminals, made for light or for dark. Your Settings name one Theme, or one for light and one for dark to follow the system.
-_Avoid_: colour scheme, skin, palette, appearance
+A Theme is made for light or for dark: that's its `appearance` in a theme file.
+_Avoid_: colour scheme, skin, palette
 
 **Folder**:
 One of the folders that make up a Workspace, anywhere on disk, in a git repository or not, with the submodules inside it. A file in nested Folders belongs to the innermost. Lowercase, a folder is any folder on disk.

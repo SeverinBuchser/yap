@@ -19,6 +19,7 @@ import { W, fontStack, inGit, badgeText, historyPlaces, onWorkspace, refreshWork
 import { HISTORY, search } from "./icons.js";
 import { showUpdate, confirmRestart } from "./update.js";
 import { MAC, chord, keys, newCardClick } from "./keys.js";
+import { applyTheme } from "./theme.js";
 
 const terminals = () => leaves(L.root).filter((l) => l.card.kind === "terminal").map((l) => l.card);
 
@@ -277,11 +278,13 @@ function applyWorkspace() {
   const style = document.documentElement.style;
   style.setProperty("--mono", fontStack());
   style.setProperty("--zoom", W.zoom / 100);
+  applyTheme();
   if (!L.root) return;
   const roots = new Set(W.places.map((p) => p.root));
   for (const { card } of leaves(L.root)) {
     card.workspaceChanged?.(roots);
     card.applyFont?.();
+    card.applyTheme?.();
   }
   refresh();
 }

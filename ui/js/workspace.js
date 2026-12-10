@@ -10,9 +10,9 @@ const POLL_MS = 4000;
 
 /** The Workspace: its root, your home folder, whether the window has no Workspace (it only shows
  *  files), its name, the Agent a Prompt starts, the font (its size being
- *  Terminals'), the window's zoom in percent, its Places (`[{ root, name, badges,
+ *  Terminals'), the window's zoom in percent, its Theme (`{ name, appearance, colors, variables }`, ADR 0011), its Places (`[{ root, name, badges,
  *  git, worktree }]`), and what a search can be narrowed to (`[{ name, roots }]`). */
-export const W = { root: null, home: null, empty: false, name: "", agent: "claude", font: { family: "Menlo", size: 13 }, zoom: 100, places: [], scopes: [] };
+export const W = { root: null, home: null, empty: false, name: "", agent: "claude", font: { family: "Menlo", size: 13 }, zoom: 100, places: [], scopes: [], theme: { name: "", appearance: "dark", colors: {}, variables: {} } };
 
 /** The font as CSS takes it, with Menlo where it isn't installed. */
 export const fontStack = () => `${JSON.stringify(W.font.family)}, Menlo, ui-monospace, monospace`;
