@@ -196,7 +196,7 @@ function paintBar(bar) {
       class: "who", title: terminal ? "Show its Terminal" : "",
       onclick: () => terminal && barHooks.show(terminal),
     }, terminal ? `${terminal.label()} in Terminal ${terminal.id}` : "An Agent"), wait.message ? h("span", { class: "ask" }, wait.message) : "");
-    bar.input.placeholder = referencesOf(wait).length ? "Your Reply, with the references  ⏎" : "Reply (reference lines or a commit to add them)  ⏎";
+    bar.input.placeholder = referencesOf(wait).length ? "Your Reply, with the references  ⏎" : "Reply  ⏎";
     bar.tail.replaceChildren(
       card.waits.length > 1 ? h("span", { class: "more" }, `${card.waits.length - 1} more waiting`) : "",
       h("button", { class: "chip mini done", title: "Done: reply with nothing to add", onclick: () => reply(bar, true) }, "Done"));
@@ -231,7 +231,7 @@ function placeholder(target, card, withRefs) {
   const hint = hintFor(target);
   if (withRefs) return hint ? `What about it?  ⏎ ${hint.charAt(0).toLowerCase()}${hint.slice(1)}` : "What about it?";
   if (!hint) return card.kind === "viewer" ? "Select text to reference it" : "";
-  return card.kind === "viewer" ? `${hint}…  (select text to reference it)` : `${hint}…`;
+  return `${hint}…`;
 }
 
 // ---------- the select over the Target ----------
