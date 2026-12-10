@@ -93,6 +93,8 @@ pub enum Card {
     Search,
     /// The Find Card.
     Find,
+    /// The Settings Card.
+    Settings,
 }
 
 /// A file, as the page names it: the root of its Place, and its path in it.

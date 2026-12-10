@@ -104,7 +104,7 @@ yap app.yap-workspace                                 # open it
 
 A Workspace file lists several Folders, and holds the Workspace's environment variables and settings: see [the guide to Workspace files](docs/workspace-file.md). yap also opens Cursor's and VS Code's `.code-workspace` files.
 
-Your [Settings](docs/settings.md) (the font, its size, the zoom and the default Agent) are in `~/.config/yap/settings.json` (`$XDG_CONFIG_HOME/yap/` on Linux), which ⌘, opens. ⌘+, ⌘− and ⌘0 zoom the window.
+Your [Settings](docs/settings.md) (the font, its size, the zoom and the default Agent) are in `~/.config/yap/settings.json` (`$XDG_CONFIG_HOME/yap/` on Linux), which ⌘, edits in the Settings Card. ⌘+, ⌘− and ⌘0 zoom the window.
 
 ⌘F finds text in the Card you're in, and ⇧⌘F in all files of the Workspace.
 

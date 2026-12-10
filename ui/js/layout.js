@@ -3,9 +3,9 @@
 // into a Stack while its Cards don't fit. Resizing the window runs no script.
 //
 // A node is { id, type: "leaf", card } or { id, type: "row" | "col" | "stack", kids, sizes }.
-// A card is a Terminal, a Viewer, the History, a Search or the Find Card:
+// A card is a Terminal, a Viewer, the History, a Search, the Find Card or the Settings Card:
 // { kind, el, closable(), label(), iconEl(), title(), saved(), badges?(), dispose?() }, kind being "terminal",
-// "viewer", "history", "search" or "find"; `badges()` gives what its tab shows after the name (an Agent's
+// "viewer", "history", "search", "find" or "settings"; `badges()` gives what its tab shows after the name (an Agent's
 // dot, a mark while an Agent waits on it), and `saved()` what's saved of it.
 
 import { h } from "./dom.js";

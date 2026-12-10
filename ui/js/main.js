@@ -1,20 +1,21 @@
 // The window: a title bar with the search, and Cards in a Layout you arrange: Terminals, Viewers,
-// the History, Searches and the Find Card. It shows what the CLI asks for (ADR 0005), keeps the Target, and tells
+// the History, Searches, the Find Card and the Settings Card. It shows what the CLI asks for (ADR 0005), keeps the Target, and tells
 // you when an Agent is done or blocked where you can't see it.
 
-import { h, base, toast, notice } from "./dom.js";
+import { h, base, notice } from "./dom.js";
 import { createTerminal, stateDot, stateTitle } from "./terminal.js";
 import { L, start, save, render, refresh, focused, nodeOfCard, closeCard, addCard, replaceCard, leaves, lastUsed, touch } from "./layout.js";
 import { Viewer, openFile, hooks } from "./viewer.js";
 import { barHooks, paintBars, addWait, wireReferences } from "./promptbar.js";
 import { Search } from "./search.js";
 import { FindCard } from "./findcard.js";
+import { SettingsCard } from "./settings.js";
 import { History } from "./history.js";
 import { splitButton, closeFan, fanOpen } from "./splitmenu.js";
 import { openPalette, closePalette, paletteOpen } from "./palette.js";
 import { openFind, findKey, checkFind, selectedText } from "./find.js";
 import { showPeek, peekSoon, peekLeave, hidePeek, expandPeek, peekShown } from "./peek.js";
-import { listenRemote, seenSession, notify, zoom, editSettings, openWorkspaceDialog, savedLayout, saveLayout } from "./backend.js";
+import { listenRemote, seenSession, notify, zoom, openWorkspaceDialog, savedLayout, saveLayout } from "./backend.js";
 import { W, fontStack, inGit, badgeText, historyPlaces, onWorkspace, refreshWorkspace } from "./workspace.js";
 import { HISTORY, search } from "./icons.js";
 import { showUpdate, confirmRestart } from "./update.js";
@@ -113,6 +114,15 @@ function showFind(text = "") {
   const card = findCard() ?? addTab(new FindCard()).card;
   touch(nodeOfCard(card).id);
   if (text) card.look(text);
+  card.focus();
+}
+
+/** Shows the Settings Card, there being one at most: as a new tab on the Card used last, or brought
+ *  forward if it's open already. */
+function showSettings() {
+  const shown = leaves(L.root).find((l) => l.card.kind === "settings");
+  const card = shown?.card ?? addTab(new SettingsCard()).card;
+  touch(nodeOfCard(card).id);
   card.focus();
 }
 
@@ -295,6 +305,7 @@ function restoreCard(saved) {
   if (saved.kind === "viewer") return Viewer.restore(saved);
   if (saved.kind === "history") return new History(saved.root, { filter: saved.path });
   if (saved.kind === "find") return new FindCard();
+  if (saved.kind === "settings") return new SettingsCard();
   if (saved.kind === "search") return new Search("center", { focus: false });
   return newTerminal({ dir: saved.dir, conversation: saved.conversation });
 }
@@ -332,7 +343,7 @@ addEventListener("keydown", (e) => {
   }
   // ⌘O is in macOS's File menu; the page takes it where there's no menu bar (#20).
   if (!MAC && cmd && key === "o") { take(); openWorkspaceDialog(); return; }
-  if (cmd && key === ",") { take(); editSettings().catch((err) => toast(String(err))); return; }
+  if (cmd && key === ",") { take(); closePalette(); closeFan(true); hidePeek(); showSettings(); return; }
   if (cmd && key === "d") {
     take();
     const n = focused();

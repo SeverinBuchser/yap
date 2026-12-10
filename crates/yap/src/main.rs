@@ -11,6 +11,7 @@ mod cli;
 mod files;
 mod menu;
 mod remote;
+mod settings;
 mod terminals;
 mod update;
 mod windows;

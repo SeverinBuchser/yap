@@ -12,13 +12,14 @@ use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 
 use yap_core::server::Server;
 use yap_core::{
-    Appearance, Frame, Node, OpenError, Opened, ShellIntegration, Store, Theme, Waits, WindowId, Windows,
-    create_settings, data_folder, settings_file, step_zoom,
+    Appearance, Frame, Node, OpenError, Opened, SettingsScope, ShellIntegration, Store, Theme, Waits, WindowId,
+    Windows, create_settings, data_folder, settings_file, step_zoom,
 };
 
 use crate::files;
 use crate::menu;
 use crate::remote::{self, Remote};
+use crate::settings;
 use crate::terminals::{self, Launch, Sessions};
 use crate::update::{self, SelfUpdate};
 use crate::windows::{self, Registry, Win};
@@ -45,10 +46,10 @@ pub(crate) fn run(path: Option<PathBuf>, last: bool) {
     let store =
         Store::new(data_folder(cfg!(debug_assertions), env).unwrap_or_else(|| std::env::temp_dir().join("yap")));
     let settings = settings_file(cfg!(debug_assertions), |key| std::env::var(key).ok());
-    if let Some(folder) = settings.as_deref().and_then(Path::parent) {
+    if let Some(folder) = settings.as_deref().and_then(yap_core::themes_folder) {
         // Best effort: edits to your settings file, and new theme files, can only be followed in
         // folders that are there.
-        let _ = std::fs::create_dir_all(folder.join("themes"));
+        let _ = std::fs::create_dir_all(folder);
     }
     let windows = Arc::new(Windows::new(settings, store.clone()));
     let start = match path {
@@ -123,6 +124,10 @@ pub(crate) fn run(path: Option<PathBuf>, last: bool) {
             save_layout,
             zoom,
             edit_settings,
+            settings::settings_view,
+            settings::change_setting,
+            settings::reset_settings,
+            settings::installed_fonts,
             update::install_update,
             update::restart_update,
             update::restart_anyway,
@@ -395,12 +400,15 @@ fn zoom(app: AppHandle, window: Win, steps: i32) {
     apply_zoom(&app, window.id);
 }
 
-/// Opens your settings file in the system's default text editor, creating it first if needed.
+/// Opens your settings file, or with `scope` the window's Workspace file, in the system's default text
+/// editor, creating your settings file first if needed.
 #[tauri::command]
-async fn edit_settings() -> Result<(), String> {
-    let file = settings_file(cfg!(debug_assertions), |key| std::env::var(key).ok()).ok_or("HOME isn't set")?;
-    let error = |e: std::io::Error| format!("can't open {}: {e}", file.display());
-    create_settings(&file).map_err(error)?;
+async fn edit_settings(window: Win, scope: Option<SettingsScope>) -> Result<(), String> {
+    let scope = scope.unwrap_or(SettingsScope::You);
+    let file = window.open.scope_file(scope).map_err(|e| e.to_string())?;
+    if scope == SettingsScope::You {
+        create_settings(&file).map_err(|e| format!("can't open {}: {e}", file.display()))?;
+    }
     let default_app = default_text_app();
     for words in yap_core::text_editor_commands(&file, default_app.as_deref()) {
         let [program, args @ ..] = words.as_slice() else { continue };

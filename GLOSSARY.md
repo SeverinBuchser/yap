@@ -88,8 +88,11 @@ _Avoid_: Log (that's git's command), timeline
 ## Window
 
 **Card**:
-One thing shown in the window: a Terminal, a Viewer, the History, a Search, or the Find Card.
+One thing shown in the window: a Terminal, a Viewer, the History, a Search, the Find Card, or the Settings Card.
 _Avoid_: Pane, panel, tab (a tab is how a Card shows in a Stack)
+
+**Settings Card**:
+The Card where yap's Settings are changed, built into yap rather than a Plugin: each Setting has a control, in two scopes, You (your settings file) and This Workspace (the Workspace file, when the window has one). It's the only thing that writes those files, and it drops their comments.
 
 **Plugin**:
 What draws one kind of Card and responds to whoever opened it. It can do only what yap's plugin interface allows.

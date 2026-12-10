@@ -19,8 +19,23 @@ export const zoom = (steps) => invoke("zoom", { steps });
 /** Asks which folder to open in a window of its own (⌘O). */
 export const openWorkspaceDialog = () => invoke("open_workspace_dialog").catch((e) => console.error("yap:", e));
 
-/** Opens your settings file in the system's text editor. */
-export const editSettings = () => invoke("edit_settings");
+/** Opens your settings file ("you"), or the window's Workspace file ("workspace"), in the system's text editor. */
+export const editSettings = (scope = "you") => invoke("edit_settings", { scope });
+
+/** What the Settings Card shows: `{ settings: [{ key, description, default, you_only }], you, workspace, themes, default_light, default_dark }`, each scope with `theme_in_use`,
+ *  `you` and `workspace` (null without a Workspace file) being `{ file, error, values: [{ key, value, shown,
+ *  problem, overridden }] }`, and each Theme `{ name, appearance, colors }`. */
+export const settingsView = () => invoke("settings_view");
+
+/** Sets the Setting `key` in the file of `scope` ("you" or "workspace") to `value`, or removes it when
+ *  `value` is null. The core checks it: this fails with what's wrong. */
+export const changeSetting = (scope, key, value) => invoke("change_setting", { scope, key, value });
+
+/** Removes every Setting from the file of `scope`. */
+export const resetSettings = (scope) => invoke("reset_settings", { scope });
+
+/** The font families installed here, for suggestions. */
+export const installedFonts = () => invoke("installed_fonts");
 
 /** Which of `paths`, as Session `id` printed them, name files in the Workspace: for each,
  *  `{ root, path }`, or null. */

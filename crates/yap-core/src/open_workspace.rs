@@ -7,6 +7,8 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
+mod settings_card;
+
 use crate::place::PlaceError;
 use crate::settings::{self, Layer, Settings};
 use crate::theme::{self, Appearance, Theme, UserThemes};
@@ -232,7 +234,7 @@ impl OpenWorkspace {
     }
 
     /// The Settings, the Themes and the system's appearance, as one read.
-    fn theme_inputs(&self) -> (Settings, Vec<Theme>, Appearance) {
+    pub(crate) fn theme_inputs(&self) -> (Settings, Vec<Theme>, Appearance) {
         let state = self.state();
         let settings = state.contents.settings.over(state.user.over_as_yours(Settings::default()));
         (settings, state.themes.all(), state.system)

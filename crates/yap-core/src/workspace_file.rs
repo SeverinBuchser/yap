@@ -62,6 +62,30 @@ fn format_of(path: &Path) -> Option<Format> {
     }
 }
 
+/// Lets `edit` change yap's Settings in the JSON `object` of the Workspace file at `path`: it gets
+/// the map they're in and what each key starts with there (nothing in a `.yap-workspace`, `yap.` in
+/// the `settings` of a `.code-workspace`, which is added only if `edit` leaves something in it).
+pub(crate) fn edit_settings(
+    path: &Path,
+    object: &mut Map<String, Value>,
+    edit: impl FnOnce(&mut Map<String, Value>, &str),
+) -> Result<(), String> {
+    match format_of(path) {
+        Some(Format::Yap) => edit(object, ""),
+        Some(Format::Code) => {
+            let had = object.contains_key(CODE_SETTINGS);
+            let slot = object.entry(CODE_SETTINGS).or_insert_with(|| Value::Object(Map::new()));
+            let Value::Object(settings) = slot else { return Err("its settings should be an object".to_owned()) };
+            edit(settings, CODE_PREFIX);
+            if !had && settings.is_empty() {
+                object.shift_remove(CODE_SETTINGS);
+            }
+        }
+        None => return Err(format!("a Workspace file's name ends in .{YAP} or .{CODE}")),
+    }
+    Ok(())
+}
+
 /// What a Workspace file says, its paths resolved against the folder it's in.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Contents {

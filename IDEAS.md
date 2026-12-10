@@ -60,3 +60,10 @@ Read a theme from VS Code, iTerm2 or Ghostty as a yap Theme (#22). They'd give t
 ## A text editor
 
 Edit a file in yap, in its Viewer, instead of opening another editor: the settings file (#23), a Workspace file, a file an Agent showed you. Open questions: how much of an editor it is (syntax colours, find and replace, several cursors), and what happens when an Agent changes the file while you edit it.
+
+## A text editor in yap
+
+An editing mode for the Viewer, so a file opens in yap itself and not in another app.
+
+- The first use is your settings file: the Settings Card's "Edit settings.json" link would open it in yap rather than in your system's text editor, which on Linux is often the wrong app for a `.json` file.
+- Open questions: edit any file, or only the ones yap owns? Which keys and features does it need before it stops being a toy: undo, search and replace, syntax highlighting it already has?

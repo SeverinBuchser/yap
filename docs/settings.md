@@ -1,6 +1,6 @@
 # Settings
 
-yap's Settings are in `~/.config/yap/settings.json` (`$XDG_CONFIG_HOME/yap/settings.json` on Linux, when that variable names an absolute path). ⌘, (Ctrl+Shift+, on Linux) opens it in your text editor, and creates it if there's none yet: the default app for `text/plain` on Linux, falling back to `xdg-open`, which often picks a browser for a `.json` file. Edits apply at once.
+yap's Settings are in `~/.config/yap/settings.json` (`$XDG_CONFIG_HOME/yap/settings.json` on Linux, when that variable names an absolute path). ⌘, (Ctrl+Shift+, on Linux) opens the Settings Card, where each Setting has a control, a description and a button to reset it. Changes apply at once, with no Save button. The Card's **Edit settings.json** link opens the file in your text editor instead, and creates it if there's none yet: the default app for `text/plain` on Linux, falling back to `xdg-open`, which often picks a browser for a `.json` file. Edits apply at once.
 
 ```jsonc
 {
@@ -23,6 +23,12 @@ The file only needs what you want to change:
 It's JSON, with comments and trailing commas allowed. yap ignores keys it doesn't know. It also ignores a bad value, and says so in the window. If the whole file isn't valid JSON, yap keeps the Settings it had.
 
 A [Workspace file](workspace-file.md) can override any of them but `checkForUpdates`, key by key: one that sets only `font.size` keeps your `font.family`. Updates are for the whole app, so only your Settings file sets `checkForUpdates`; a Workspace file that sets it is ignored.
+
+## The Settings Card
+
+The Card has two scopes. **You** changes your settings file; under it, a Setting the Workspace file overrides says so. **This Workspace** changes the window's [Workspace file](workspace-file.md), under `yap.` in a `.code-workspace` and plainly in a `.yap-workspace`; it shows only when the window has one (a single folder has none, and `yap save` makes one). `checkForUpdates` is under You only. A filter field at the top narrows the list, and a bad value in a file shows next to its key.
+
+When you change a Setting, yap rewrites the file as JSON, keeping the order of its keys. **The Card drops comments** (yap still reads a file that has them), as `yap save` does for a `.code-workspace`. A Setting set back to its default removes its key under You, so the file only holds what differs. **Reset all settings** asks first, then leaves your file as `{}`; in a Workspace file it removes only the Settings. While a file isn't valid JSON the Card doesn't write it: it says so, and the edit link opens the file for you to fix.
 
 A debug build of yap reads `yap-dev/settings.json` in the same folder instead. `YAP_SETTINGS` points any build at another file.
 
