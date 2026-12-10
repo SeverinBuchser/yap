@@ -9,6 +9,7 @@
 // dot, a mark while an Agent waits on it), and `saved()` what's saved of it, or null when it doesn't come back.
 
 import { h } from "./dom.js";
+import { protoDropAt, protoDragEnd } from "./prototype-drop.js"; // PROTOTYPE (#29)
 
 /** The gap between Cards, in px, as in style.css (`--gap`). */
 export const GAP = 8;
@@ -403,18 +404,19 @@ export function startDrag(e, what, label, onDragged) {
       if (!dragging) { dragging = true; onDragged?.(); document.body.append(ghost, zone); document.body.classList.add("dragging"); }
       ghost.style.left = ev.clientX + 12 + "px";
       ghost.style.top = ev.clientY + 12 + "px";
-      drop = dropAt(ev.clientX, ev.clientY, what.node || null);
+      drop = protoDropAt(ev.clientX, ev.clientY, what.node || null); // PROTOTYPE (#29)
       zone.style.display = drop ? "flex" : "none";
       if (!drop) return;
       Object.assign(zone.style, { left: drop.rect.left + "px", top: drop.rect.top + "px", width: drop.rect.width + "px", height: drop.rect.height + "px" });
       zone.classList.toggle("nofit", !drop.fits);
-      zone.firstChild.textContent = drop.zone === "center" ? "stack here" : !drop.fits ? "no room yet: a tab until there is" : drop.whole ? `${drop.zone} of everything` : drop.zone;
+      zone.firstChild.textContent = drop.label; // PROTOTYPE (#29)
     };
     addEventListener("mousemove", move);
     addEventListener("mouseup", () => {
       removeEventListener("mousemove", move);
       ghost.remove();
       zone.remove();
+      protoDragEnd(); // PROTOTYPE (#29)
       document.body.classList.remove("dragging");
       resolve(dragging);
       if (!dragging || !drop) return;

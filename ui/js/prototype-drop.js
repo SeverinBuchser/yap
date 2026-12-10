@@ -1,0 +1,165 @@
+// PROTOTYPE (#29), throwaway: three ways a dragged Card picks where it drops, switched from a
+// floating bar at the bottom of the window. Lives on the branch prototype/29-drop-designs only.
+//
+//   A  Zones:   today's zones, with a bigger middle (tab) and labels that name the target.
+//   B  Top bar: dropping on a Card's top bar or a Stack's tabs makes a tab; the body only splits.
+//   C  Markers: a compass of five markers on the Card under the pointer, plus four at the window's
+//               edges; only a drop on a marker counts.
+//
+// The bar also switches what a drop beside a Card in a folded Split targets: the outermost folded
+// Split (today) or the Card under the pointer.
+
+import { h } from "./dom.js";
+import { L, find, parentOf, leaves, wouldFit } from "./layout.js";
+
+const VARIANTS = { A: "Zones", B: "Top bar makes a tab", C: "Markers" };
+export const P = {
+  variant: localStorage.getItem("proto29.variant") || "A",
+  folded: localStorage.getItem("proto29.folded") || "outer",
+};
+const EDGE_ZONE = 26;
+
+// ---------- the switcher ----------
+export function mountSwitcher() {
+  const keys = Object.keys(VARIANTS);
+  const label = h("span", { class: "p29-label" });
+  const fold = h("button", { class: "p29-fold" });
+  const paint = () => {
+    label.textContent = `${P.variant} · ${VARIANTS[P.variant]}`;
+    fold.textContent = P.folded === "outer" ? "folded: outermost Split" : "folded: Card under pointer";
+  };
+  const step = (d) => {
+    P.variant = keys[(keys.indexOf(P.variant) + d + keys.length) % keys.length];
+    localStorage.setItem("proto29.variant", P.variant);
+    paint();
+  };
+  fold.onclick = () => {
+    P.folded = P.folded === "outer" ? "card" : "outer";
+    localStorage.setItem("proto29.folded", P.folded);
+    paint();
+  };
+  paint();
+  document.body.append(h("div", { class: "p29-bar" },
+    h("button", { onclick: () => step(-1), title: "Previous design" }, "‹"), label,
+    h("button", { onclick: () => step(1), title: "Next design" }, "›"), fold));
+}
+
+// ---------- shared ----------
+const nameOf = (n) => n.type === "leaf" ? n.card.label()
+  : n.type === "stack" ? `${leaves(n).length} tabs` : `${leaves(n).length} Cards`;
+const half = (r, zone) => ({
+  left: zone === "right" ? r.left + r.width / 2 : r.left, top: zone === "bottom" ? r.top + r.height / 2 : r.top,
+  width: zone === "left" || zone === "right" ? r.width / 2 : r.width, height: zone === "top" || zone === "bottom" ? r.height / 2 : r.height,
+});
+const rectOf = (n) => (n.type === "leaf" ? n.card.el : document.querySelector(`#stage .${n.id}`)).getBoundingClientRect();
+function cardAt(x, y) {
+  const el = document.elementFromPoint(x, y)?.closest("#tree .card");
+  const n = el && find(el.dataset.l);
+  return n ? { n, el } : null;
+}
+/** What a drop on side `zone` of Card `n` targets: its Stack if it's in one; beside it, the
+ *  outermost folded Split when the bar says so. */
+function targetOf(n, zone) {
+  const parent = parentOf(n.id), own = parent?.type === "stack" ? parent : n;
+  if (zone === "center" || P.folded === "card") return own;
+  let folded = null;
+  for (let p = parentOf(n.id); p; p = parentOf(p.id)) {
+    const kids = document.querySelector(`#stage .${p.id} > .kids`);
+    if (kids && getComputedStyle(kids).display === "grid") folded = p;
+  }
+  return folded || own;
+}
+function drop(target, zone, moving, extra = {}) {
+  if (moving && (target === moving || (leaves(target).length === 1 && leaves(target)[0] === moving))) return null;
+  const r = rectOf(target), fits = zone === "center" || wouldFit(moving, target, zone);
+  const where = zone === "center" ? `tab with ${nameOf(target)}` : extra.whole ? `${zone} of everything` : `${zone} of ${nameOf(target)}`;
+  return { target, zone, rect: zone === "center" ? r : half(r, zone), fits, whole: !!extra.whole, label: fits ? where : `${where}: no room yet, a tab until there is` };
+}
+function edgeDrop(x, y, moving) {
+  const st = document.getElementById("tree").getBoundingClientRect();
+  const edge = [["left", x - st.left], ["right", st.right - x], ["top", y - st.top], ["bottom", st.bottom - y]]
+    .filter(([, d]) => d < EDGE_ZONE).sort((a, b) => a[1] - b[1])[0];
+  if (!edge || (moving && L.root.id === moving.id)) return null;
+  return drop(L.root, edge[0], moving, { whole: true });
+}
+const nearestSide = (rx, ry) => [["left", rx], ["right", 1 - rx], ["top", ry], ["bottom", 1 - ry]].sort((a, b) => a[1] - b[1])[0][0];
+
+// ---------- A: zones ----------
+function dropA(x, y, moving) {
+  const e = edgeDrop(x, y, moving);
+  if (e) return e;
+  const c = cardAt(x, y);
+  if (!c || c.n === moving) return null;
+  const r = c.el.getBoundingClientRect(), rx = (x - r.left) / r.width, ry = (y - r.top) / r.height;
+  const zone = rx > 0.2 && rx < 0.8 && ry > 0.2 && ry < 0.8 ? "center" : nearestSide(rx, ry);
+  return drop(targetOf(c.n, zone), zone, moving);
+}
+
+// ---------- B: top bar or tabs make a tab ----------
+function dropB(x, y, moving) {
+  const e = edgeDrop(x, y, moving);
+  if (e) return e;
+  const hit = document.elementFromPoint(x, y);
+  const tabs = hit?.closest("#tree .tabs");
+  if (tabs) {
+    const n = find(tabs.dataset.n);
+    if (n) return drop(n, "center", moving);
+  }
+  const c = cardAt(x, y);
+  if (!c || c.n === moving) return null;
+  if (hit.closest(".card > .head")) return drop(targetOf(c.n, "center"), "center", moving);
+  const head = c.el.querySelector(":scope > .head")?.getBoundingClientRect();
+  const r = c.el.getBoundingClientRect(), top = head ? head.bottom : r.top;
+  const rx = (x - r.left) / r.width, ry = (y - top) / (r.bottom - top);
+  const zone = nearestSide(rx, ry);
+  return drop(targetOf(c.n, zone), zone, moving);
+}
+
+// ---------- C: markers ----------
+const M = 30, MGAP = 6;
+let markers = null;
+const GLYPH = { center: "⧉", left: "◧", right: "◨", top: "⬒", bottom: "⬓" };
+function markerEl(zone, left, top, whole) {
+  return h("div", { class: "p29-marker" + (whole ? " whole" : ""), "data-zone": zone, style: `left:${left}px;top:${top}px;width:${M}px;height:${M}px` }, GLYPH[zone]);
+}
+function paintMarkers(card) {
+  if (!markers) { markers = h("div", { class: "p29-markers" }); document.body.append(markers); }
+  const key = card ? card.n.id : "";
+  if (markers.dataset.key !== key || !markers.childElementCount) {
+    markers.dataset.key = key;
+    const kids = [];
+    const st = document.getElementById("tree").getBoundingClientRect();
+    const mx = st.left + st.width / 2 - M / 2, my = st.top + st.height / 2 - M / 2;
+    kids.push(markerEl("left", st.left + 4, my, true), markerEl("right", st.right - M - 4, my, true),
+      markerEl("top", mx, st.top + 4, true), markerEl("bottom", mx, st.bottom - M - 4, true));
+    if (card) {
+      const r = card.el.getBoundingClientRect(), cx = r.left + r.width / 2 - M / 2, cy = r.top + r.height / 2 - M / 2, d = M + MGAP;
+      kids.push(markerEl("center", cx, cy), markerEl("left", cx - d, cy), markerEl("right", cx + d, cy), markerEl("top", cx, cy - d), markerEl("bottom", cx, cy + d));
+    }
+    markers.replaceChildren(...kids);
+  }
+}
+function dropC(x, y, moving) {
+  const c = cardAt(x, y);
+  paintMarkers(c && c.n !== moving ? c : null);
+  let hitM = null;
+  for (const m of markers.children) {
+    const r = m.getBoundingClientRect(), on = x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    m.classList.toggle("on", on);
+    if (on) hitM = m;
+  }
+  if (!hitM) return null;
+  const zone = hitM.dataset.zone;
+  if (hitM.classList.contains("whole")) return moving && L.root.id === moving.id ? null : drop(L.root, zone, moving, { whole: true });
+  return drop(targetOf(c.n, zone), zone, moving);
+}
+
+/** Where a drop at `x`, `y` would put `moving`, by the design the bar picked. */
+export function protoDropAt(x, y, moving) {
+  return P.variant === "B" ? dropB(x, y, moving) : P.variant === "C" ? dropC(x, y, moving) : dropA(x, y, moving);
+}
+/** The drag ended. */
+export function protoDragEnd() {
+  markers?.remove();
+  markers = null;
+}
