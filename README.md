@@ -158,7 +158,7 @@ yap plugin send docker refresh  # send every Card of a Plugin in the window (or 
 yap plugin uninstall echo
 ```
 
-yap ships **Built-in Plugins**, which need no install and can't be uninstalled. The first is **docker**: Docker's containers, grouped by Compose project, with start, stop and restart.
+yap ships **Built-in Plugins**, which need no install and can't be uninstalled. The first is **docker**: Docker's containers, grouped by Compose project, with start, stop and restart, a shell in a running container in a new Terminal, and a button to copy each name and ID.
 
 [The guide to Plugins](docs/plugins.md) has the files a Plugin is made of, the interface it gets, how a Backend talks to its Card, and what a Plugin can't do.
 

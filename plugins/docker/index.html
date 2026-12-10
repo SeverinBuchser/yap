@@ -10,10 +10,10 @@
   #meta { color: var(--yap-text-faint); font-size: 12px; flex: 1 1 10em; min-width: 0; }
   /* Fixed: the columns share the Card's width, and what doesn't fit ends in an ellipsis. */
   table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  th.col-id { width: 116px; }
-  th.col-image { width: 30%; }
-  th.col-ports { width: 20%; }
-  th.col-acts { width: 68px; }
+  th.col-id { width: 140px; }
+  th.col-image { width: 25%; }
+  th.col-ports { width: 17%; }
+  th.col-acts { width: 96px; }
   th { text-align: left; font-weight: 600; font-size: 11px; color: var(--yap-text-faint); text-transform: uppercase; letter-spacing: .04em; padding: 4px 8px; border-bottom: 1px solid var(--yap-border); }
   td { padding: 6px 8px; border-bottom: 1px solid var(--yap-border); vertical-align: middle; white-space: nowrap; }
   td.mono, .mono { font: 12px ui-monospace, monospace; }
@@ -50,6 +50,19 @@
   .act:hover { background: color-mix(in srgb, var(--yap-wash) 7.8%, transparent); color: var(--yap-text); }
   .act.stop:hover { color: var(--yap-error); }
   .act.start:hover { color: var(--yap-success); }
+  .act.shell:hover { color: var(--yap-highlight); }
+  /* An empty slot keeps its place and does nothing. */
+  .act.slot:hover { background: none; }
+  /* A name or an ID, and its copy button: hidden until the row is hovered, and a tick once it copied. */
+  .copyline { display: flex; align-items: center; gap: 2px; }
+  .copyline .copy { flex: none; width: 22px; height: 22px; opacity: 0; transition: opacity .1s; }
+  tr:hover .copyline .copy, .copyline .copy:focus-visible, .copyline .copy.copied, .copyline .copy.failed { opacity: 1; }
+  .copyline .copy.copied { color: var(--yap-success); }
+  .copyline .copy.failed { color: var(--yap-error); }
+  /* Under a name, the button mustn't make the line taller. */
+  .name .copyline .copy { width: 18px; height: 18px; margin: -2px 0; }
+  /* The ID line under a name, for a Card too narrow for the Container ID column. */
+  .narrow-id { display: none; }
   .act:disabled { cursor: default; color: var(--yap-info); animation: pulse 1.4s ease-in-out infinite; background: none; }
   /* The filter: yap's pill switch, solid for the active choice. */
   .seg { display: inline-flex; background: color-mix(in srgb, var(--yap-wash) 3.9%, transparent); border: 1px solid color-mix(in srgb, var(--yap-wash) 7.8%, transparent); border-radius: 999px; padding: 2px; gap: 2px; }
@@ -60,6 +73,9 @@
      move under the name. */
   @media (max-width: 720px) {
     .col-id { display: none; }
+    /* The ID takes the line under the name, in place of a Compose container's full name. */
+    .narrow-id { display: flex; font-size: 12px; }
+    .wide-sub { display: none; }
   }
   @media (max-width: 520px) {
     body { padding: 10px; }

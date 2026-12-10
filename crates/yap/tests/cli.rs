@@ -943,6 +943,30 @@ fn the_docker_backend_runs_nothing_for_a_container_that_could_pass_for_an_option
 }
 
 #[test]
+fn the_docker_backend_opens_a_terminal_with_a_shell_in_the_container_the_card_names() {
+    let mut backend = DockerBackend::start(true);
+    backend.next();
+
+    backend.write(serde_json::json!({ "from": "card", "message": { "shell": "shop-db-1" } }));
+
+    let line = backend.lines.recv_timeout(TIMEOUT).expect("the Backend opened no Terminal");
+    assert_eq!(line, serde_json::json!({ "to": "terminal", "message": "docker exec -it shop-db-1 sh" }));
+}
+
+#[test]
+fn the_docker_backend_opens_no_terminal_for_a_container_that_could_say_more_than_a_name() {
+    let mut backend = DockerBackend::start(true);
+    backend.next();
+
+    backend.write(serde_json::json!({ "from": "card", "message": { "shell": "x; rm -rf ~" } }));
+    backend.write(serde_json::json!({ "from": "card", "message": { "shell": "--help" } }));
+    backend.write(serde_json::json!({ "from": "card", "message": { "shell": "cache" } }));
+
+    let line = backend.lines.recv_timeout(TIMEOUT).expect("the Backend opened no Terminal");
+    assert_eq!(line["message"], "docker exec -it cache sh", "{line}");
+}
+
+#[test]
 fn the_docker_backend_says_in_the_card_when_docker_isnt_installed() {
     let backend = DockerBackend::start(false);
 
