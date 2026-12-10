@@ -16,7 +16,7 @@ or a Theme for each mode, with `mode` saying which to use: `"light"`, `"dark"`, 
 "theme": { "mode": "system", "light": "Aura Light", "dark": "Aura Dark" }
 ```
 
-`mode` defaults to `"system"`, `light` to `"Aura Light"` and `dark` to `"Aura Dark"`. A name that no Theme has falls back to Aura Dark (Aura Light, for the `light` of a pair), and yap says so in the window. The window's own title bar, scrollbars and menus follow the Theme's kind; when windows wear different Themes, they follow the window you use.
+`mode` defaults to `"system"`, `light` to `"Aura Light"` and `dark` to `"Aura Dark"`. A name that no Theme has falls back to Aura's Theme of the slot's kind: Aura Light for `light`, Aura Dark for `dark` and for a single name, and yap says so in the window. The window's own title bar, scrollbars and menus follow the Theme's kind; when windows wear different Themes, they follow the window you use.
 
 ## Your own Themes
 

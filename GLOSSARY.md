@@ -53,8 +53,7 @@ What you choose for yap in every Workspace. A Workspace file can override any of
 _Avoid_: config, preferences, options
 
 **Theme**:
-A named set of colours for the window, its Cards and its Terminals, made for light or for dark. Your Settings name one Theme, or one for light and one for dark to follow the system.
-A Theme is made for light or for dark: that's its `appearance` in a theme file.
+A named set of colours for the window, its Cards and its Terminals, made for light or for dark (its `appearance` in a theme file). Your Settings name one Theme, or one for light and one for dark to follow the system.
 _Avoid_: colour scheme, skin, palette
 
 **Folder**:
@@ -93,6 +92,7 @@ _Avoid_: Pane, panel, tab (a tab is how a Card shows in a Stack)
 
 **Settings Card**:
 The Card where yap's Settings are changed, built into yap rather than a Plugin: each Setting has a control, in two scopes, You (your settings file) and This Workspace (the Workspace file, when the window has one). It's the only thing that writes those files, and it drops their comments.
+_Avoid_: Preferences window, settings page
 
 **Plugin**:
 What draws one kind of Card and responds to whoever opened it: a folder of web code that yap runs in a sandbox, and installed in yap's own folder. It can do only what yap's plugin interface allows. A command opens its Card with `yap plugin open`, giving it an input, and with `--wait` waits for its response (`docs/plugins.md`).
