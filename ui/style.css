@@ -490,10 +490,10 @@ body.dragging .pluginframe, body.resizing-x .pluginframe, body.resizing-y .plugi
 .p29-bar .p29-label { min-width: 170px; text-align: center; }
 .p29-bar .p29-fold { width: auto; padding: 0 10px; font-size: 11px; font-weight: 500; border: 1px solid #555; }
 .p29-markers { position: fixed; inset: 0; z-index: 3001; pointer-events: none; }
-.p29-marker { position: fixed; display: grid; place-items: center; border-radius: 8px; background: var(--yap-raised); border: 1px solid color-mix(in srgb, var(--yap-wash) 18.8%, transparent); box-shadow: 0 6px 18px color-mix(in srgb, var(--yap-shadow) 73.3%, transparent); transition: transform .2s cubic-bezier(.34,1.56,.64,1), border-color .15s; }
-.p29-marker .pic { width: 34px; height: 26px; border-width: 1.2px; }
-.p29-marker.whole { border-style: dashed; }
-.p29-marker.on { transform: scale(1.15); border-color: var(--yap-highlight); }
+.p29-marker { position: fixed; display: grid; place-items: center; }
+.p29-marker .pic { width: 34px; height: 26px; border-width: 1.2px; background: var(--yap-raised); box-shadow: 0 6px 18px color-mix(in srgb, var(--yap-shadow) 73.3%, transparent); transition: transform .2s cubic-bezier(.34,1.56,.64,1), border-color .15s; }
+.p29-marker.whole .pic { border-style: dashed; }
+.p29-marker.on .pic { transform: scale(1.15); border-color: var(--yap-highlight); }
 /* The split button's pictures, plus left and top, played while the marker is hovered. */
 .pic.z-left .new { top: 3px; bottom: 3px; left: 3px; width: 0; }
 .pic.z-top .new { left: 3px; right: 3px; top: 3px; height: 0; }
