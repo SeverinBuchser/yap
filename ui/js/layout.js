@@ -124,7 +124,7 @@ function place(m, target, zone) {
     replaceNode(target, split(type, after ? [target, m] : [m, target]));
   }
   L.root = normalize(L.root);
-  makeRoom(m);
+  // PROTOTYPE (#29): halves. A new Card takes half of its target, and nothing else changes size.
 }
 /** Gives the branch `m` joined a bigger share in each Split around it, one Card's worth, so room
  *  is shared by how many Cards each side holds and a new Split doesn't fold while the window has
