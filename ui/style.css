@@ -502,3 +502,10 @@ body.dragging .pluginframe, body.resizing-x .pluginframe, body.resizing-y .plugi
 .p29-marker.on .pic.z-top .new { height: 8px; opacity: 1; }
 .p29-marker.on .pic.z-center .tabs b + b { transform: none; }
 .p29-marker.on .pic.z-center .new { transform: none; opacity: 1; }
+.p29-bar { position: fixed; z-index: 5000; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 999px; background: #111; color: #fff; font: 600 12px var(--ui); box-shadow: 0 8px 24px rgba(0,0,0,.45); border: 1px solid #ff3d8b; }
+.p29-bar button { width: 24px; height: 24px; border-radius: 999px; color: #fff; font-size: 15px; }
+.p29-bar button:hover { background: #333; }
+.p29-bar .p29-label { min-width: 110px; text-align: center; }
+.p29-bar .p29-fold { width: auto; padding: 0 10px; font-size: 11px; font-weight: 500; border: 1px solid #555; }
+.p29-trace { position: fixed; z-index: 3002; pointer-events: none; border-radius: var(--r); border: 2px dashed color-mix(in srgb, var(--yap-highlight) 55%, transparent); }
+.p29-trace.strong { border: 2px solid var(--yap-highlight); background: color-mix(in srgb, var(--yap-highlight) 14%, transparent); }
