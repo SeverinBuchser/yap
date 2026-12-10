@@ -91,6 +91,7 @@ enum After {
     ToFrontend(WindowId, serde_json::Value),
     End(WindowId, Option<Arc<Backend>>),
     Failed(WindowId, String),
+    Terminal(WindowId, String),
 }
 
 impl Cards {
@@ -342,6 +343,11 @@ fn heard(shared: &Shared, id: u64, line: Line) {
                 // The Card is closing: no Frontend to hear it.
                 None => After::Nothing,
             },
+            Line::Terminal(run) => match open.get(&id) {
+                Some(card) if !run.trim().is_empty() => After::Terminal(card.window, run),
+                // A closing Card opens nothing: you've left it. An empty command line is no command.
+                _ => After::Nothing,
+            },
         }
     };
     run(shared, id, after);
@@ -393,5 +399,6 @@ fn run(shared: &Shared, id: u64, after: After) {
             shared.host(|host| host.end_card(window, id));
         }
         After::Failed(window, why) => shared.host(|host| host.backend_failed(window, id, why)),
+        After::Terminal(window, run) => shared.host(|host| host.open_terminal(window, run)),
     }
 }

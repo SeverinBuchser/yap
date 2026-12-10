@@ -95,6 +95,8 @@ pub trait PluginHost: Send + Sync {
     /// Card `id`'s Backend failed, or couldn't start. The Card stays open, showing `why`: how it
     /// ended, and the end of its stderr.
     fn backend_failed(&self, window: WindowId, id: u64, why: String);
+    /// A Backend asked for a new Terminal in `window` running the command line `run` (ADR 0015).
+    fn open_terminal(&self, window: WindowId, run: String);
 }
 
 /// Which Cards `yap plugin send` is for.

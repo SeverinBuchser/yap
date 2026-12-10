@@ -71,7 +71,10 @@ and writes:
 {"to":"card","message":…}      to the Frontend's receive(message)
 {"to":"command","message":…}   to the command waiting on the Card, as {"message":…}; dropped when none waits
 {"to":"respond","message":…}   the final response: the waiting command prints it, and the Card closes
+{"to":"terminal","message":"…"} a command line: a new Terminal in the Card's window runs it in your shell
 ```
+
+A `terminal` line from a Card that is closing, or with a blank command line, opens nothing. The command line runs in your login shell, so quote what you put in it ([ADR 0015](adr/0015-a-backend-can-open-a-terminal.md)).
 
 After `closed` its stdin ends. One that hasn't exited a second later gets SIGTERM, and is killed a second after that; what it writes until then still reaches the waiting command. A program named by a path (`./backend.sh`) is in the Plugin's folder; one named by a word is looked up on `PATH`, with `/opt/homebrew/bin`, `/usr/local/bin` and Docker Desktop's `~/.docker/bin` and `/Applications/Docker.app/Contents/Resources/bin` added. `yap` is yap's own binary.
 

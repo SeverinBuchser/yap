@@ -275,6 +275,10 @@ impl PluginHost for Remote {
     fn backend_failed(&self, window: WindowId, id: u64, why: String) {
         self.send(window, Request::PluginFailed { id, why });
     }
+
+    fn open_terminal(&self, window: WindowId, run: String) {
+        self.send(window, Request::Terminal { run: Some(run) });
+    }
 }
 
 /// Starts handing the page what the CLI asks for, the requests that came while it loaded first.

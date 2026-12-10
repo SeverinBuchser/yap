@@ -38,6 +38,8 @@ pub(super) enum Line {
     Command(serde_json::Value),
     /// The final response: the waiting command prints it, and the Card closes.
     Respond(serde_json::Value),
+    /// A command line to run in a new Terminal in its Card's window (ADR 0015).
+    Terminal(String),
 }
 
 /// Why a Backend couldn't be started: the Card says it, in place of its page.
