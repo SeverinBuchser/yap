@@ -353,16 +353,15 @@ pub(crate) fn plugin_ready(window: Win, plugins: State<'_, Arc<Plugins>>, id: u6
     plugins.card_ready(id);
 }
 
-/// yap's page sends the Plugin's Card `id` `message` as the command line does (`yap plugin send`):
-/// the History's buttons show a file's History in the History Card that's open (ADR 0016). Without a
-/// Backend, nothing hears it.
+/// You used an Action that reuses the Plugin's Card `id` (ADR 0017): its Backend reads `input` as
+/// `{"from":"action"}`. Without a Backend, `input` comes back, for the Frontend's `open`.
 #[tauri::command]
-pub(crate) fn plugin_command(
+pub(crate) fn plugin_action(
     plugins: State<'_, Arc<Plugins>>,
     id: u64,
-    message: serde_json::Value,
-) -> Result<(), String> {
-    plugins.command_message(id, message).map(drop).map_err(|e| e.to_string())
+    input: serde_json::Value,
+) -> Result<Option<serde_json::Value>, String> {
+    plugins.action(id, input).map_err(|e| e.to_string())
 }
 
 /// The window's Workspace changed: the Backend of its Plugin's Card `id` hears it, if it changed
@@ -372,19 +371,20 @@ pub(crate) fn plugin_workspace(window: Win, plugins: State<'_, Arc<Plugins>>, id
     plugins.tell_workspace(window.id, id, &window.workspace());
 }
 
-/// A Plugin the Search and ⌘P offer (#30).
+/// A Plugin the Search and ⌘P offer (#30), with the Actions it adds to other Cards (ADR 0017).
 #[derive(Serialize)]
 pub(crate) struct PluginInfo {
     name: String,
     builtin: bool,
+    actions: Vec<yap_core::Action>,
 }
 
-/// The Plugins that can be opened, for the Search and ⌘P: those that can't are left out, and
-/// `yap plugin list` says why.
+/// The Plugins that can be opened, for the Search, ⌘P and the Actions on Cards: those that can't are
+/// left out, and `yap plugin list` says why.
 #[tauri::command]
 pub(crate) fn plugin_list(plugins: State<'_, Arc<Plugins>>) -> Vec<PluginInfo> {
     let listed = plugins.list().into_iter().filter(|p| p.problem.is_none());
-    listed.map(|p| PluginInfo { name: p.name, builtin: p.builtin }).collect()
+    listed.map(|p| PluginInfo { name: p.name, builtin: p.builtin, actions: p.actions }).collect()
 }
 
 /// Opens a Card of Plugin `name` in this window, as the Search and ⌘P do (#30), or as a saved Layout

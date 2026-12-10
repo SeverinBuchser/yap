@@ -40,8 +40,8 @@ pub use open_workspace::{OpenError, OpenWorkspace};
 pub use outside::{OutsideError, check_outside, read_outside};
 pub use place::{Change, Place, PlaceError, PlaceFile};
 pub use plugin::{
-    Builtins, INTERFACE, Installed, Listed, Plugin, PluginError, PluginEvent, PluginHost, Plugins, SendTo,
-    run_builtin_backend,
+    Action, ActionOn, ActionWhen, Builtins, INTERFACE, Installed, Listed, Plugin, PluginError, PluginEvent, PluginHost,
+    Plugins, SendTo, run_builtin_backend,
 };
 pub use reply::{CLOSED, Ending, Reference, Reply, WaitError, Waits};
 pub use saved::{Card, FileName, Frame, Node, RestorePoint, Saved, SavedError, Saver, Store, data_folder};

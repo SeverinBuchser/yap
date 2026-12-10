@@ -335,6 +335,23 @@ body.dragging, body.dragging * { cursor: grabbing !important; -webkit-user-selec
 .s-fan.closing .smi { animation: fanin .16s ease-in forwards; animation-delay: calc((2 - var(--i)) * 25ms); }
 @keyframes fanin { to { transform: rotate(var(--a)) translateX(0) rotate(calc(-1 * var(--a))) scale(.3); opacity: 0; } }
 
+/* ---------- the Actions Plugins add to a Card's top bar (ADR 0017): two or more fold into one
+   button on a narrow Card, which fans them out as the split button does ---------- */
+.acts { display: flex; align-items: center; gap: inherit; flex: none; }
+.acts .actrig { display: none; }
+@container viewer (max-width: 560px) {
+  .acts.many .act { display: none; }
+  .acts.many .actrig { display: inline-grid; }
+}
+.a-fan .afi { position: absolute; left: -17px; top: -17px; width: 34px; height: 34px; padding: 0; display: grid; place-items: center;
+  transform: rotate(var(--a)) translateX(var(--rad)) rotate(calc(-1 * var(--a))); }
+.a-fan .afb { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 999px; color: var(--yap-text-dim); background: var(--yap-raised); border: 1px solid color-mix(in srgb, var(--yap-wash) 18.8%, transparent); box-shadow: 0 6px 18px color-mix(in srgb, var(--yap-shadow) 73.3%, transparent); transition: transform .2s cubic-bezier(.34,1.56,.64,1), border-color .15s, color .15s; }
+.a-fan.ready .afi:hover .afb { transform: scale(1.15); border-color: var(--yap-highlight); color: var(--yap-text); }
+.a-fan.opening .afi { animation: fanout .42s cubic-bezier(.34,1.56,.64,1) both; animation-delay: calc(var(--i) * 40ms); }
+.a-fan.closing .afi { animation: fanin .16s ease-in forwards; animation-delay: calc((var(--n) - 1 - var(--i)) * 25ms); }
+.a-fan .sml { position: absolute; top: 50%; right: calc(100% + 8px); translate: 6px -50%; opacity: 0; pointer-events: none; background: color-mix(in srgb, var(--yap-tooltip) 86.7%, transparent); color: var(--yap-on-tooltip); padding: 3px 9px; border-radius: 999px; font: 11.5px var(--ui); white-space: pre; transition: opacity .15s, translate .15s; }
+.a-fan.ready .afi:hover .sml { opacity: 1; translate: 0 -50%; }
+
 /* the pictures: a Card, and a pink one arriving beside, below, or as a tab; .play (or hover) plays them */
 .pic { position: relative; flex: none; display: inline-block; border-radius: 6px; border: 1.5px solid color-mix(in srgb, var(--yap-wash) 18.8%, transparent); overflow: hidden; }
 .pic i { position: absolute; display: block; }

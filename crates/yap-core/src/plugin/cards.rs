@@ -219,6 +219,15 @@ impl Cards {
 
     /// The command line sent Card `id` `message`: to its Backend, or, without one, back to the caller
     /// to hand to the Frontend.
+    /// An Action gave Card `id` its `input`: it goes to the Card's Backend, or without one is given
+    /// back, for the Card's Frontend.
+    pub(super) fn action(&self, id: u64, input: serde_json::Value) -> Result<Option<serde_json::Value>, PluginError> {
+        Ok(match self.to_backend(id, "action", &input)? {
+            true => None,
+            false => Some(input),
+        })
+    }
+
     pub(super) fn command_sent(
         &self,
         id: u64,

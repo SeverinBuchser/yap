@@ -2,5 +2,15 @@
   "name": "history",
   "interface": 1,
   "backend": ["yap", "backend", "history"],
-  "promptBar": true
+  "promptBar": true,
+  "actions": [
+    {
+      "on": "viewer",
+      "when": ["git"],
+      "icon": "history",
+      "title": "The History of {name}{badges}",
+      "input": { "root": "{root}", "path": "{path}" },
+      "reuse": true
+    }
+  ]
 }

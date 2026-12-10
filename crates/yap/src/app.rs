@@ -120,7 +120,7 @@ pub(crate) fn run(folder: Option<PathBuf>) {
             remote::plugin_close,
             remote::plugin_ready,
             remote::plugin_workspace,
-            remote::plugin_command,
+            remote::plugin_action,
             windows::close_window,
             remote::plugin_list,
             remote::open_plugin_card,

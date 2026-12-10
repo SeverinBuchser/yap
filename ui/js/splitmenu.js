@@ -1,5 +1,7 @@
 // The split button in each Card's top bar. It fans out three pictures: split right, split down,
 // and add to the Stack. Picking one adds a Search there, which turns into what you pick in it.
+// The Actions that don't fit a narrow Card's top bar fan out the same way (ADR 0017); one fan is
+// out at a time.
 
 import { h } from "./dom.js";
 import { SPLIT } from "./icons.js";
@@ -64,6 +66,32 @@ function openFan(button, pick, card) {
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add("play")));
   setTimeout(() => el.classList.add("ready"), OPEN_MS);
   setTimeout(() => el.classList.remove("play", "opening"), PLAY_MS);
+}
+
+/** The fan of Actions: how far apart its buttons are along the arc, and the widest it spreads. */
+const ACTION_GAP = 40;
+const ACTION_SPREAD = 60;
+
+/** Fans out `items`, `[{ html, label, onPick }]`, from `button`, in an arc from below it to its lower
+ *  left, as the split button's pictures, wider the more there are. */
+export function openActionFan(button, items) {
+  if (open?.button === button) { closeFan(); return; }
+  closeFan(true);
+  const r = button.getBoundingClientRect();
+  const n = items.length;
+  const step = n > 1 ? Math.min(30, ACTION_SPREAD / (n - 1)) : 0;
+  const rad = n > 1 ? Math.max(72, Math.ceil(ACTION_GAP / (step * Math.PI / 180))) : 72;
+  const opening = 420 + (n - 1) * 40;
+  const ready = () => el.classList.contains("ready");
+  const el = h("div", { class: "smenu a-fan opening", style: `left:${r.left + r.width / 2}px; top:${r.top + r.height / 2}px; --rad:${rad}px; --n:${n}` },
+    items.map((item, i) => h("button", { class: "afi", style: `--i:${i}; --a:${90 + (n - 1 - i) * step}deg`,
+      onclick: () => { if (!ready()) return; closeFan(true); item.onPick(); } },
+      h("span", { class: "afb", html: item.html }), h("span", { class: "sml" }, item.label))));
+  document.body.append(el);
+  button.classList.add("on");
+  open = { el, button, stopLinger: () => {} };
+  setTimeout(() => el.classList.add("ready"), opening);
+  setTimeout(() => el.classList.remove("opening"), opening);
 }
 
 /** Folds the fan back in (at once with `now`). */

@@ -1,6 +1,6 @@
 //! Seam A: Plugins in the core, in-process: installing, updating, uninstalling and listing them in a
 //! folder of their own, refusing one written for another interface, asking before installing a
-//! Backend, the Built-in Plugins, and the page a Plugin's Card is loaded from. Plugins' Cards and
+//! Backend, the Built-in Plugins, the Actions a Plugin declares, and the page a Plugin's Card is loaded from. Plugins' Cards and
 //! their commands are in `endpoint.rs`, and Backends at work in `backend.rs`.
 
 mod common;
@@ -10,7 +10,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
 use common::Folder;
-use yap_core::{Builtins, INTERFACE, PluginError, PluginEvent, Plugins, WindowId};
+use yap_core::{ActionOn, ActionWhen, Builtins, INTERFACE, PluginError, PluginEvent, Plugins, WindowId};
 
 /// The Plugin in `tests/fixtures/echo`, which uses the whole interface.
 fn echo() -> PathBuf {
@@ -433,4 +433,68 @@ fn the_binary_carries_the_docker_plugin() {
 
     assert!(docker.is_builtin());
     assert_eq!(docker.backend(), Some(&["yap".to_owned(), "backend".to_owned(), "docker".to_owned()][..]));
+}
+
+/// A `plugin.json` for the Plugin `lens` with these `actions`.
+fn with_actions(actions: &str) -> String {
+    format!("{{\"name\":\"lens\",\"interface\":{INTERFACE},\"actions\":{actions}}}")
+}
+
+const VIEWER_ACTION: &str = r#"[{"on":"viewer","when":["git"],"icon":"history","title":"Lens on {name}{badges}",
+    "input":{"file":{"root":"{root}","path":"{path}"},"depth":2},"reuse":true}]"#;
+
+#[test]
+fn a_plugins_actions_are_listed_and_kept_when_it_is_installed() {
+    let (plugins, _data) = plugins();
+    let lens = plugin(&with_actions(VIEWER_ACTION), "<p></p>", "1");
+
+    plugins.install(lens.path(), yes).unwrap();
+
+    let listed = plugins.list();
+    let action = &listed[0].actions[0];
+    assert_eq!((action.on, action.when.as_slice(), action.reuse), (ActionOn::Viewer, &[ActionWhen::Git][..], true));
+    assert_eq!(action.input, serde_json::json!({ "file": { "root": "{root}", "path": "{path}" }, "depth": 2 }));
+    assert_eq!(plugins.load("lens").unwrap().actions(), listed[0].actions.as_slice());
+}
+
+#[test]
+fn an_action_naming_a_slot_its_card_doesnt_have_is_refused() {
+    let (plugins, _data) = plugins();
+    let in_title = plugin(&with_actions(r#"[{"on":"viewer","icon":"plugin","title":"{cwd}"}]"#), "<p></p>", "1");
+    let in_input =
+        plugin(&with_actions(r#"[{"on":"viewer","icon":"plugin","title":"t","input":["{cwd}"]}]"#), "<p></p>", "1");
+
+    for folder in [&in_title, &in_input] {
+        let result = plugins.install(folder.path(), yes);
+        assert!(
+            matches!(&result, Err(PluginError::Manifest { message, .. }) if message.contains("{cwd}")),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn an_action_on_an_unknown_card_or_with_an_icon_that_isnt_a_name_is_refused() {
+    let (plugins, _data) = plugins();
+    let unknown_card = plugin(&with_actions(r#"[{"on":"oven","icon":"plugin","title":"t"}]"#), "<p></p>", "1");
+    let markup = plugin(&with_actions(r#"[{"on":"viewer","icon":"<svg onload=x>","title":"t"}]"#), "<p></p>", "1");
+    let unknown_when =
+        plugin(&with_actions(r#"[{"on":"viewer","when":["tuesday"],"icon":"plugin","title":"t"}]"#), "<p></p>", "1");
+
+    for folder in [&unknown_card, &markup, &unknown_when] {
+        let result = plugins.install(folder.path(), yes);
+        assert!(matches!(result, Err(PluginError::Manifest { .. })), "{result:?}");
+    }
+}
+
+#[test]
+fn the_history_has_an_action_on_viewers_of_files_in_git_that_reuses_its_card() {
+    let data = Folder::new();
+    let plugins = Plugins::new(data.path().join("plugins")).with_builtins(Builtins::Embedded);
+
+    let history = plugins.load("history").unwrap();
+
+    let action = &history.actions()[0];
+    assert_eq!((action.on, action.when.as_slice(), action.reuse), (ActionOn::Viewer, &[ActionWhen::Git][..], true));
+    assert_eq!(action.input, serde_json::json!({ "root": "{root}", "path": "{path}" }));
 }

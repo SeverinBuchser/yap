@@ -4,6 +4,7 @@
 //! its Plugin has one (ADR 0013). yap passes inputs, messages and responses on as JSON without
 //! looking inside.
 
+mod action;
 mod backend;
 mod builtin;
 mod cards;
@@ -12,6 +13,7 @@ mod history;
 mod page;
 mod store;
 
+pub use action::{Action, On as ActionOn, When as ActionWhen};
 pub use builtin::Builtins;
 pub use cards::PluginEvent;
 pub use page::Plugin;
@@ -173,6 +175,12 @@ impl Plugins {
     /// Card `id`'s Frontend has loaded: its Backend starts. What reached it before waits until then.
     pub fn card_ready(&self, id: u64) {
         self.cards.ready(id, &self.yap);
+    }
+
+    /// An Action that reuses gave Card `id` its `input` (ADR 0017): it goes to the Card's Backend, as
+    /// `{"from":"action"}`, or without one is given back, for the Card's Frontend's `open`.
+    pub fn action(&self, id: u64, input: serde_json::Value) -> Result<Option<serde_json::Value>, PluginError> {
+        self.cards.action(id, input)
     }
 
     /// The command line sent Card `id` `message` (`yap plugin open --messages`, `yap plugin send`):

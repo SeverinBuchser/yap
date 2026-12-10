@@ -2,7 +2,8 @@
 //! its Card, but only in the checkouts of its window's Workspace, which yap tells it in
 //! `{"from":"workspace"}` lines. Its input, `{root, path, commit}`, all optional, says which checkout,
 //! narrowed to which file, with which commit selected, and so does `{"show": {root, path, commit}}`
-//! from the command line (`yap plugin send history …`, and yap's own History buttons); the Card asks
+//! from the command line (`yap plugin send history …`), and the input of its Action on a Viewer
+//! (`{"from":"action"}`, ADR 0017); the Card asks
 //! for another with `{"show": {root, path}}`. It sends the Card the checkouts, `{"places": […]}`, and what it shows,
 //! `{"log": {root, path, commits, working, branch}}`, again every `INTERVAL` when it changed, and
 //! answers `{"files": {root, hash}}` and `{"diff": {root, hash, path, change}}` with the same key.
@@ -36,8 +37,8 @@ enum Event {
     Workspace(Value),
     /// The Card asked for something.
     Card(Value),
-    /// The command line, or yap's page, asked to show something: `{"show": {root, path, commit}}`.
-    Command(Value),
+    /// The command line, or the History's Action, asked to show something: `{root, path, commit}`.
+    Show(Value),
     /// The Card is closing.
     Closed,
 }
@@ -91,9 +92,9 @@ pub(super) fn run(input: impl BufRead + Send + 'static, mut output: impl Write) 
                 places = Some(now);
                 last_log = None;
             }
-            Some(Event::Command(message)) => {
-                let (Some(known), Some(asked)) = (&places, message.get("show")) else { continue };
-                match open(asked, &workspace, known) {
+            Some(Event::Show(asked)) => {
+                let Some(known) = &places else { continue };
+                match open(&asked, &workspace, known) {
                     Ok((now, commit)) => {
                         send(json!({ "show": showing_message(&now, commit.as_deref()) }))?;
                         showing = Some(now);
@@ -139,7 +140,11 @@ fn read(input: impl BufRead, events: &Sender<Event>) {
             Some("input") => Event::Input(line["message"].clone()),
             Some("workspace") => Event::Workspace(line["message"].clone()),
             Some("card") => Event::Card(line["message"].clone()),
-            Some("command") => Event::Command(line["message"].clone()),
+            Some("command") => match line["message"].get("show") {
+                Some(show) => Event::Show(show.clone()),
+                None => continue,
+            },
+            Some("action") => Event::Show(line["message"].clone()),
             Some("closed") => break,
             _ => continue,
         };

@@ -13,7 +13,7 @@ import { closeCard, nodeOfCard, refresh, touch, leaves, L } from "./layout.js";
 import { hooks, openFile } from "./viewer.js";
 import { iconOf, viewSwitch, PLUGIN, HISTORY } from "./icons.js";
 import { picker } from "./picker.js";
-import { pluginSend, pluginRespond, pluginClose, pluginReady, pluginWorkspace, openPluginCard, resolveFile } from "./backend.js";
+import { pluginAction, pluginSend, pluginRespond, pluginClose, pluginReady, pluginWorkspace, openPluginCard, resolveFile } from "./backend.js";
 import { promptBar, addReference, waitBadge, endWaits } from "./promptbar.js";
 import { W } from "./workspace.js";
 import { chord } from "./keys.js";
@@ -193,6 +193,13 @@ export class PluginCard {
   post(message) {
     if (!this.ready) this.queue.push(message);
     else this.frame?.contentWindow?.postMessage({ yap: true, ...message }, "*");
+  }
+
+  /** An Action that reuses this Card gave it `input` (ADR 0017): its Backend reads it, or without
+   *  one the Frontend's `open` gets it, as if the Card were opened with it. */
+  act(input) {
+    if (this.comesBack) pluginAction(this.id, input).catch((e) => console.error("yap:", e));
+    else this.post({ type: "open", input });
   }
 
   /** The command that opened the Card, or its Backend, sent `message`. */

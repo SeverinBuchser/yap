@@ -1297,3 +1297,16 @@ fn the_history_backend_shows_what_the_command_line_asks() {
 
     assert_eq!((&show["path"], &log["path"]), (&serde_json::json!("src/auth.rs"), &serde_json::json!("src/auth.rs")));
 }
+
+#[test]
+fn the_history_backend_shows_what_its_action_on_a_viewer_asks() {
+    let mut backend = HistoryBackend::start(serde_json::Value::Null, |_| {});
+    backend.next("show");
+    let root = backend.root();
+
+    backend.write(serde_json::json!({ "from": "action", "message": { "root": root, "path": "src/auth.rs" } }));
+    let show = backend.next("show");
+    let log = backend.next("log");
+
+    assert_eq!((&show["path"], &log["path"]), (&serde_json::json!("src/auth.rs"), &serde_json::json!("src/auth.rs")));
+}

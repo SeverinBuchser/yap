@@ -88,10 +88,11 @@ export const closeWindow = () => invoke("close_window").catch((e) => console.err
 export const pluginReady = (id) => invoke("plugin_ready", { id });
 /** The window's Workspace changed: Plugin's Card `id`'s Backend hears it, from the core (ADR 0016). */
 export const pluginWorkspace = (id) => invoke("plugin_workspace", { id });
-/** Sends Plugin's Card `id` `message` as the command line does (`yap plugin send`): to its Backend. */
-export const pluginCommand = (id, message) => invoke("plugin_command", { id, message });
+/** An Action that reuses gave Plugin's Card `id` its `input` (ADR 0017): its Backend reads it as
+ *  `{"from":"action"}`. */
+export const pluginAction = (id, input) => invoke("plugin_action", { id, input });
 
-/** The Plugins that can be opened, for the Search and ⌘P: `[{ name, builtin }]`. */
+/** The Plugins that can be opened, for the Search, ⌘P and the Actions: `[{ name, builtin, actions }]`. */
 export const pluginList = () => invoke("plugin_list");
 
 /** Opens a Card of Plugin `name` in this window with `input`, no command waiting on it: `{ id,

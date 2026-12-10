@@ -2,7 +2,7 @@
 
 A Plugin draws one kind of Card. Its **Frontend** is web code that yap runs in a sandbox: it can't start programs, read files or use the network, and does only what the interface below allows. A command opens its Card and waits for what the Plugin responds. A Plugin may also bring a **Backend**: a program yap runs beside each of its Cards, which does what the Frontend can't (see [Backends](#backends)). [ADR 0009](adr/0009-plugins-draw-cards-behind-an-interface.md) says why it looks like this, and [ADR 0013](adr/0013-a-plugin-can-bring-a-backend.md) why Backends do. yap ships [Built-in Plugins](#built-in-plugins), and [wat](https://github.com/SeverinBuchser/wat) will be the first Plugin you install: its Rounds will open as Cards in yap.
 
-You open a Plugin's Card from the Search or ⌘P, by its name, or with `yap plugin open`. One opened from the Search gets `null` as its input, and no command waits on it. A Plugin may have yap's prompt bar under its Card, to add References to Prompts and take your Reply ([ADR 0016](adr/0016-the-history-is-a-built-in-plugin.md)).
+You open a Plugin's Card from the Search or ⌘P, by its name, with `yap plugin open`, or from an [Action](#actions) it adds to another Card. One opened from the Search gets `null` as its input, and no command waits on it. A Plugin may have yap's prompt bar under its Card, to add References to Prompts and take your Reply ([ADR 0016](adr/0016-the-history-is-a-built-in-plugin.md)).
 
 ## Commands
 
@@ -24,13 +24,13 @@ Plugins live in the `plugins` folder of yap's own folder: `~/Library/Application
 yap ships some Plugins inside itself ([ADR 0014](adr/0014-built-in-plugins-ship-inside-yap.md)), from `plugins/` in its repository. They need no install, can't be uninstalled, and no installed Plugin can take their name.
 
 - **docker**: Docker's containers, grouped by Compose project, with start, stop and restart. It asks Docker every 2 seconds, and says so in its Card when Docker isn't installed or isn't running.
-- **history**: the History ([ADR 0016](adr/0016-the-history-is-a-built-in-plugin.md)): the commits of one checkout in the Workspace, newest first, with the uncommitted Changes on top, and the files each changed, which unfold into diffs. Its input is `{"root":…,"path":…,"commit":…}`, each optional: the checkout, a file to narrow it to (absolute, or relative to the checkout, else to the Workspace root), and a commit to select (a hash, a branch, `HEAD`). Without a checkout it's the one holding the file, else the Workspace root's. It has a prompt bar: Reference adds a commit to it. `yap plugin send history '{"show":{…}}'`, with the same fields, shows something else in the History that's open. It looks for new commits and Changes every 4 seconds, and reads git only in the Workspace's checkouts.
+- **history**: the History ([ADR 0016](adr/0016-the-history-is-a-built-in-plugin.md)): the commits of one checkout in the Workspace, newest first, with the uncommitted Changes on top, and the files each changed, which unfold into diffs. Its input is `{"root":…,"path":…,"commit":…}`, each optional: the checkout, a file to narrow it to (absolute, or relative to the checkout, else to the Workspace root), and a commit to select (a hash, a branch, `HEAD`). Without a checkout it's the one holding the file, else the Workspace root's. It has a prompt bar: Reference adds a commit to it. Its Action on a Viewer of a file in git shows that file's History, in the History that's open if there is one. `yap plugin send history '{"show":{…}}'`, with the same fields, shows something else in the History that's open. It looks for new commits and Changes every 4 seconds, and reads git only in the Workspace's checkouts.
 
 ## A Plugin
 
 A folder with three files; nothing else of it is installed or used, unless it has a Backend, which gets the whole folder.
 
-- `plugin.json`: `{ "name": "echo", "interface": 1 }`. The name is lower-case letters, digits, `-` and `_`, and not only digits, which name a Card. `interface` is the version of the interface the Plugin is written for. yap offers `1`, and refuses others. `"backend": ["./backend.sh", "--flag"]` names a Backend: the program and its arguments. `"promptBar": true` puts yap's prompt bar under the Card.
+- `plugin.json`: `{ "name": "echo", "interface": 1 }`. The name is lower-case letters, digits, `-` and `_`, and not only digits, which name a Card. `interface` is the version of the interface the Plugin is written for. yap offers `1`, and refuses others. `"backend": ["./backend.sh", "--flag"]` names a Backend: the program and its arguments. `"promptBar": true` puts yap's prompt bar under the Card. `"actions"` adds buttons to other Cards ([Actions](#actions)).
 - `index.html`: the Card's markup and styles. A script written into it doesn't run.
 - `plugin.js`: its script. Only this and yap's own script run in the page.
 
@@ -79,6 +79,32 @@ Every item may have a `title`, its tooltip. A bar holds 30 items at most, and ot
 
 `highlight` wraps the tokens of the language `path`'s extension names (`.rs`, `.js`, `.json`, `.md`, …) in `<span class="t-…">`, which yap colours with the Theme's `syntax` colours, as a Viewer shows them. A language yap doesn't know gives the text, escaped. Set it as `innerHTML`.
 
+## Actions
+
+An Action is a button a Plugin adds to the top bar of another kind of Card, which opens the Plugin's Card on what that Card shows ([ADR 0017](adr/0017-plugins-add-actions-to-other-cards.md)). It's data in `plugin.json`, as the Plugin runs no code until its Card opens:
+
+```json
+"actions": [{
+  "on": "viewer",
+  "when": ["git"],
+  "icon": "history",
+  "title": "The History of {name}{badges}",
+  "input": { "root": "{root}", "path": "{path}" },
+  "reuse": true
+}]
+```
+
+| Field | What it is |
+|-------|------------|
+| `on` | The kind of Card the button goes on: `viewer` |
+| `when` | Optional: what must hold of the Card for it to show: `git`, its file is in git |
+| `icon` | One of yap's icons, by name: `history`, `terminal`, `settings`, `search`, `plugin`. Another shows as `plugin` |
+| `title` | Its tooltip |
+| `input` | Optional: the input the Plugin's Card is opened with (`null` without one) |
+| `reuse` | Optional: give the input to the Plugin's Card that's open in the window, if one is, rather than opening another. Its Backend reads `{"from":"action","message":…}`; without a Backend, the Frontend's `open` is called again |
+
+In `title` and in every string of `input`, yap fills in the slots of the Card the button is on. A Viewer's are `{root}` (the root of the Place its file is in), `{path}` (the file's path in it), `{name}` (the file's name) and `{badges}` (its Badges, as ` [c] [fix-login]`). A slot the kind of Card doesn't have, a `when` or `on` yap doesn't know, an icon that isn't a name, or more than 8 Actions make a Plugin one that can't be opened. Actions show only on the Cards' top bars, not in the Search or ⌘P. On a narrow Card, two or more fold into one button that fans them out, as the split button does.
+
 ## Backends
 
 A Backend is a program yap runs beside each Card of its Plugin, in the Plugin's folder, with your rights. It starts once the Card's page has loaded, and stops when the Card closes. Exiting with 0 closes the Card; failing leaves it open with the end of its stderr and a Close button.
@@ -91,6 +117,7 @@ It talks in JSON lines on its stdin and stdout. With a Backend, the Frontend tal
 {"from":"card","message":…}     the Frontend's send(message)
 {"from":"respond","message":…}  the Frontend's respond(response); the Card then closes
 {"from":"command","message":…}  from the command line: --messages, or yap plugin send
+{"from":"action","message":…}   an Action that reuses the Card: its input
 {"from":"closed"}               last: the Card is closing
 ```
 

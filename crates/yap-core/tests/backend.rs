@@ -188,6 +188,27 @@ fn without_a_backend_the_command_lines_message_is_for_the_frontend() {
 }
 
 #[test]
+fn an_actions_input_goes_to_the_backend_of_the_card_it_reuses() {
+    let relay = Relay::new();
+    let (id, _) = relay.open(Value::Null, false);
+
+    let for_frontend = relay.plugins.action(id, json!({ "path": "src/auth.rs" })).unwrap();
+
+    assert_eq!(for_frontend, None);
+    assert_eq!(relay.received(2)[1], json!({ "from": "action", "message": { "path": "src/auth.rs" } }));
+}
+
+#[test]
+fn without_a_backend_an_actions_input_is_for_the_frontend() {
+    let relay = Relay::new();
+    let echo = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/echo");
+    relay.plugins.install(&echo, |_| true).unwrap();
+    let (id, _) = relay.plugins.open_card(WINDOW, false, &relay.plugins.load("echo").unwrap(), Value::Null);
+
+    assert_eq!(relay.plugins.action(id, json!(1)).unwrap(), Some(json!(1)));
+}
+
+#[test]
 fn the_backends_response_answers_the_command_and_ends_the_card() {
     let relay = Relay::new();
     let (id, events) = relay.open(Value::Null, true);

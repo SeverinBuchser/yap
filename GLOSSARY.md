@@ -106,6 +106,10 @@ _Avoid_: page, UI, view
 The part of a Plugin that yap runs as a program beside each of its Cards, with your rights, and that the Card's Frontend talks to in messages. A Plugin doesn't need one.
 _Avoid_: server, worker, helper, process
 
+**Action**:
+A button a Plugin adds to the top bar of another kind of Card, declared in its `plugin.json`, which opens the Plugin's Card on what that Card shows, such as the History's on a Viewer of a file in git (ADR 0017). It can give that to the Plugin's Card that's open instead.
+_Avoid_: quick access, quick control, shortcut (that's a key), contribution
+
 **Built-in Plugin**:
 A Plugin that ships inside yap, such as the History. It can't be uninstalled, and no installed Plugin can take its name.
 _Avoid_: core plugin, bundled plugin, default plugin

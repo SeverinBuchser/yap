@@ -7,6 +7,8 @@ use std::sync::LazyLock;
 
 use sha2::{Digest, Sha256};
 
+use super::Action;
+
 /// The interface the Plugin calls, the messages from yap, and the ⌘ shortcuts handed back to yap.
 const BRIDGE: &str = include_str!("bridge.js");
 
@@ -43,15 +45,35 @@ pub struct Plugin {
     builtin: bool,
     /// Whether its Card has yap's prompt bar under it (ADR 0016).
     prompt_bar: bool,
+    /// The buttons it adds to other kinds of Card (ADR 0017).
+    actions: Vec<Action>,
 }
 
 impl Plugin {
     pub(super) fn new(name: String, index_html: String, plugin_js: String, backend: Option<Vec<String>>) -> Self {
-        Self { name, index_html, plugin_js, backend, folder: None, builtin: false, prompt_bar: false }
+        Self {
+            name,
+            index_html,
+            plugin_js,
+            backend,
+            folder: None,
+            builtin: false,
+            prompt_bar: false,
+            actions: Vec::new(),
+        }
     }
 
     pub(super) fn with_prompt_bar(self, prompt_bar: bool) -> Self {
         Self { prompt_bar, ..self }
+    }
+
+    pub(super) fn with_actions(self, actions: Vec<Action>) -> Self {
+        Self { actions, ..self }
+    }
+
+    /// The buttons it adds to the top bar of other kinds of Card (ADR 0017).
+    pub fn actions(&self) -> &[Action] {
+        &self.actions
     }
 
     /// Whether its Card has yap's prompt bar under it, which sends Prompts with the References the

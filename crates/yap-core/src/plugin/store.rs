@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::{INTERFACE, Plugin, PluginError, Plugins};
+use super::{Action, INTERFACE, Plugin, PluginError, Plugins, action};
 
 /// The files a Plugin is made of; the page is built from the last two. A Plugin without a Backend
 /// is these three files, and nothing else of its folder is installed. One with a Backend is the
@@ -31,6 +31,9 @@ struct Manifest {
     /// Whether its Card has yap's prompt bar under it (ADR 0016).
     #[serde(default, rename = "promptBar")]
     prompt_bar: bool,
+    /// The buttons it adds to other kinds of Card (ADR 0017).
+    #[serde(default)]
+    actions: Vec<Action>,
 }
 
 /// What `install` did.
@@ -51,6 +54,8 @@ pub struct Listed {
     pub builtin: bool,
     /// The command its Backend runs, words joined by spaces, when it has one.
     pub backend: Option<String>,
+    /// The buttons it adds to other kinds of Card (ADR 0017).
+    pub actions: Vec<Action>,
 }
 
 /// Whether `name` is one a Plugin can have: lower-case letters, digits, `-` and `_`, starting with a
@@ -89,7 +94,11 @@ pub(super) fn parse_plugin(
             message: "its `backend` names no program".to_owned(),
         });
     }
-    Ok(Plugin::new(manifest.name, index_html, plugin_js, manifest.backend).with_prompt_bar(manifest.prompt_bar))
+    action::check(&manifest.actions)
+        .map_err(|message| PluginError::Manifest { path: manifest_path.to_path_buf(), message })?;
+    Ok(Plugin::new(manifest.name, index_html, plugin_js, manifest.backend)
+        .with_prompt_bar(manifest.prompt_bar)
+        .with_actions(manifest.actions))
 }
 
 /// The Plugin in `folder`, checked: a valid `plugin.json` for an interface this yap offers, and the
@@ -172,6 +181,9 @@ impl Plugins {
         if plugin.has_prompt_bar() {
             manifest["promptBar"] = true.into();
         }
+        if !plugin.actions().is_empty() {
+            manifest["actions"] = serde_json::to_value(plugin.actions()).unwrap_or_default();
+        }
         write(&staging.path().join(MANIFEST), &manifest.to_string())?;
         write(&staging.path().join(INDEX), plugin.index_html())?;
         write(&staging.path().join(SCRIPT), plugin.plugin_js())?;
@@ -215,6 +227,7 @@ impl Plugins {
                 Listed {
                     builtin: self.builtins.has(&name),
                     backend: loaded.as_ref().ok().and_then(Plugin::backend).map(|b| b.join(" ")),
+                    actions: loaded.as_ref().map(|p| p.actions().to_vec()).unwrap_or_default(),
                     problem: loaded.err().map(|e| e.to_string()),
                     name,
                 }

@@ -2,7 +2,7 @@
 // Searches, the Find Card, the Settings Card and Plugins' Cards, the History's among them. It shows what the CLI asks for (ADR 0005), keeps the Target, and tells
 // you when an Agent is done or blocked where you can't see it.
 
-import { h, base, notice } from "./dom.js";
+import { notice } from "./dom.js";
 import { createTerminal, stateDot, stateTitle } from "./terminal.js";
 import { L, start, save, render, refresh, focused, nodeOfCard, closeCard, onlySearchLeft, addCard, replaceCard, leaves, lastUsed, touch } from "./layout.js";
 import { Viewer, openFile, hooks } from "./viewer.js";
@@ -15,9 +15,10 @@ import { splitButton, closeFan, fanOpen } from "./splitmenu.js";
 import { openPalette, closePalette, paletteOpen } from "./palette.js";
 import { openFind, findKey, checkFind, selectedText } from "./find.js";
 import { showPeek, peekSoon, peekLeave, hidePeek, expandPeek, peekShown } from "./peek.js";
-import { listenRemote, seenSession, notify, zoom, savedLayout, saveLayout, closeWindow, pluginCommand } from "./backend.js";
-import { W, fontStack, inGit, badgeText, historyPlaces, onWorkspace, refreshWorkspace } from "./workspace.js";
-import { HISTORY, search } from "./icons.js";
+import { listenRemote, seenSession, notify, zoom, savedLayout, saveLayout, closeWindow, pluginList } from "./backend.js";
+import { W, fontStack, onWorkspace, refreshWorkspace } from "./workspace.js";
+import { search } from "./icons.js";
+import { actionButtons, setActions } from "./actions.js";
 import { showUpdate, confirmRestart } from "./update.js";
 import { MAC, chord, keys, newCardClick } from "./keys.js";
 import { applyTheme } from "./theme.js";
@@ -61,19 +62,27 @@ function addTab(card) {
   return addCard(card, last ? { beside: last, zone: "center" } : {});
 }
 
-/** The History is the Built-in Plugin of this name (ADR 0016). */
-const HISTORY_PLUGIN = "history";
-
-/** Shows the History, `{ root, path }` (the checkout, narrowed to a file) or, without them, the
- *  Workspace root's: in the History Card if one is open, else as a new tab. */
-function openHistory(input = {}) {
-  const shown = leaves(L.root).find((l) => l.card.kind === "plugin" && l.card.name === HISTORY_PLUGIN && l.card.id != null);
+/** Does what an Action asks (ADR 0017): opens a Card of `plugin` with `input` as a new tab, or with
+ *  `reuse`, gives `input` to the Card of `plugin` that's open, if one is. */
+function useAction(plugin, input, reuse) {
+  const shown = reuse && leaves(L.root).find((l) => l.card.kind === "plugin" && l.card.name === plugin && l.card.id != null);
   if (shown) {
-    pluginCommand(shown.card.id, { show: input }).catch((e) => console.error("yap:", e));
+    shown.card.act(input);
     touch(shown.id);
     return;
   }
-  addTab(PluginCard.open(HISTORY_PLUGIN, input));
+  addTab(PluginCard.open(plugin, input));
+}
+
+/** Reads the Plugins' Actions again, as one may have been installed since, and draws the top bars again if they changed. */
+async function loadActions() {
+  try {
+    if (!setActions(await pluginList())) return;
+  } catch (e) {
+    console.error("yap: can't list the Plugins:", e);
+    return;
+  }
+  if (L.root) for (const { card } of leaves(L.root)) card.paintHead?.();
 }
 
 /** Shows `file` (`{ root, path }`): where a Viewer shows it already, else as a new tab. Returns its
@@ -137,14 +146,7 @@ function openPicked(what) {
   else { const card = newTerminal(); addTab(card); startTerminal(card); }
 }
 
-hooks.headButtons = (card) => [
-  card.kind === "viewer" && inGit(card.file.root) ? h("button", {
-    class: "chip ico", html: HISTORY, title: `The History of ${base(card.file.path)}${badgeText(card.file.root)}`,
-    onclick: () => openHistory({ root: card.file.root, path: card.file.path }),
-  }) : "",
-  card.kind === "terminal" ? h("button", { class: "chip ico histbtn", html: HISTORY, title: "The History", onclick: () => openHistory() }) : "",
-  splitButton(card, addSearch),
-];
+hooks.headButtons = (card) => [actionButtons(card, useAction), splitButton(card, addSearch)];
 hooks.replaceWith = (node, what) => {
   if (what.file) { replaceCard(node, new Viewer(what.file)); return; }
   if (what.plugin) { replaceCard(node, PluginCard.open(what.plugin)); return; }
@@ -216,6 +218,7 @@ let toPlugin = false;
 addEventListener("blur", () => { toPlugin = document.hasFocus() && !!document.activeElement?.classList.contains("pluginframe"); });
 addEventListener("focus", () => {
   if (toPlugin) { toPlugin = false; return; }
+  loadActions();
   const card = notified?.card;
   const waiting = card && ["done", "blocked"].includes(card.overview.state) && Date.now() - notified.at < NOTIFIED_MS;
   if (waiting && nodeOfCard(card) && !visible(card)) touch(nodeOfCard(card).id);
@@ -244,8 +247,6 @@ let shownTitle = null;
  *  used last, with its Agent's dot, and the prompt bars on the Target; and saves the Layout. */
 L.onChange = () => {
   for (const { card } of leaves(L.root)) card.paintClose?.();
-  // Without git there's no History to open.
-  for (const b of document.querySelectorAll(".histbtn")) b.hidden = !historyPlaces().length;
   paintBars();
   checkFind();
   saveSoon();
@@ -326,13 +327,15 @@ onWorkspace(applyWorkspace);
 function restoreCard(saved) {
   if (saved.kind === "viewer") return Viewer.restore(saved);
   // A History saved before it was a Plugin (ADR 0016).
-  if (saved.kind === "history") return PluginCard.open(HISTORY_PLUGIN, { root: saved.root, path: saved.path });
+  if (saved.kind === "history") return PluginCard.open("history", { root: saved.root, path: saved.path });
   if (saved.kind === "find") return new FindCard();
   if (saved.kind === "settings") return new SettingsCard();
   if (saved.kind === "search") return new Search("center", { focus: false });
   if (saved.kind === "plugin") return PluginCard.open(saved.name, saved.input);
   return newTerminal({ dir: saved.dir, conversation: saved.conversation });
 }
+// The Actions are known before the first Card draws its top bar.
+await loadActions();
 const ONE_TERMINAL = { type: "leaf", card: { kind: "terminal" }, used: 0 };
 start((await savedLayout().catch((e) => console.error("yap:", e))) ?? ONE_TERMINAL, restoreCard);
 render();
