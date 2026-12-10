@@ -2,7 +2,8 @@
 // collapsible rows, with standalone containers on their own. Its Backend (`yap backend docker`)
 // sends the list whenever it changes, or `{ error }` when Docker can't be asked, runs `docker
 // start`, `stop` and `restart` for the buttons' `{ start | stop | restart: [IDs] }`, and opens a
-// Terminal with a shell in a container for `{ shell: ID }`. Names and IDs copy with a button.
+// Terminal with a shell in a container for `{ shell: ID }`. A running container's `Shell` is the
+// richest shell it has, once the Backend found it. Names and IDs copy with a button.
 const el = (tag, attrs = {}, ...kids) => {
   const e = Object.assign(document.createElement(tag), attrs);
   e.append(...kids.filter((k) => k != null));
@@ -80,7 +81,7 @@ const button = (verb, tip, onClick) => {
   return b;
 };
 /** The actions for `list`, one container or a `group`'s (even a group of one), each in its own
- *  slot so the same icon lines up on every row: a shell, when one container runs; restart, when
+ *  slot so the same icon lines up on every row: a shell, when one container has one; restart, when
  *  any runs; then stop when any runs, else start. A slot that doesn't apply stays empty, and the
  *  last holds one busy mark while any of them is waiting on Docker. */
 function actions(list, group = false) {
@@ -90,7 +91,7 @@ function actions(list, group = false) {
   const kids = ids.some((id) => pending.has(id))
     ? [empty(), empty(), el("button", { className: "act", disabled: true, title: "waiting for Docker…", innerHTML: ICON.busy })]
     : [
-      !group && up.length ? button("shell", "Open a shell in a Terminal", () => yap.send({ shell: list[0].ID })) : empty(),
+      !group && list[0].Shell ? button("shell", `Open a shell (${list[0].Shell}) in a Terminal`, () => yap.send({ shell: list[0].ID })) : empty(),
       up.length ? button("restart", "Restart" + what, () => act("restart", ids)) : empty(),
       up.length ? button("stop", "Stop" + what, () => act("stop", up)) : button("start", "Start" + what, () => act("start", ids)),
     ];

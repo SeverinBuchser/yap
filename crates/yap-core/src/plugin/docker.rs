@@ -1,13 +1,16 @@
 //! The Backend of the Docker container list, a Built-in Plugin (#32): `yap backend docker`. It asks
 //! Docker for its containers every `INTERVAL` and sends them to the Card when they changed (not
 //! only the times Docker shows), and runs `docker start`, `stop` and `restart` for the Card's
-//! `{"start": [IDs]}` and the like. For `{"shell": ID}` it opens a Terminal running a shell in that
-//! container (ADR 0015). When Docker
-//! can't be asked, it says why in the Card, `{"error": …}`, and keeps asking.
+//! `{"start": [IDs]}` and the like. It finds the richest shell each running container has, which
+//! the Card hears as the container's `Shell`, and for `{"shell": ID}` opens a Terminal running it
+//! there (ADR 0015). When Docker can't be asked, it says why in the Card, `{"error": …}`, and keeps
+//! asking.
 
+use std::collections::HashMap;
 use std::io::{BufRead, Write};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// How often it asks Docker for the containers.
@@ -16,12 +19,32 @@ const INTERVAL: Duration = Duration::from_secs(2);
 /// What the Card can ask Docker to do with containers.
 const VERBS: [&str; 3] = ["start", "stop", "restart"];
 
+/// The shells a container may have, the richest first: a Terminal opens the first it has. fish is
+/// not among them: what you paste from elsewhere is written for a POSIX shell.
+const SHELLS: [&str; 4] = ["zsh", "bash", "ash", "sh"];
+
+/// What it knows of a running container's shell, by container ID.
+#[derive(Clone, Copy)]
+enum Shell {
+    /// It's being asked.
+    Asking,
+    /// The richest it has.
+    Found(&'static str),
+    /// It has none, as a container built from a single program has.
+    None,
+}
+
+/// The containers' shells, as far as they have been asked.
+type Shells = Arc<Mutex<HashMap<String, Shell>>>;
+
 /// What the loop hears.
 enum Event {
     /// The Card asked for something.
     Card(serde_json::Value),
-    /// An action finished: ask Docker again now.
+    /// An action finished, or a container's shell was found: ask Docker again now.
     Refresh,
+    /// Open a Terminal running this command line.
+    Terminal(String),
     /// The Card is closing.
     Closed,
 }
@@ -31,9 +54,12 @@ pub(super) fn run(input: impl BufRead + Send + 'static, mut output: impl Write) 
     let (events, heard) = mpsc::channel();
     let reader = events.clone();
     std::thread::spawn(move || read(input, &reader));
+    let shells = Shells::default();
     let mut last = None;
     loop {
-        let containers = containers();
+        let mut containers = containers();
+        ask_shells(&containers, &shells, &events);
+        add_shells(&mut containers, &shells);
         let now = steady(&containers);
         if last.as_ref() != Some(&now) {
             writeln!(output, "{}", serde_json::json!({ "to": "card", "message": containers }))?;
@@ -42,10 +68,16 @@ pub(super) fn run(input: impl BufRead + Send + 'static, mut output: impl Write) 
         }
         match heard.recv_timeout(INTERVAL) {
             Ok(Event::Card(message)) => {
-                if let Some(id) = shell(&message) {
-                    let run = format!("docker exec -it {id} sh");
-                    writeln!(output, "{}", serde_json::json!({ "to": "terminal", "message": run }))?;
-                    output.flush()?;
+                if let Some(id) = shell(&message).map(str::to_owned) {
+                    let events = events.clone();
+                    // Asked again, not looked up: the Card may name it by its name, and it may have
+                    // changed since.
+                    std::thread::spawn(move || {
+                        if let Some(shell) = richest_shell(&id) {
+                            // Best effort: the loop may have ended.
+                            let _ = events.send(Event::Terminal(format!("docker exec -it {id} {shell}")));
+                        }
+                    });
                 } else if let Some((verb, ids)) = action(&message) {
                     let events = events.clone();
                     // Stopping a container can take seconds: the list goes on meanwhile.
@@ -55,6 +87,10 @@ pub(super) fn run(input: impl BufRead + Send + 'static, mut output: impl Write) 
                         let _ = events.send(Event::Refresh);
                     });
                 }
+            }
+            Ok(Event::Terminal(run)) => {
+                writeln!(output, "{}", serde_json::json!({ "to": "terminal", "message": run }))?;
+                output.flush()?;
             }
             Ok(Event::Refresh) | Err(RecvTimeoutError::Timeout) => {}
             Ok(Event::Closed) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
@@ -97,6 +133,59 @@ fn containers() -> serde_json::Value {
     let text = String::from_utf8_lossy(&output.stdout);
     let list: Vec<serde_json::Value> = text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
     serde_json::Value::Array(list)
+}
+
+/// Asks each running container in `containers` that hasn't been asked for its richest shell, each
+/// in a thread of its own, and refreshes the list once it's known. A container keeps its shells
+/// while it's stopped, so it is asked once.
+fn ask_shells(containers: &serde_json::Value, shells: &Shells, events: &Sender<Event>) {
+    let running = containers.as_array().into_iter().flatten().filter(|c| c["State"] == "running");
+    for id in running.filter_map(|c| c["ID"].as_str()) {
+        {
+            let mut known = shells.lock().unwrap_or_else(|e| e.into_inner());
+            if known.contains_key(id) {
+                continue;
+            }
+            known.insert(id.to_owned(), Shell::Asking);
+        }
+        let (id, shells, events) = (id.to_owned(), Arc::clone(shells), events.clone());
+        std::thread::spawn(move || {
+            let shell = richest_shell(&id).map_or(Shell::None, Shell::Found);
+            shells.lock().unwrap_or_else(|e| e.into_inner()).insert(id, shell);
+            if matches!(shell, Shell::Found(_)) {
+                // Best effort: the loop may have ended.
+                let _ = events.send(Event::Refresh);
+            }
+        });
+    }
+}
+
+/// Gives each running container in `containers` whose shell is known its `Shell`.
+fn add_shells(containers: &mut serde_json::Value, shells: &Shells) {
+    let known = shells.lock().unwrap_or_else(|e| e.into_inner());
+    for container in containers.as_array_mut().into_iter().flatten() {
+        if container["State"] != "running" {
+            continue;
+        }
+        let Some(Shell::Found(shell)) = container["ID"].as_str().and_then(|id| known.get(id)) else { continue };
+        if let Some(container) = container.as_object_mut() {
+            container.insert("Shell".to_owned(), (*shell).into());
+        }
+    }
+}
+
+/// The richest of `SHELLS` that container `id` has: the first that runs there. `None` when it has
+/// none, or can't be asked.
+fn richest_shell(id: &str) -> Option<&'static str> {
+    SHELLS.into_iter().find(|shell| {
+        Command::new("docker")
+            .args(["exec", id, shell, "-c", "exit"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    })
 }
 
 /// The containers without the times Docker shows, which move on by themselves ("Up 2 hours", "9

@@ -839,12 +839,19 @@ struct DockerBackend {
 
 impl DockerBackend {
     /// Starts it with `PATH` holding only the fake `docker`, or, without `docker`, no `docker` at all.
+    /// Its containers have no shell.
     fn start(docker: bool) -> Self {
+        Self::start_with_shells(docker, "")
+    }
+
+    /// Starts it as `start` does, its containers having the `shells`, a list of words.
+    fn start_with_shells(docker: bool, shells: &str) -> Self {
         let folder = Repo::new();
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/docker");
         for file in ["docker", "ps.jsonl"] {
             std::fs::copy(fixtures.join(file), folder.0.join(file)).unwrap();
         }
+        std::fs::write(folder.0.join("shells"), shells).unwrap();
         // Without the fake, nothing on `PATH` at all: a CI machine may have a real `docker` in `/usr/bin`.
         // The fake is a shell script, so it needs `/bin` beside it; the Backend runs `docker` itself.
         let path = if docker {
@@ -875,6 +882,16 @@ impl DockerBackend {
     fn write(&mut self, line: serde_json::Value) {
         use std::io::Write;
         writeln!(self.child.stdin.as_mut().unwrap(), "{line}").unwrap();
+    }
+
+    /// The first list it sends the Card in which container `index` has a shell, once it has found it.
+    fn list_with_shell(&self, index: usize) -> serde_json::Value {
+        loop {
+            let list = self.next();
+            if list[index].get("Shell").is_some() {
+                return list;
+            }
+        }
     }
 
     /// The next message it sends the Card.
@@ -943,27 +960,57 @@ fn the_docker_backend_runs_nothing_for_a_container_that_could_pass_for_an_option
 }
 
 #[test]
-fn the_docker_backend_opens_a_terminal_with_a_shell_in_the_container_the_card_names() {
-    let mut backend = DockerBackend::start(true);
+fn the_docker_backend_tells_the_card_the_richest_shell_of_each_running_container() {
+    let backend = DockerBackend::start_with_shells(true, "sh bash");
+
+    let list = backend.list_with_shell(0);
+
+    assert_eq!(list[0]["Shell"], "bash");
+    assert_eq!(list[2]["State"], "exited");
+    assert_eq!(list[2].get("Shell"), None, "a stopped container can't be asked: {}", list[2]);
+}
+
+#[test]
+fn the_docker_backend_tells_the_card_no_shell_for_a_container_without_one() {
+    let backend = DockerBackend::start_with_shells(true, "");
     backend.next();
+
+    // The containers are asked once the Card has its first list; nothing comes of it.
+    assert!(backend.lines.recv_timeout(Duration::from_secs(3)).is_err(), "it sent the list again");
+}
+
+#[test]
+fn the_docker_backend_opens_a_terminal_with_the_richest_shell_in_the_container_the_card_names() {
+    let mut backend = DockerBackend::start_with_shells(true, "sh bash zsh");
+    backend.list_with_shell(0);
 
     backend.write(serde_json::json!({ "from": "card", "message": { "shell": "shop-db-1" } }));
 
     let line = backend.lines.recv_timeout(TIMEOUT).expect("the Backend opened no Terminal");
-    assert_eq!(line, serde_json::json!({ "to": "terminal", "message": "docker exec -it shop-db-1 sh" }));
+    assert_eq!(line, serde_json::json!({ "to": "terminal", "message": "docker exec -it shop-db-1 zsh" }));
+}
+
+#[test]
+fn the_docker_backend_opens_no_terminal_in_a_container_without_a_shell() {
+    let mut backend = DockerBackend::start_with_shells(true, "");
+    backend.next();
+
+    backend.write(serde_json::json!({ "from": "card", "message": { "shell": "shop-db-1" } }));
+
+    assert!(backend.lines.recv_timeout(Duration::from_secs(3)).is_err(), "it opened a Terminal");
 }
 
 #[test]
 fn the_docker_backend_opens_no_terminal_for_a_container_that_could_say_more_than_a_name() {
-    let mut backend = DockerBackend::start(true);
-    backend.next();
+    let mut backend = DockerBackend::start_with_shells(true, "sh");
+    backend.list_with_shell(0);
 
     backend.write(serde_json::json!({ "from": "card", "message": { "shell": "x; rm -rf ~" } }));
     backend.write(serde_json::json!({ "from": "card", "message": { "shell": "--help" } }));
-    backend.write(serde_json::json!({ "from": "card", "message": { "shell": "cache" } }));
+    backend.write(serde_json::json!({ "from": "card", "message": { "shell": "shop-db-1" } }));
 
     let line = backend.lines.recv_timeout(TIMEOUT).expect("the Backend opened no Terminal");
-    assert_eq!(line["message"], "docker exec -it cache sh", "{line}");
+    assert_eq!(line["message"], "docker exec -it shop-db-1 sh", "{line}");
 }
 
 #[test]

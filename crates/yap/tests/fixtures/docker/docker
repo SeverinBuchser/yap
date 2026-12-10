@@ -1,8 +1,17 @@
 #!/bin/sh
 # A fake docker for the tests. `ps` prints the recorded list in `ps.jsonl` beside it, or, when a file
-# `down` is there, fails as Docker does when it isn't running. Any other command is written to
+# `down` is there, fails as Docker does when it isn't running. `exec <container> <shell> …` succeeds
+# when `<shell>` is a word in the file `shells` beside it, as if every container had those shells,
+# and fails as Docker does for a program the container lacks. Any other command is written to
 # `calls`, and then the list becomes `after.jsonl`, if there is one.
 here=$(dirname "$0")
+if [ "$1" = exec ]; then
+  if [ -f "$here/shells" ] && grep -qw -- "$3" "$here/shells"; then
+    exit 0
+  fi
+  echo "OCI runtime exec failed: exec: \"$3\": executable file not found in \$PATH" >&2
+  exit 126
+fi
 if [ "$1" = ps ]; then
   if [ -f "$here/down" ]; then
     echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2

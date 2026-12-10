@@ -5,10 +5,10 @@ The Docker Card should open a shell in a running container, and that shell belon
 So a Backend can write one more line:
 
 ```
-{"to":"terminal","message":"docker exec -it shop-db-1 sh"}
+{"to":"terminal","message":"docker exec -it shop-db-1 bash"}
 ```
 
-yap opens a new Terminal in the window of the Backend's Card, and its shell runs that command line at its first prompt, as `yap terminal --run` does. A line from a Card that is closing, or with a blank command line, opens nothing. The Docker Card asks its Backend with `{"shell": ID}`, and the Backend writes the line only for an ID or a name as Docker makes them, so nothing else reaches the command line.
+yap opens a new Terminal in the window of the Backend's Card, and its shell runs that command line at its first prompt, as `yap terminal --run` does. A line from a Card that is closing, or with a blank command line, opens nothing. The Docker Card asks its Backend with `{"shell": ID}`, and the Backend writes the line only for an ID or a name as Docker makes them, so nothing else reaches the command line. It runs the richest shell the container has, of zsh, bash, ash and sh, and the Card offers a shell only in a container that has one.
 
 ## Considered Options
 
