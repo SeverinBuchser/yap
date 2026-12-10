@@ -286,7 +286,7 @@ const treeRoom = () => { const r = document.getElementById("tree").getBoundingCl
 // ---------- PROTOTYPE (#29): previewing a drop ----------
 /** Where every shown Card would be if `moving` (a node, or a new Card `fresh` when null) went on side
  *  `zone` of `target`: tried on a copy of the Layout and laid out as flexbox and the fold rules
- *  will. Each entry: { id, label, rect, tabs (in a folded Split or Stack), moved }. */
+ *  will. Each entry: { id (the Card shown), members (every Card in that place), label, rect, tabs, moved }. */
 export function protoPreview(moving, target, zone, fresh = { kind: "viewer", label: "new Viewer" }) {
   const real = L.root, mru = L.mru;
   const copy = (n) => (n.type === "leaf" ? { ...n, card: { kind: n.card.kind, label: n.card.label() } } : { ...n, kids: n.kids.map(copy), sizes: [...n.sizes] });
@@ -302,18 +302,18 @@ export function protoPreview(moving, target, zone, fresh = { kind: "viewer", lab
     L.mru = [m.id, ...mru.filter((x) => x !== m.id)];
     const tr = document.getElementById("tree").getBoundingClientRect(), out = [];
     rectsAt(L.root, tr.left, tr.top, tr.width, tr.height, out);
-    return out.map((o) => ({ ...o, moved: o.id === m.id }));
+    return out.map((o) => ({ ...o, moved: o.members.includes(m.id) }));
   } finally {
     L.root = real;
     L.mru = mru;
   }
 }
 function rectsAt(n, x, y, w, h, out) {
-  if (n.type === "leaf") { out.push({ id: n.id, label: n.card.label, rect: { left: x, top: y, width: w, height: h }, tabs: 0 }); return; }
+  if (n.type === "leaf") { out.push({ id: n.id, members: [n.id], label: n.card.label, rect: { left: x, top: y, width: w, height: h }, tabs: 0 }); return; }
   const need = n.type === "stack" ? null : splitNeed(n);
   if (!need || w < need.w - 0.5 || h < need.h - 0.5) {
     const a = find(activeOf(n));
-    out.push({ id: a.id, label: a.card.label, rect: { left: x, top: y + TAB_H, width: w, height: h - TAB_H }, tabs: leaves(n).length });
+    out.push({ id: a.id, members: leaves(n).map((l) => l.id), label: a.card.label, rect: { left: x, top: y + TAB_H, width: w, height: h - TAB_H }, tabs: leaves(n).length });
     return;
   }
   const row = n.type === "row", total = (row ? w : h) - (n.kids.length - 1) * GAP;

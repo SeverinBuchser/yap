@@ -92,28 +92,36 @@ function showOutlines(list, fan = false) {
     delete outlines.dataset.leaving;
     outlines.classList.remove("leaving");
   }
-  if (!outlines) { outlines = h("div", { class: "p29-outlines" }); outlines.byId = new Map(); document.body.append(outlines); }
+  if (!outlines) { outlines = h("div", { class: "p29-outlines" }); document.body.append(outlines); }
   outlines.classList.toggle("fan", fan);
   const box = (r) => `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
-  const seen = new Set();
-  for (const o of list) {
-    seen.add(o.id);
-    const text = o.label + (o.tabs ? `  · ${o.tabs} tabs` : "");
-    let el = outlines.byId.get(o.id);
-    if (!el) {
-      const now = document.querySelector(`#tree .card[data-l="${o.id}"]`)?.getBoundingClientRect();
-      el = h("div", { class: "p29-out" + (now && now.width ? "" : " fresh"), style: now && now.width ? box(now) : box(o.rect) }, h("span"));
-      outlines.byId.set(o.id, el);
+  // One outline per place: each new place takes the outline that shares the most Cards with it, so
+  // a Stack whose shown Card changes keeps one outline that glides, not two that cross-fade. Single
+  // Cards pick first, so they keep their own outline.
+  const free = [...outlines.querySelectorAll(".p29-out:not(.gone)")];
+  const items = [...list].sort((a, b) => a.members.length - b.members.length);
+  for (const o of items) {
+    let best = null, score = 0;
+    for (const el of free) {
+      const shared = o.members.filter((id) => el.members.includes(id)).length;
+      if (shared > score) { best = el; score = shared; }
+    }
+    let el = best;
+    if (el) free.splice(free.indexOf(el), 1);
+    else {
+      const now = o.members.map((id) => document.querySelector(`#tree .card[data-l="${id}"]`)?.getBoundingClientRect()).find((r) => r && r.width);
+      el = h("div", { class: "p29-out" + (now ? "" : " fresh"), style: box(now || o.rect) }, h("span"));
       outlines.append(el);
       el.getBoundingClientRect(); // so the move below transitions
+      if (!now) requestAnimationFrame(() => el.classList.add("in"));
     }
-    el.classList.remove("gone");
+    el.members = o.members;
     el.classList.toggle("moved", o.moved);
-    el.firstChild.textContent = text;
+    el.firstChild.textContent = o.label + (o.tabs ? `  · ${o.tabs} tabs` : "");
     el.style.cssText = box(o.rect);
-    if (el.classList.contains("fresh")) requestAnimationFrame(() => el.classList.add("in"));
   }
-  for (const [id, el] of outlines.byId) if (!seen.has(id)) el.classList.add("gone");
+  // Outlines no place took fade out and go.
+  for (const el of free) { el.classList.add("gone"); setTimeout(() => el.remove(), 160); }
 }
 function markerDrop(x, y, moving) {
   const c = cardAt(x, y);
