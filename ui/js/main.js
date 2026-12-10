@@ -4,7 +4,7 @@
 
 import { h, base, notice } from "./dom.js";
 import { createTerminal, stateDot, stateTitle } from "./terminal.js";
-import { L, start, save, render, refresh, focused, nodeOfCard, closeCard, addCard, replaceCard, leaves, lastUsed, touch } from "./layout.js";
+import { L, start, save, render, refresh, focused, nodeOfCard, closeCard, onlySearchLeft, addCard, replaceCard, leaves, lastUsed, touch } from "./layout.js";
 import { Viewer, openFile, hooks } from "./viewer.js";
 import { barHooks, paintBars, addWait, wireReferences } from "./promptbar.js";
 import { Search } from "./search.js";
@@ -16,7 +16,7 @@ import { splitButton, closeFan, fanOpen } from "./splitmenu.js";
 import { openPalette, closePalette, paletteOpen } from "./palette.js";
 import { openFind, findKey, checkFind, selectedText } from "./find.js";
 import { showPeek, peekSoon, peekLeave, hidePeek, expandPeek, peekShown } from "./peek.js";
-import { listenRemote, seenSession, notify, zoom, savedLayout, saveLayout } from "./backend.js";
+import { listenRemote, seenSession, notify, zoom, savedLayout, saveLayout, closeWindow } from "./backend.js";
 import { W, fontStack, inGit, badgeText, historyPlaces, onWorkspace, refreshWorkspace } from "./workspace.js";
 import { HISTORY, search } from "./icons.js";
 import { showUpdate, confirmRestart } from "./update.js";
@@ -282,6 +282,7 @@ async function showRemote(request) {
     if (card && nodeOfCard(card)) { card.ended = true; closeCard(nodeOfCard(card)); }
     return;
   }
+  if (request.kind === "close_card") { closeWhatsOpen(); return; }
   if (request.kind === "plugin_failed") { pluginCard(request.id)?.fail(request.why); return; }
   // A Plugin's Card is made before anything is awaited: its command may send it a message at once,
   // and a message for a Card that isn't there yet would be lost.
@@ -337,6 +338,16 @@ const inUse = focused().card;
 for (const card of terminals()) startTerminal(card, card === inUse);
 if (inUse.kind === "search" || inUse.kind === "find") inUse.focus();
 
+/** ⌘W (#33): closes an overlay if one is open, else the Card with Focus, as its ✕ does, else, with
+ *  only the Search left that took the last Card's place, the window. */
+function closeWhatsOpen() {
+  if (paletteOpen()) closePalette();
+  else if (fanOpen()) closeFan();
+  else if (peekShown()) hidePeek();
+  else if (onlySearchLeft()) closeWindow();
+  else { const n = focused(); if (n) closeCard(n); }
+}
+
 /** The Card the cursor is in, else the one used last. */
 const cardInUse = () => (leaves(L.root).find((l) => l.card.el.contains(document.activeElement)) ?? focused()).card;
 
@@ -360,6 +371,9 @@ addEventListener("keydown", (e) => {
     zoom(key === "0" ? 0 : key === "-" ? -1 : 1).then(refreshWorkspace).catch((err) => console.error("yap:", err));
     return;
   }
+  // ⌘W and ⇧⌘W are in macOS's File menu, which hands ⌘W back as `close_card`; the page takes them
+  // on Linux (#33).
+  if (!MAC && cmd && key === "w") { take(); if (shift) closeWindow(); else closeWhatsOpen(); return; }
   if (cmd && key === ",") { take(); closePalette(); closeFan(true); hidePeek(); showSettings(); return; }
   if (cmd && key === "d") {
     take();

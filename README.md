@@ -175,6 +175,7 @@ On Linux, plain Ctrl is the Terminal's and Super the desktop's, so yap's ⌘ is 
 | ⌘F / ⌘G / ⇧⌘G | Ctrl+Shift+F / G / Ctrl+Shift+Alt+G | Find in a Card (a Plugin's Card calls its `find()`), next and previous match |
 | ⇧⌘F | Ctrl+Shift+Alt+F | Find in the Workspace |
 | ⌘D / ⇧⌘D | Ctrl+Shift+D / Ctrl+Shift+Alt+D | Split right / down |
+| ⌘W / ⇧⌘W | Ctrl+Shift+W / Ctrl+Shift+Alt+W | Close what's open (the ⌘P search, the fan, Peek), else the Card with Focus, which goes to the Card in its place, else the window / Close the window |
 | ⌘C / ⌘V | Ctrl+Shift+C / V | Copy and paste in a Terminal |
 | ⌘+ ⌘− ⌘0, ⌘, | Ctrl+Shift+ the same | Zoom, Settings |
 | ⌘⌫ | Ctrl+Shift+Backspace | Delete the line in a Terminal |

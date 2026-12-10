@@ -19,6 +19,9 @@ const OPEN_FILE: &str = "open-file";
 const ADD_FOLDER: &str = "add-folder";
 /// The id of the item that saves the Workspace as a Workspace file.
 const SAVE_AS: &str = "save-as";
+/// The ids of the items that close the Card with Focus, and the window (#33).
+const CLOSE_CARD: &str = "close-card";
+const CLOSE_WINDOW: &str = "close-window";
 
 /// The shortcuts, written as for macOS: ⌘O, ⇧⌘O, ⇧⌘S. On Linux plain Ctrl is the Terminal's, so ⌘
 /// is Ctrl+Shift and ⇧⌘ adds Alt, as everywhere in yap (`ui/js/keys.js`).
@@ -39,8 +42,10 @@ pub(crate) fn build(app: &AppHandle) -> tauri::Result<(Menu<Wry>, Option<MenuIte
     let menu = Menu::default(app)?;
     for kind in menu.items()? {
         let MenuItemKind::Submenu(submenu) = kind else { continue };
+        drop_close_window(&submenu)?;
         if submenu.text()? == "File" {
             add_file_items(app, &submenu)?;
+            add_close_items(app, &submenu)?;
         }
     }
     let item = if cfg!(debug_assertions) { None } else { Some(add_update_item(app, &menu)?) };
@@ -69,6 +74,26 @@ fn add_file_items(app: &AppHandle, file: &Submenu<Wry>) -> tauri::Result<()> {
     file.insert(&separator, at)
 }
 
+/// Takes Tauri's Close Window out of `submenu`: it has ⌘W, which closes a Card (#33).
+fn drop_close_window(submenu: &Submenu<Wry>) -> tauri::Result<()> {
+    for kind in submenu.items()? {
+        if let MenuItemKind::Predefined(item) = &kind
+            && item.text()? == "Close Window"
+        {
+            submenu.remove(item)?;
+        }
+    }
+    Ok(())
+}
+
+/// Puts Close Card (⌘W), which the page does, and Close Window (⇧⌘W) last in the File menu (#33).
+/// On Linux the page takes both keys, as it does yap's other shortcuts.
+fn add_close_items(app: &AppHandle, file: &Submenu<Wry>) -> tauri::Result<()> {
+    file.append(&PredefinedMenuItem::separator(app)?)?;
+    file.append(&MenuItem::with_id(app, CLOSE_CARD, "Close Card", true, Some("Cmd+W"))?)?;
+    file.append(&MenuItem::with_id(app, CLOSE_WINDOW, "Close Window", true, Some("Cmd+Shift+W"))?)
+}
+
 /// Puts the update item in the app menu (the first one, yap's), under About.
 fn add_update_item(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<MenuItem<Wry>> {
     let item = MenuItem::with_id(app, UPDATE, yap_core::update::Status::default().label(), true, None::<&str>)?;
@@ -86,6 +111,8 @@ pub(crate) fn clicked(app: &AppHandle, id: &str) {
         OPEN_FILE => windows::open_file_dialog(app),
         ADD_FOLDER => windows::add_folder_dialog(app),
         SAVE_AS => windows::save_as_dialog(app),
+        CLOSE_CARD => windows::close_card(app),
+        CLOSE_WINDOW => windows::close_front(app),
         _ => {}
     }
 }

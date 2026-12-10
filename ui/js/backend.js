@@ -79,6 +79,9 @@ export const pluginRespond = (id, response) => invoke("plugin_respond", { id, re
  *  Backend stops. */
 export const pluginClose = (id) => invoke("plugin_close", { id });
 
+/** Closes this window (#33). */
+export const closeWindow = () => invoke("close_window").catch((e) => console.error("yap:", e));
+
 /** The Frontend of Plugin's Card `id` loaded: its Backend, if it has one, starts. */
 export const pluginReady = (id) => invoke("plugin_ready", { id });
 

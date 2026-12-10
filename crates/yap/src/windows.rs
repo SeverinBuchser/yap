@@ -446,3 +446,25 @@ fn open_empty(app: &AppHandle) -> Option<(WindowId, Arc<OpenWorkspace>)> {
     }
     Some((opened.id, opened.open))
 }
+
+/// ⌘W in the macOS menu (#33): the page of the window used last closes what ⌘W closes there.
+pub(crate) fn close_card(app: &AppHandle) {
+    if let Some(id) = app.state::<Arc<Windows>>().front() {
+        app.state::<Arc<Remote>>().close_card(id);
+    }
+}
+
+/// ⇧⌘W in the macOS menu (#33): closes the window used last. Best effort: one that won't close
+/// stays.
+pub(crate) fn close_front(app: &AppHandle) {
+    let Some(id) = app.state::<Arc<Windows>>().front() else { return };
+    if let Some(window) = app.get_webview_window(&label(id)) {
+        let _ = window.close();
+    }
+}
+
+/// The page closes its own window: ⌘W with only a Search left, and ⇧⌘W on Linux (#33).
+#[tauri::command]
+pub(crate) fn close_window(webview: WebviewWindow) -> Result<(), String> {
+    webview.close().map_err(|e| e.to_string())
+}

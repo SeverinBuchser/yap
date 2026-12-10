@@ -7,7 +7,7 @@
 // dropped one in pink. The split button's fan shows the same outlines for its choices.
 
 import { h } from "./dom.js";
-import { L, find, parentOf, leaves, nodeOfCard, besideTarget, preview } from "./layout.js";
+import { L, find, parentOf, leaves, nodeOfCard, besideTarget, preview, shownStack } from "./layout.js";
 
 /** A picture's box, in px: the fan's picture with room around it to scale up. */
 const PIC_W = 40, PIC_H = 32;
@@ -60,13 +60,7 @@ function showMarkers(card) {
 function targetOf(n, zone) {
   const own = besideTarget(n);
   if (zone === "center") return own;
-  let folded = null;
-  for (let p = parentOf(n.id); p; p = parentOf(p.id)) {
-    // CSS decides what's folded, so ask the page.
-    const kids = document.querySelector(`#stage .${p.id} > .kids`);
-    if (kids && getComputedStyle(kids).display === "grid") folded = p;
-  }
-  return folded || own;
+  return shownStack(n) || own;
 }
 
 /** Where a drop at `x`, `y` would put `moving` (a node, or a new Viewer named `label` when null):

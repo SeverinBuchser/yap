@@ -168,8 +168,45 @@ export function replaceCard(n, card) {
   render();
 }
 
-/** Closes the Card of node `n`, unless it can't be closed. A Search takes the place of the last
- *  one. */
+/** The outermost node around `n` that shows as a Stack: a Stack, or a Split folded for want of
+ *  room. None when `n` shows on its own. */
+export function shownStack(n) {
+  let stack = null;
+  for (let p = parentOf(n.id); p; p = parentOf(p.id)) {
+    // CSS decides what's folded, so ask the page.
+    const kids = document.querySelector(`#stage .${p.id} > .kids`);
+    if (kids && getComputedStyle(kids).display === "grid") stack = p;
+  }
+  return stack;
+}
+
+/** The Card that fills node `n`'s place when it closes (#33), going by what you see: in a Stack
+ *  the tab to its right, else to its left; in a Split the Card before it, else after it, or the
+ *  one used last inside that sibling. */
+function successor(n) {
+  const stack = shownStack(n);
+  if (stack) {
+    const tabs = leaves(stack), i = tabs.indexOf(n);
+    return tabs[i + 1] ?? tabs[i - 1] ?? null;
+  }
+  const p = parentOf(n.id);
+  if (!p) return null;
+  const i = p.kids.indexOf(n), sibling = p.kids[i - 1] ?? p.kids[i + 1];
+  return sibling ? find(activeOf(sibling)) : null;
+}
+
+/** Gives node `n`'s Card Focus, and the keyboard with it: a Terminal gets the cursor. */
+function giveFocus(n) {
+  L.mru = [n.id, ...L.mru.filter((x) => x !== n.id)];
+  refresh();
+  if (n.card.focus) n.card.focus();
+  // A Card without a field of its own hears keys through the page, as the Card used last.
+  else document.activeElement?.blur();
+}
+
+/** Closes the Card of node `n`, unless it can't be closed. If it had Focus, the Card that fills its
+ *  place gets it; a Card closing elsewhere, such as a Terminal whose Program exited, leaves Focus
+ *  where it is. A Search takes the place of the last one. */
 export function closeCard(n) {
   if (!n.card.closable()) return;
   if (n === L.root) {
@@ -178,12 +215,18 @@ export function closeCard(n) {
     n.card.focus?.();
     return;
   }
+  const next = L.mru[0] === n.id ? successor(n) : null;
   remove(n);
   L.mru = L.mru.filter((x) => x !== n.id);
   n.card.dispose?.();
   n.card.el.remove();
   render();
+  if (next) giveFocus(next);
 }
+
+/** Whether all that's left is the Search that took the last Card's place: ⌘W then closes the
+ *  window (#33). */
+export const onlySearchLeft = () => L.root.type === "leaf" && L.root.card.kind === "search";
 
 // ---------- sizes: what fits where ----------
 const leafMin = (n) => (n.card.kind === "terminal" ? L.termMin : VIEWER_MIN);

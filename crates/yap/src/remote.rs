@@ -48,6 +48,8 @@ pub(crate) enum Request {
     PluginClose {
         id: u64,
     },
+    /// ⌘W from the menu (#33): close what ⌘W closes in the page.
+    CloseCard,
     /// The Backend of the Plugin's Card `id` failed: the Card shows `why` until you close it.
     PluginFailed {
         id: u64,
@@ -138,6 +140,11 @@ impl Remote {
     /// Tells you `text` in window `id`.
     pub(crate) fn notice(&self, id: WindowId, text: String) {
         self.send(id, Request::Notice { text });
+    }
+
+    /// ⌘W, which the macOS menu takes, for window `id`'s page (#33).
+    pub(crate) fn close_card(&self, id: WindowId) {
+        self.send(id, Request::CloseCard);
     }
 
     /// Tells you `text` in the window used last, or on stderr when none is open.
