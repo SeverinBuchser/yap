@@ -166,7 +166,8 @@ function paint() {
   if (!S.commits) { body.replaceChildren(el("div", { class: "none" }, S.root ? "Reading the History…" : "Asking the Workspace…")); return; }
   if (!list.length) { body.replaceChildren(el("div", { class: "none" }, S.filter ? `${S.filter} has no commits` : "No commits yet, and nothing changed")); return; }
   const scroll = [...body.querySelectorAll(".cms, .cdw")].map((x) => [x.className, x.scrollTop]);
-  body.replaceChildren(S.view !== "commit" ? listEl(list, cur) : null, S.view !== "log" && cur ? detailsEl(cur) : null);
+  // `replaceChildren` would write a null as the text "null".
+  body.replaceChildren(...[S.view !== "commit" ? listEl(list, cur) : null, S.view !== "log" && cur ? detailsEl(cur) : null].filter(Boolean));
   for (const [cls, top] of scroll) { const x = body.querySelector(`.${cls}`); if (x) x.scrollTop = top; }
 }
 
