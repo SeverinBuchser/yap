@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/SeverinBuchser/yap/compare/v0.5.0...v0.5.1) (2026-12-10)
+
+
+### Miscellaneous Chores
+
+* release 0.5.1 ([5218018](https://github.com/SeverinBuchser/yap/commit/5218018226ba5afe62b85804807a8c7880a1e8ec))
+
 ## [0.5.0](https://github.com/SeverinBuchser/yap/compare/v0.4.0...v0.5.0) (2026-12-10)
 
 
