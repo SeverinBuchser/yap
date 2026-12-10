@@ -27,12 +27,6 @@ pub(crate) enum Request {
         path: String,
         wait: Option<WaitInfo>,
     },
-    History {
-        root: String,
-        path: Option<String>,
-        commit: Option<String>,
-        wait: Option<WaitInfo>,
-    },
     Terminal {
         run: Option<String>,
     },
@@ -83,11 +77,23 @@ pub(crate) struct PluginCardInfo {
     input: serde_json::Value,
     /// Whether it's saved with the Layout, and comes back with it.
     comes_back: bool,
+    /// Whether it has yap's prompt bar under it (ADR 0016).
+    prompt_bar: bool,
+    /// The command waiting for your Reply in its reply bar, if one does.
+    wait: Option<WaitInfo>,
 }
 
 impl From<PluginCard> for PluginCardInfo {
     fn from(card: PluginCard) -> Self {
-        Self { id: card.id, name: card.name, page: card.page, input: card.input, comes_back: card.comes_back }
+        Self {
+            id: card.id,
+            name: card.name,
+            page: card.page,
+            input: card.input,
+            comes_back: card.comes_back,
+            prompt_bar: card.prompt_bar,
+            wait: card.wait.map(WaitInfo::from),
+        }
     }
 }
 
@@ -220,9 +226,6 @@ impl App for Remote {
                 Show::Outside { path } => {
                     Request::File { root: String::new(), path: path.to_string_lossy().into_owned(), wait }
                 }
-                Show::History { root, path, commit } => {
-                    Request::History { root: root.to_string_lossy().into_owned(), path, commit, wait }
-                }
                 Show::Terminal { run } => Request::Terminal { run },
             },
         );
@@ -342,10 +345,31 @@ pub(crate) fn plugin_close(plugins: State<'_, Arc<Plugins>>, id: u64) {
     let _ = plugins.close(id);
 }
 
-/// The Frontend of the Plugin's Card `id` has loaded: its Backend, if it has one, starts.
+/// The Frontend of the Plugin's Card `id` has loaded: its Backend, if it has one, starts, hearing
+/// the window's Workspace after its input (ADR 0016).
 #[tauri::command]
-pub(crate) fn plugin_ready(plugins: State<'_, Arc<Plugins>>, id: u64) {
+pub(crate) fn plugin_ready(window: Win, plugins: State<'_, Arc<Plugins>>, id: u64) {
+    plugins.tell_workspace(window.id, id, &window.workspace());
     plugins.card_ready(id);
+}
+
+/// yap's page sends the Plugin's Card `id` `message` as the command line does (`yap plugin send`):
+/// the History's buttons show a file's History in the History Card that's open (ADR 0016). Without a
+/// Backend, nothing hears it.
+#[tauri::command]
+pub(crate) fn plugin_command(
+    plugins: State<'_, Arc<Plugins>>,
+    id: u64,
+    message: serde_json::Value,
+) -> Result<(), String> {
+    plugins.command_message(id, message).map(drop).map_err(|e| e.to_string())
+}
+
+/// The window's Workspace changed: the Backend of its Plugin's Card `id` hears it, if it changed
+/// since it last heard (ADR 0016).
+#[tauri::command]
+pub(crate) fn plugin_workspace(window: Win, plugins: State<'_, Arc<Plugins>>, id: u64) {
+    plugins.tell_workspace(window.id, id, &window.workspace());
 }
 
 /// A Plugin the Search and ⌘P offer (#30).
@@ -374,6 +398,14 @@ pub(crate) fn open_plugin_card(
 ) -> Result<PluginCardInfo, String> {
     let plugin = plugins.load(&name).map_err(|e| e.to_string())?;
     let (id, _) = plugins.open_card(window.id, false, &plugin, input.clone());
-    let comes_back = plugin.comes_back();
-    Ok(PluginCard { id, name: plugin.name.clone(), page: plugin.page(), input, comes_back }.into())
+    let card = PluginCard {
+        id,
+        name: plugin.name.clone(),
+        page: plugin.page(),
+        input,
+        comes_back: plugin.comes_back(),
+        prompt_bar: plugin.has_prompt_bar(),
+        wait: None,
+    };
+    Ok(card.into())
 }

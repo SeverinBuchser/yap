@@ -8,6 +8,7 @@ mod backend;
 mod builtin;
 mod cards;
 mod docker;
+mod history;
 mod page;
 mod store;
 
@@ -22,7 +23,9 @@ use std::sync::mpsc::Receiver;
 
 use cards::Cards;
 
+use crate::reply::Reply;
 use crate::windows::WindowId;
+use crate::workspace::Workspace;
 
 /// The version of the interface (ADR 0009) this yap supports: a Plugin's `plugin.json` names the one
 /// it's written for.
@@ -80,6 +83,8 @@ pub fn run_builtin_backend(name: &str) -> Result<(), PluginError> {
     let stdin = std::io::BufReader::new(std::io::stdin());
     match name {
         "docker" => docker::run(stdin, std::io::stdout().lock())
+            .map_err(|source| PluginError::BackendWrite { name: name.to_owned(), source }),
+        "history" => history::run(stdin, std::io::stdout().lock())
             .map_err(|source| PluginError::BackendWrite { name: name.to_owned(), source }),
         _ => Err(PluginError::NoBuiltinBackend(name.to_owned())),
     }
@@ -229,6 +234,19 @@ impl Plugins {
         self.cards.close(id)
     }
 
+    /// Tells Card `id`'s Backend the Workspace of `window`, the Card's window, as
+    /// `{"from":"workspace"}`: once before its first line from the Card, and again whenever it
+    /// changed (ADR 0016). A Card without a Backend, or of another window, hears nothing.
+    pub fn tell_workspace(&self, window: WindowId, id: u64, workspace: &Workspace) {
+        self.cards.tell_workspace(window, id, workspace_line(workspace));
+    }
+
+    /// You replied in Card `id`'s reply bar to the command waiting on it (ADR 0016): the command
+    /// prints the Reply and ends; the Card stays open. Fails when no command waits.
+    pub fn replied(&self, id: u64, reply: Reply) -> Result<(), PluginError> {
+        self.cards.replied(id, reply)
+    }
+
     /// Whether a command waits on Card `id`.
     pub fn is_waiting(&self, id: u64) -> bool {
         self.cards.is_waiting(id)
@@ -239,4 +257,24 @@ impl Plugins {
     pub fn forget(&self, id: u64) -> Option<WindowId> {
         self.cards.forget(id)
     }
+}
+
+/// The Workspace as a Backend hears it: its root, and its Places, each with its root, its name, its
+/// Badges, whether it's in git, and whether it's a Worktree.
+fn workspace_line(workspace: &Workspace) -> serde_json::Value {
+    let places = workspace.places();
+    let places: Vec<serde_json::Value> = places
+        .members()
+        .iter()
+        .map(|m| {
+            serde_json::json!({
+                "root": m.place.root(),
+                "name": m.name,
+                "badges": m.badges,
+                "git": m.place.in_git(),
+                "worktree": m.worktree.is_some(),
+            })
+        })
+        .collect();
+    serde_json::json!({ "root": workspace.root(), "places": places })
 }

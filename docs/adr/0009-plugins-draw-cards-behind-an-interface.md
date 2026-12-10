@@ -1,6 +1,6 @@
 # Plugins draw Cards in a sandbox, behind one interface
 
-_ADR 0013 adds a Backend beside a Plugin's Card, a program that does what this sandbox can't, and ADR 0014 ships Built-in Plugins inside yap. What follows holds for a Plugin's Frontend._
+_ADR 0013 adds a Backend beside a Plugin's Card, a program that does what this sandbox can't, ADR 0014 ships Built-in Plugins inside yap, and ADR 0016 grows the interface below (a prompt bar, References, opening files, syntax colours) as the History becomes one. What follows holds for a Plugin's Frontend._
 
 A Plugin (issue #14) draws one kind of Card. It's web code that yap loads into a sandboxed iframe in that Card. yap calls it and it responds, through one interface that is the same for every Plugin. It can't start programs, read files, use the network or call yap's commands: what it needs, yap does for it through the interface. In the end yap's own Cards become Plugins too. wat is the first, to find out what the interface needs.
 

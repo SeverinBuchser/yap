@@ -28,6 +28,9 @@ struct Manifest {
     /// The program its Backend runs, and its arguments (ADR 0013).
     #[serde(default)]
     backend: Option<Vec<String>>,
+    /// Whether its Card has yap's prompt bar under it (ADR 0016).
+    #[serde(default, rename = "promptBar")]
+    prompt_bar: bool,
 }
 
 /// What `install` did.
@@ -86,7 +89,7 @@ pub(super) fn parse_plugin(
             message: "its `backend` names no program".to_owned(),
         });
     }
-    Ok(Plugin::new(manifest.name, index_html, plugin_js, manifest.backend))
+    Ok(Plugin::new(manifest.name, index_html, plugin_js, manifest.backend).with_prompt_bar(manifest.prompt_bar))
 }
 
 /// The Plugin in `folder`, checked: a valid `plugin.json` for an interface this yap offers, and the
@@ -162,10 +165,13 @@ impl Plugins {
         if plugin.backend().is_some() {
             copy_folder(from, staging.path())?;
         }
-        let manifest = match plugin.backend() {
-            Some(backend) => serde_json::json!({ "name": plugin.name, "interface": INTERFACE, "backend": backend }),
-            None => serde_json::json!({ "name": plugin.name, "interface": INTERFACE }),
-        };
+        let mut manifest = serde_json::json!({ "name": plugin.name, "interface": INTERFACE });
+        if let Some(backend) = plugin.backend() {
+            manifest["backend"] = backend.into();
+        }
+        if plugin.has_prompt_bar() {
+            manifest["promptBar"] = true.into();
+        }
         write(&staging.path().join(MANIFEST), &manifest.to_string())?;
         write(&staging.path().join(INDEX), plugin.index_html())?;
         write(&staging.path().join(SCRIPT), plugin.plugin_js())?;

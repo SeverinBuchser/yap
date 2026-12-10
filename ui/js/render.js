@@ -3,21 +3,13 @@
 // HTML through an iframe that may not run scripts.
 
 import { h, esc, dir } from "./dom.js";
+import { KIND_BY_EXTENSION, extension, kindOf, highlight } from "./highlight.js";
 
-const KIND_BY_EXTENSION = {
-  md: "md", markdown: "md", svg: "svg", html: "html", htm: "html", json: "json",
-  png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image", bmp: "image", ico: "image",
-  rs: "rust", toml: "toml", js: "js", mjs: "js", cjs: "js", ts: "js", tsx: "js", jsx: "js",
-  py: "py", sh: "sh", zsh: "sh", bash: "sh", css: "css", yml: "yaml", yaml: "yaml", xml: "html",
-};
 const IMAGE_TYPE = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", ico: "image/x-icon", svg: "image/svg+xml" };
 const ICON = { md: "📝", svg: "🖼", image: "🖼", html: "🌐", json: "{}", rust: "🦀", toml: "⚙", js: "📜", py: "🐍", sh: "$", css: "🎨", yaml: "⚙" };
 const VISUAL_NAME = { md: "Preview", svg: "Picture", html: "Page", json: "Tree", image: "Picture" };
 
-const extension = (path) => (path.includes(".") ? path.split(".").pop().toLowerCase() : "");
-
-/** What kind of file `path` is, from its extension: "text" when yap has nothing special for it. */
-export const kindOf = (path) => KIND_BY_EXTENSION[extension(path)] || "text";
+export { kindOf };
 
 /** The icon of a file kind. */
 export const icon = (kind) => h("span", { class: "icon" }, ICON[kind] || "📄");
@@ -39,39 +31,6 @@ export function defaultMode(file) {
   const keys = modesFor(file).map(([k]) => k);
   if (keys.includes("visual")) return "visual";
   return keys.includes("diff") ? "diff" : keys[0];
-}
-
-// ---------- syntax highlighting: one combined regex per language, each group a class ----------
-const STRING = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/;
-const RULES = {
-  rust: [[/\/\/[^\n]*/, "c"], [/"(?:\\.|[^"\\])*"/, "s"], [/#!?\[[^\]\n]*\]/, "p"], [/\b(?:fn|let|mut|pub|struct|enum|impl|trait|use|const|static|match|if|else|return|for|in|while|loop|mod|crate|super|where|dyn|as|move|ref|self|Self|true|false|async|await|unsafe|type)\b/, "k"], [/\b\d[\d_]*(?:\.\d+)?\b/, "n"], [/\b[A-Z][A-Za-z0-9_]*\b/, "t"]],
-  json: [[/"(?:\\.|[^"\\])*"(?=\s*:)/, "t"], [/"(?:\\.|[^"\\])*"/, "s"], [/\b(?:true|false|null)\b/, "k"], [/-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b/, "n"]],
-  toml: [[/#[^\n]*/, "c"], [/^\s*\[[^\]\n]*\]/m, "k"], [/"(?:\\.|[^"\\])*"/, "s"], [/^[\w.-]+(?=\s*=)/m, "t"], [/\b\d[\d.]*\b/, "n"], [/\b(?:true|false)\b/, "k"]],
-  html: [[/<!--[\s\S]*?-->/, "c"], [/<\/?[\w:-]+|\/?>/, "t"], [/[\w:-]+(?==)/, "a"], [/"[^"]*"|'[^']*'/, "s"]],
-  md: [[/^#{1,6} [^\n]*/m, "h"], [/^```[^\n]*/m, "c"], [/`[^`\n]+`/, "s"], [/\*\*[^*\n]+\*\*/, "k"], [/^\s*(?:[-*]|\d+\.)(?= )/m, "a"], [/!?\[[^\]\n]+\]\([^)\n]+\)/, "t"], [/^\|.*$/m, "p"]],
-  js: [[/\/\/[^\n]*|\/\*[\s\S]*?\*\//, "c"], [/`(?:\\.|[^`\\])*`/, "s"], [STRING, "s"], [/\b(?:const|let|var|function|return|if|else|for|while|of|in|new|class|extends|import|export|from|default|async|await|try|catch|finally|throw|typeof|instanceof|this|null|undefined|true|false|interface|type)\b/, "k"], [/\b\d[\d_]*(?:\.\d+)?\b/, "n"], [/\b[A-Z][A-Za-z0-9_]*\b/, "t"]],
-  py: [[/#[^\n]*/, "c"], [/"""[\s\S]*?"""|'''[\s\S]*?'''/, "s"], [STRING, "s"], [/\b(?:def|class|return|if|elif|else|for|while|in|import|from|as|with|try|except|finally|raise|lambda|yield|pass|None|True|False|and|or|not|is|async|await)\b/, "k"], [/\b\d[\d_]*(?:\.\d+)?\b/, "n"], [/@\w+/, "p"]],
-  sh: [[/#[^\n]*/, "c"], [STRING, "s"], [/\$\{?\w+\}?/, "t"], [/\b(?:if|then|else|elif|fi|for|while|do|done|case|esac|function|return|export|local|in)\b/, "k"]],
-  css: [[/\/\*[\s\S]*?\*\//, "c"], [STRING, "s"], [/[\w-]+(?=\s*:[^;{}]*[;}])/, "a"], [/#[0-9a-fA-F]{3,8}\b|\b\d+(?:\.\d+)?(?:px|em|rem|%|s|ms|vh|vw)?\b/, "n"], [/@[\w-]+/, "k"]],
-  yaml: [[/#[^\n]*/, "c"], [STRING, "s"], [/^\s*[\w.-]+(?=:)/m, "t"], [/\b(?:true|false|null|yes|no)\b/, "k"], [/\b\d[\d.]*\b/, "n"]],
-};
-RULES.svg = RULES.html;
-const COMBINED = {};
-
-/** `src` as HTML with the tokens of `lang` wrapped in `<span class="t-…">`. */
-export function highlight(src, lang) {
-  const rules = RULES[lang];
-  if (!rules) return esc(src);
-  const rx = (COMBINED[lang] ||= new RegExp(rules.map(([r]) => `(${r.source})`).join("|"), "gm"));
-  let out = "", last = 0;
-  src.replace(rx, (match, ...groups) => {
-    const at = groups[rules.length];
-    const i = groups.findIndex((g, j) => j < rules.length && g !== undefined);
-    out += esc(src.slice(last, at)) + `<span class="t-${rules[i][1]}">${esc(match)}</span>`;
-    last = at + match.length;
-    return match;
-  });
-  return out + esc(src.slice(last));
 }
 
 // ---------- Markdown: enough for docs (headings, lists, tables, fences, quotes, links, images) ----------

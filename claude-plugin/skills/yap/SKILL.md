@@ -5,7 +5,7 @@ description: Show the user a file or commit in yap, the terminal you run in, and
 
 # yap
 
-You run inside yap, a terminal that shows the user's Workspace beside you: files as Viewers, and the History of its commits. A Workspace is one or more folders, with their submodules and git worktrees. The `yap` command opens them in the window of the Terminal you run in. Paths are relative to your working directory. `yap open` takes any readable file on disk, in the Workspace or not (a log, a plan in `/tmp`); `yap history` takes only files in the Workspace.
+You run inside yap, a terminal that shows the user's Workspace beside you: files as Viewers, and the History of its commits. A Workspace is one or more folders, with their submodules and git worktrees. The `yap` command opens them in the window of the Terminal you run in. Paths are relative to your working directory. `yap open` takes any readable file on disk, in the Workspace or not (a log, a plan in `/tmp`). The History is a Plugin's Card, opened with `yap plugin open history`: its input is JSON, `{"path":…,"commit":…}`, each optional, and takes only files in the Workspace, by their absolute path.
 
 ## Point the user at your work
 
@@ -14,10 +14,12 @@ When you tell the user to look at a file you wrote or a commit you made, open it
 ```sh
 yap open src/auth.rs                      # the file, as a Viewer
 yap open /tmp/plan.md                     # a file outside the Workspace works too
-yap history --commit 3f2a9c1              # the History, with that commit selected
-yap history src/auth.rs                   # the commits that changed one file
-yap history                               # the commits of the checkout you're in
+yap plugin open history --input '{"commit":"3f2a9c1"}'              # the History, with that commit selected
+yap plugin open history --input '{"path":"'"$PWD"'/src/auth.rs"}'   # the commits that changed one file
+yap plugin open history --input '{"path":"'"$PWD"'"}'               # the commits of the checkout you're in
 ```
+
+The History says in its Card when it can't show what you asked, such as a commit that doesn't exist.
 
 `yap open` shows files only: a folder, or a Workspace file to open as the Workspace, is for the user to open with `yap <path>`, and a device, socket or pipe can't be shown. `yap save <file>.yap-workspace` saves the Workspace as a Workspace file: run it only when the user asks.
 
@@ -29,7 +31,7 @@ When you need the user's Reply on something you show before you can go on, add `
 
 ```sh
 yap open src/auth.rs --wait --message 'Is this login flow what you want?'
-yap history --commit 3f2a9c1 --wait --message 'Ready to push?'
+yap plugin open history --input '{"commit":"3f2a9c1"}' --wait --message 'Ready to push?'
 ```
 
 Run it as a background command with no timeout: it blocks until the user replies, which can take minutes or hours. The reply bar of that Card shows your message; the user can select lines or a commit to add references, then type a Reply or press Done. Branch on what it prints:

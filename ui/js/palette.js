@@ -15,7 +15,8 @@ let P = null;
 export const paletteOpen = () => P !== null;
 
 /** Opens the search over the Workspace. `openPicked(what)` opens what was picked: `{ file }`,
- *  `{ view }`, the view being "history", "find" or "terminal", or `{ plugin }`, a Plugin's name. */
+ *  `{ view }`, the view being "find" or "terminal", or `{ plugin }`, a Plugin's name (the History's
+ *  among them). */
 export async function openPalette(openPicked) {
   closePalette();
   const input = h("input", { placeholder: "Open a file, the History, a Terminal, a Plugin…" });

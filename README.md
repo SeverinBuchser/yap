@@ -100,9 +100,9 @@ Everything in the window is a **Card**: a Terminal, a Viewer showing one file, t
 - **Splits and Stacks.** The split button in a Card's top bar fans out three choices: split right (⌘D), split down (⇧⌘D) and add to the Stack. Each adds a Search, which turns into what you pick. Drag a Card by its top bar or its tab to move it: the Card under the pointer shows five pictures, its four sides and its middle (its Stack, where Cards are tabs), and the window's edges four more, to put it beside everything. Over a picture, outlines show where each Card would end up. A Split folds into a Stack while its Cards don't fit, and unfolds when they do again, so shrinking the window never loses your Layout.
 - **The Search and ⌘P.** A Search is a Card with a field over the Workspace's files and the other Cards it can open: the History, the Find Card, a new Terminal, and the Plugins' Cards. Type part of a name (`c/file` narrows to a Folder's Badge), press Tab to choose where to look, and pick a result to replace the Search with it. ⌘P opens the same results over the window instead.
 - **Viewers.** A Viewer shows one file in its modes (the rendered view, the source, and its Change), with its own back and forward, and reloads when the file changes on disk. Tab switches the mode, the arrow keys go back and forward, and Esc closes it. Click a path in a Terminal, or ⌘-click a link, to open it in a Card.
-- **The prompt bar and the Target.** At the foot of a Viewer or the History, the prompt bar sends a Prompt to the **Target**: the Terminal you used last, or the one you picked in the bar. Select lines, quote text, or pick a commit to add References to it. At a shell's prompt, a Prompt starts your default Agent with it; while a Program runs, it waits in the Terminal's Queue. The ▾ button, or ⌘⏎, offers other ways to send it, such as into a new Terminal.
+- **The prompt bar and the Target.** At the foot of a Viewer, the History, or a Plugin's Card that asks for one, the prompt bar sends a Prompt to the **Target**: the Terminal you used last, or the one you picked in the bar. Select lines, quote text, or pick a commit to add References to it. At a shell's prompt, a Prompt starts your default Agent with it; while a Program runs, it waits in the Terminal's Queue. The ▾ button, or ⌘⏎, offers other ways to send it, such as into a new Terminal.
 - **Peek.** Hover a path in a Terminal for a moment and a small preview of the file appears. Click it to pin it; Space or ⤢ opens it as a Viewer, and Esc closes it.
-- **The History.** The commits of one checkout (a repository, a submodule or a Worktree), newest first, with the uncommitted Changes on top and the files each commit changed, which unfold into diffs. Narrowed to one file, it's that file's commits. Tab switches between Commits, Changes and Both.
+- **The History.** The commits of one checkout (a repository, a submodule or a Worktree), newest first, with the uncommitted Changes on top and the files each commit changed, which unfold into diffs. Narrowed to one file, it's that file's commits. Tab switches between Commits, Changes and Both. It's a Built-in Plugin, `history`, so `yap plugin open history` opens it ([docs/plugins.md](docs/plugins.md)).
 - **Find.** ⌘F finds text in the Card you're in, a Terminal, Viewer or the History; Enter or ⌘G go to the next match, with Shift or ⇧⌘G to the previous. In a Plugin's Card, ⌘F calls the Plugin's own `find()`, if it has one. ⇧⌘F opens the Find Card, which finds text in all files of the Workspace.
 - **A Plugin's Card.** A Plugin draws it, in a sandbox. Open one from the Search or ⌘P by the Plugin's name, or with `yap plugin open`; see [Plugins](#plugins).
 - **The Settings Card.** ⌘, opens it: each Setting has a control, in two scopes, **You** and **This Workspace**. See [the guide to Settings](docs/settings.md).
@@ -121,9 +121,9 @@ Each Workspace has a window of its own, with its own Layout and zoom, and a Work
 
 There's no ⌘N.
 
-A command Agents run in a yap Terminal acts on that Terminal's window. Run elsewhere, `yap open` and `yap history` act on the window whose Workspace holds their path (the one used last if several do), and `yap terminal` on the window used last; a file no Workspace holds opens in the window used last.
+A command Agents run in a yap Terminal acts on that Terminal's window. Run elsewhere, `yap open` acts on the window whose Workspace holds its path (the one used last if several do), and `yap terminal` on the window used last; a file no Workspace holds opens in the window used last.
 
-`yap open` takes any readable file, not only the Workspace's: a log, a plan in `/tmp`, a note in `~`. Such a file is named by its full path (with `~` for your home folder) and has no Badge. Peek and the paths in a Terminal open them too, and they're watched, saved with the Layout and restored. The Workspace bounds only what yap searches: the Search, ⌘P, Find in the Workspace, the History and Changes; `yap history` of an outside file fails. With no window open, `yap open` opens a window without a Workspace to show the file, with Viewers and Terminals in your home folder, which isn't saved; ⌘O in it opens a Workspace in its place. If yap isn't running, `yap open` starts it, bringing back every window that was open. `yap history` and `yap terminal` with no window open fail: open one with `yap <folder>`.
+`yap open` takes any readable file, not only the Workspace's: a log, a plan in `/tmp`, a note in `~`. Such a file is named by its full path (with `~` for your home folder) and has no Badge. Peek and the paths in a Terminal open them too, and they're watched, saved with the Layout and restored. The Workspace bounds only what yap searches: the Search, ⌘P, Find in the Workspace, the History and Changes; the History of an outside file says it's outside. With no window open, `yap open` opens a window without a Workspace to show the file, with Viewers and Terminals in your home folder, which isn't saved; ⌘O in it opens a Workspace in its place. If yap isn't running, `yap open` starts it, bringing back every window that was open. `yap terminal` with no window open fails: open one with `yap <folder>`.
 
 On macOS, closing the last window leaves yap running until ⌘Q, and clicking its Dock icon then reopens the Workspace whose window closed last, else your home folder. On Linux, closing the last window quits yap. Starting yap from the Dock, Finder or a launcher brings back every window that was open when it quit, each with its Layout and Terminals; a command such as `yap <folder>` opens just that Workspace.
 
@@ -131,7 +131,7 @@ Agents drive yap with the `yap` command, which `yap help` lists:
 
 ```sh
 yap open src/auth.rs                                  # show a file (any file on disk: /tmp/plan.md, ~/notes.md)
-yap history --commit 3f2a9c1                          # the History, with a commit selected
+yap plugin open history --input '{"commit":"3f2a9c1"}' # the History, with a commit selected
 yap open src/auth.rs --wait --message 'Like this?'    # show it, and print your Reply as JSON
 yap terminal --run 'npm run dev'                      # a new Terminal running a command
 ```
@@ -212,7 +212,8 @@ ui/js/drop.js                where a dragged Card drops: the pictures, and outli
 ui/js/keys.js                the platform's keys: ⌘ is Ctrl+Shift on Linux
 ui/js/terminal.js            a Terminal Card, and the Agent state dot
 ui/js/viewer.js, render.js   a Viewer Card, and how each kind of file is drawn
-ui/js/history.js             the History Card
+ui/js/highlight.js           syntax highlighting, shared with every Plugin's page
+plugins/history/             the History, a Built-in Plugin (its Backend: crates/yap-core/src/plugin/history.rs)
 ui/js/search.js, palette.js  the Search Card, and ⌘P's search over the window
 ui/js/find.js, findcard.js   Find in a Card, and the Find Card for the Workspace
 ui/js/promptbar.js           the prompt bar: Target, Prompts, References, Replies

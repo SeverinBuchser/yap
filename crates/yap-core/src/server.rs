@@ -1,7 +1,8 @@
-//! The CLI's endpoint on `127.0.0.1` (ADR 0005): `yap open`, `yap history`, `yap terminal` and
-//! `yap plugin open` post here, and a command run with `--wait` holds its request open until you
-//! reply on the Card it opened (issue #6); a Plugin's Card, until its Plugin responds (issue #14). The endpoint picks the window a command acts on (#20), and checks the request
-//! against that window's Workspace before the app shows anything.
+//! The CLI's endpoint on `127.0.0.1` (ADR 0005): `yap open`, `yap terminal` and `yap plugin open`
+//! post here, and a command run with `--wait` holds its request open until you reply on the Card it
+//! opened (issue #6); a Plugin's Card, until its Plugin responds (issue #14) or, in a Card with a
+//! prompt bar, you reply (ADR 0016). The endpoint picks the window a command acts on (#20), and
+//! checks the request against that window's Workspace before the app shows anything.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -13,9 +14,8 @@ use serde::Deserialize;
 use tiny_http::{Method, Request, Response};
 
 use crate::outside::check_outside;
-use crate::place::PlaceError;
 use crate::plugin::{PluginError, PluginEvent, Plugins, SendTo};
-use crate::reply::Waits;
+use crate::reply::{Ending, Waits};
 use crate::session::ReplyWait;
 use crate::update::Version;
 use crate::windows::{RouteError, Routed, WindowId, Windows};
@@ -39,9 +39,6 @@ pub enum Show {
     File { root: PathBuf, path: String },
     /// A file outside the Workspace (#24), by its absolute path, links resolved, as a Viewer.
     Outside { path: PathBuf },
-    /// The History of the Place at `root`, narrowed to a file and with a commit (its full hash)
-    /// selected, when given.
-    History { root: PathBuf, path: Option<String>, commit: Option<String> },
     /// A new Terminal, running `run` at its prompt when given.
     Terminal { run: Option<String> },
 }
@@ -70,6 +67,11 @@ pub struct PluginCard {
     pub input: serde_json::Value,
     /// Whether the Card is saved with the Layout and comes back with it (`Plugin::comes_back`).
     pub comes_back: bool,
+    /// Whether it has yap's prompt bar under it (`Plugin::has_prompt_bar`).
+    pub prompt_bar: bool,
+    /// The command waiting on it, when the Card has a prompt bar: its bar is a reply bar until you
+    /// reply (ADR 0016).
+    pub wait: Option<Wait>,
 }
 
 /// What the app does for the endpoint. Called on the request's own thread.
@@ -171,16 +173,15 @@ fn handle(mut request: Request, port: u16, app: &dyn App, waits: &Waits) {
                 "/reopen" => reopen(app),
                 "/save" => parse(&raw).map_or_else(|e| e, |r| save(r, app)),
                 "/open" => parse(&raw).map_or_else(|e| e, |r| open(r, app, waits)),
-                "/history" => parse(&raw).map_or_else(|e| e, |r| history(r, app, waits)),
                 "/terminal" => parse(&raw).map_or_else(|e| e, |r| terminal(r, app)),
                 "/updated" => parse(&raw).map_or_else(|e| e, |r| updated(r, app)),
                 "/plugin/message" => parse(&raw).map_or_else(|e| e, |r| plugin_message(r, app)),
                 "/plugin/send" => parse(&raw).map_or_else(|e| e, |r| plugin_send(r, app)),
-                "/plugin/open" => match parse(&raw).and_then(|r| plugin_open(r, app)) {
+                "/plugin/open" => match parse(&raw).and_then(|r| plugin_open(r, app, waits)) {
                     Ok(Opened::Now(answer)) | Err(answer) => answer,
                     Ok(Opened::Waiting(waiting)) => {
                         // The answer is a stream that stays open, so it's written by hand.
-                        stream(request.into_writer(), waiting, app);
+                        stream(request.into_writer(), waiting, app, waits);
                         return;
                     }
                 },
@@ -263,19 +264,6 @@ struct SaveRequest {
 struct OpenRequest {
     /// An absolute path: the CLI resolves it against its own working directory.
     path: PathBuf,
-    #[serde(flatten)]
-    wait: WaitRequest,
-}
-
-#[derive(Deserialize)]
-struct HistoryRequest {
-    #[serde(default)]
-    path: Option<PathBuf>,
-    #[serde(default)]
-    commit: Option<String>,
-    /// The CLI's own working directory: without a path, its checkout's History is shown.
-    #[serde(default)]
-    dir: Option<PathBuf>,
     #[serde(flatten)]
     wait: WaitRequest,
 }
@@ -381,46 +369,6 @@ pub fn check_open(path: &Path, workspace: &Workspace) -> Result<Show, String> {
     }
 }
 
-/// `yap history`: the History of a checkout in the Workspace, narrowed to a file and with a commit
-/// selected. Without a path, it's the checkout the command runs in, else the Workspace root's.
-fn history(request: HistoryRequest, app: &dyn App, waits: &Waits) -> Answer {
-    let (path, commit, dir) = (request.path.as_deref(), request.commit.as_deref(), request.dir.as_deref());
-    let routed = match route(app, request.wait.terminal, path) {
-        Ok(routed) => routed,
-        Err(answer) => return answer,
-    };
-    match check_history(path, commit, dir, &routed.open.workspace()) {
-        Ok(card) => show(app, waits, routed.id, card, request.wait),
-        Err(message) => (409, message),
-    }
-}
-
-/// The History that `yap history`, run in `dir`, shows in `workspace`, or why it shows none.
-pub fn check_history(
-    path: Option<&Path>,
-    commit: Option<&str>,
-    dir: Option<&Path>,
-    workspace: &Workspace,
-) -> Result<Show, String> {
-    let (place, path) = match path {
-        Some(path) => match workspace.path_of(path).map_err(|e| refusal(&e, workspace))? {
-            (place, _) if !place.in_git() => return Err(no_history(place.root())),
-            (place, path) => (place, Some(path).filter(|p| !p.is_empty())),
-        },
-        None => {
-            let here = dir.and_then(|dir| workspace.path_of(dir).ok()).map(|(place, _)| place);
-            let place = here.filter(|place| place.in_git()).or_else(|| workspace.history_place());
-            (place.ok_or_else(|| no_history(workspace.root()))?, None)
-        }
-    };
-    let commit = commit.map(|c| place.commit(c)).transpose().map_err(|e| e.to_string())?;
-    Ok(Show::History { root: place.root().to_path_buf(), path, commit })
-}
-
-fn no_history(folder: &Path) -> String {
-    format!("{} isn't in a git repository, so it has no History", folder.display())
-}
-
 #[derive(Deserialize)]
 struct UpdatedRequest {
     /// The version `yap update` installed.
@@ -461,37 +409,73 @@ struct Waiting {
     events: Receiver<PluginEvent>,
     /// The Agent that ran the command shows as blocked while the guard lives.
     _blocked: Option<ReplyWait>,
+    /// The wait for your Reply in the Card's reply bar, when it has a prompt bar: its id, and where
+    /// its ending arrives.
+    reply: Option<(u64, Receiver<Ending>)>,
 }
 
 /// `yap plugin open`: the Plugin's Card, as a tab on the Card used last in the window the command acts
 /// on, with the file's JSON as its input (#14). With `--wait`, the answer stays open (`stream`).
-fn plugin_open(request: PluginOpenRequest, app: &dyn App) -> Result<Opened, Answer> {
+fn plugin_open(request: PluginOpenRequest, app: &dyn App, waits: &Waits) -> Result<Opened, Answer> {
     let plugin = app.plugins().load(&request.name).map_err(|e| (409, e.to_string()))?;
     let routed = route(app, request.wait.terminal, None)?;
     let (id, events) = app.plugins().open_card(routed.id, request.wait.wait, &plugin, request.input.clone());
     // Blocked while it waits: the Agent itself reports working while its command runs.
+    let asked = request.wait.message.filter(|m| !m.is_empty());
     let blocked = events.as_ref().and_then(|_| {
-        let message = request.wait.message.filter(|m| !m.is_empty());
-        let message = message.unwrap_or_else(|| format!("The {} Card waits for you", plugin.name));
+        let message = asked.clone().unwrap_or_else(|| format!("The {} Card waits for you", plugin.name));
         request.wait.terminal.and_then(|t| app.waiting(t, &message))
     });
-    let comes_back = plugin.comes_back();
-    app.open_plugin(
-        routed.id,
-        PluginCard { id, name: plugin.name.clone(), page: plugin.page(), input: request.input, comes_back },
-    );
+    // A Card with a prompt bar also takes your Reply, as a Viewer does.
+    let reply = events.as_ref().filter(|_| plugin.has_prompt_bar()).map(|_| waits.open());
+    let wait = reply.as_ref().map(|(wait, _)| Wait {
+        id: *wait,
+        terminal: request.wait.terminal,
+        message: asked.unwrap_or_default(),
+    });
+    let card = PluginCard {
+        id,
+        name: plugin.name.clone(),
+        page: plugin.page(),
+        input: request.input,
+        comes_back: plugin.comes_back(),
+        prompt_bar: plugin.has_prompt_bar(),
+        wait,
+    };
+    app.open_plugin(routed.id, card);
     Ok(match events {
-        Some(events) => Opened::Waiting(Waiting { id, events, _blocked: blocked }),
+        Some(events) => Opened::Waiting(Waiting { id, events, _blocked: blocked, reply }),
         None => Opened::Now((200, String::new())),
     })
 }
 
 /// `yap plugin open … --wait`: tells the command, one JSON object per line, that the Card `opened`
-/// with its `id`, each `message` its Plugin sends, and how it ended: `response` or `closed`. A blank
-/// line every `KEEPALIVE` finds out whether the command has gone, which closes the Card. If yap quits
-/// the stream just stops, so the command can tell that from you closing the Card.
-fn stream(mut out: Box<dyn Write + Send>, waiting: Waiting, app: &dyn App) {
-    let Waiting { id, events, _blocked } = waiting;
+/// with its `id`, each `message` its Plugin sends, and how it ended: `response`, `closed`, or, in a
+/// Card with a prompt bar, `reply`. A blank line every `KEEPALIVE` finds out whether the command has
+/// gone, which closes the Card. If yap quits the stream just stops, so the command can tell that
+/// from you closing the Card.
+fn stream(out: Box<dyn Write + Send>, waiting: Waiting, app: &dyn App, waits: &Waits) {
+    let Waiting { id, events, _blocked, reply } = waiting;
+    let Some((wait, ending)) = reply else {
+        send_events(out, id, &events, app);
+        return;
+    };
+    std::thread::scope(|scope| {
+        // Your Reply reaches the command as the Card's events do: the Card hands it on.
+        scope.spawn(move || {
+            if let Ok(Ending::Replied(reply)) = ending.recv() {
+                // The command may have gone already; the Reply then has no one to reach.
+                let _ = app.plugins().replied(id, reply);
+            }
+        });
+        send_events(out, id, &events, app);
+        // Ended by now, whichever way: the wait goes, and with it the thread above.
+        let _ = waits.close(wait);
+    });
+}
+
+/// Writes the Card's `events` to the command, as `stream` says, until one ends it.
+fn send_events(mut out: Box<dyn Write + Send>, id: u64, events: &Receiver<PluginEvent>, app: &dyn App) {
     let write = |out: &mut Box<dyn Write + Send>, text: &str| out.write_all(text.as_bytes()).and_then(|()| out.flush());
     let line = |value: serde_json::Value| format!("{value}\n");
     let head = "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n";
@@ -511,6 +495,11 @@ fn stream(mut out: Box<dyn Write + Send>, waiting: Waiting, app: &dyn App) {
             Ok(PluginEvent::Closed) => {
                 // Best effort, as for the response above.
                 let _ = write(&mut out, &line(serde_json::json!({ "kind": "closed" })));
+                return;
+            }
+            Ok(PluginEvent::Replied(reply)) => {
+                // Best effort, as above. The Card stays open.
+                let _ = write(&mut out, &line(serde_json::json!({ "kind": "reply", "reply": reply })));
                 return;
             }
             Err(RecvTimeoutError::Timeout) => write(&mut out, "\n"),
@@ -582,15 +571,6 @@ fn show(app: &dyn App, waits: &Waits, window: WindowId, card: Show, request: Wai
             waits.forget(id);
             (500, "the yap app quit before you replied".to_owned())
         }
-    }
-}
-
-fn refusal(error: &PlaceError, workspace: &Workspace) -> String {
-    match error {
-        PlaceError::Outside(path) => {
-            format!("{path} is outside the Workspace ({})", workspace.root().display())
-        }
-        e => e.to_string(),
     }
 }
 

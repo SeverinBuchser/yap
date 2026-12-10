@@ -81,13 +81,13 @@ How a file in a Workspace differs from its last commit: added, modified or delet
 _Avoid_: Diff (that's how a Change is shown), status
 
 **History**:
-The commits of one checkout in a Workspace (a repository, a submodule or a Worktree), newest first, with its uncommitted Changes on top, and the files each commit changed. Narrowed to one file, it's that file's commits; for a Folder below its repository's top, it's that Folder's. A Folder outside git has none, and yap doesn't offer to open one.
+The commits of one checkout in a Workspace (a repository, a submodule or a Worktree), newest first, with its uncommitted Changes on top, and the files each commit changed. Narrowed to one file, it's that file's commits; for a Folder below its repository's top, it's that Folder's. A Folder outside git has none, and yap doesn't offer to open one. Its Card is a Built-in Plugin's, `history` (ADR 0016).
 _Avoid_: Log (that's git's command), timeline
 
 ## Window
 
 **Card**:
-One thing shown in the window: a Terminal, a Viewer, the History, a Search, the Find Card, the Settings Card, or a Plugin's Card.
+One thing shown in the window: a Terminal, a Viewer, a Search, the Find Card, the Settings Card, or a Plugin's Card, such as the History.
 _Avoid_: Pane, panel, tab (a tab is how a Card shows in a Stack)
 
 **Settings Card**:
@@ -107,7 +107,7 @@ The part of a Plugin that yap runs as a program beside each of its Cards, with y
 _Avoid_: server, worker, helper, process
 
 **Built-in Plugin**:
-A Plugin that ships inside yap. It can't be uninstalled, and no installed Plugin can take its name.
+A Plugin that ships inside yap, such as the History. It can't be uninstalled, and no installed Plugin can take its name.
 _Avoid_: core plugin, bundled plugin, default plugin
 
 **Terminal**:

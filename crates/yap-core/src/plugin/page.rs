@@ -3,13 +3,31 @@
 //! interface.
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use sha2::{Digest, Sha256};
 
-/// yap's script in every Plugin's page: the interface the Plugin calls, the messages from yap, and
-/// the ⌘ shortcuts handed back to yap. It's the first script, so it also takes away what a policy
-/// can't stop.
+/// The interface the Plugin calls, the messages from yap, and the ⌘ shortcuts handed back to yap.
 const BRIDGE: &str = include_str!("bridge.js");
+
+/// yap's syntax highlighter, which yap's own page uses too: `yap.highlight` (ADR 0016).
+const HIGHLIGHT: &str = include_str!("../../../../ui/js/highlight.js");
+
+/// The colours of what `yap.highlight` marks, as a Viewer shows them, from the Theme's `syntax`
+/// colours that every Plugin's page gets as CSS variables.
+const HIGHLIGHT_STYLE: &str = ".t-k{color:var(--yap-syntax-keyword)}.t-s{color:var(--yap-syntax-string)}\
+.t-c{color:var(--yap-syntax-comment);font-style:italic}.t-n{color:var(--yap-syntax-number)}\
+.t-t{color:var(--yap-syntax-type)}.t-a{color:var(--yap-syntax-attribute)}\
+.t-h{color:var(--yap-syntax-heading);font-weight:bold}.t-p{color:var(--yap-syntax-meta)}";
+
+/// yap's script in every Plugin's page: the highlighter, in a scope of its own, then the bridge,
+/// which hands it to the Plugin as `yap.highlight`. It's the first script, so it also takes away
+/// what a policy can't stop.
+static SCRIPT: LazyLock<String> = LazyLock::new(|| {
+    // The highlighter is a module for yap's page; here it's a plain script, so its `export`s go.
+    let highlighter = HIGHLIGHT.replace("\nexport ", "\n");
+    format!("{{\nconst yapHighlight = (() => {{\n{highlighter}\nreturn {{ highlight, kindOf }};\n}})();\n{BRIDGE}}}\n")
+});
 
 /// A Plugin: its Frontend, and its Backend if it has one (ADR 0013).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,11 +41,23 @@ pub struct Plugin {
     /// The folder it was read from, which its Backend runs in: none for a Built-in Plugin yap carries.
     folder: Option<PathBuf>,
     builtin: bool,
+    /// Whether its Card has yap's prompt bar under it (ADR 0016).
+    prompt_bar: bool,
 }
 
 impl Plugin {
     pub(super) fn new(name: String, index_html: String, plugin_js: String, backend: Option<Vec<String>>) -> Self {
-        Self { name, index_html, plugin_js, backend, folder: None, builtin: false }
+        Self { name, index_html, plugin_js, backend, folder: None, builtin: false, prompt_bar: false }
+    }
+
+    pub(super) fn with_prompt_bar(self, prompt_bar: bool) -> Self {
+        Self { prompt_bar, ..self }
+    }
+
+    /// Whether its Card has yap's prompt bar under it, which sends Prompts with the References the
+    /// Plugin adds, and becomes a reply bar while a command waits on the Card (ADR 0016).
+    pub fn has_prompt_bar(&self) -> bool {
+        self.prompt_bar
     }
 
     pub(super) fn in_folder(self, folder: PathBuf) -> Self {
@@ -77,11 +107,13 @@ impl Plugin {
         let script = escape_script(&self.plugin_js);
         let policy = format!(
             "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; script-src '{}' '{}'",
-            hash(BRIDGE),
+            hash(&SCRIPT),
             hash(&script)
         );
-        let prelude =
-            format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\"><script>{BRIDGE}</script>");
+        let prelude = format!(
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\"><script>{}</script><style>{HIGHLIGHT_STYLE}</style>",
+            *SCRIPT
+        );
         let script = format!("<script>{script}</script>");
         // First in the document, before any of the Plugin's markup whatever it holds: the HTML parser
         // puts a leading `<meta>` and `<script>` into the head it implies, so the policy is in force

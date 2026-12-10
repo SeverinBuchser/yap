@@ -1,5 +1,5 @@
 //! The CLI Agents (and you) drive the running app with (ADR 0005, issue #5): `yap <path>`,
-//! `yap open`, `yap history`, `yap terminal` and `yap plugin open` post to its endpoint, `yap plugin
+//! `yap open`, `yap terminal` and `yap plugin open` post to its endpoint, `yap plugin
 //! install`, `uninstall` and `list` manage the Plugins in yap's own folder (issue #14), starting the app when it isn't
 //! running (in a new window for `yap <path>` when another is open, #20), `yap update` installs the newest release (issue #17), and `yap save` saves the Workspace it has open (issue #10); with `--wait` they block until you reply and print the Reply (issue #6).
 
@@ -12,9 +12,7 @@ use anyhow::Context;
 
 use yap_core::client::{self, ClientError, PluginEnd, PluginSignal};
 use yap_core::update::{Releases, Updater};
-use yap_core::{
-    Builtins, CLOSED, OpenWorkspace, PluginError, Plugins, Workspace, data_folder, is_workspace_file, server,
-};
+use yap_core::{Builtins, CLOSED, OpenWorkspace, PluginError, Plugins, data_folder, is_workspace_file, server};
 
 /// The skill `agent-help` prints: the one yap's Claude Code plugin gives Claude inside yap (ADR 0006).
 const AGENT_HELP: &str = include_str!("../../../claude-plugin/skills/yap/SKILL.md");
@@ -33,8 +31,6 @@ const USAGE: &str = "usage: yap                      start yap in this folder
                                 save the Workspace as a Workspace file; --force overwrites one
        yap open <path> [--wait [--message <text>]]
                                 show any file as a Viewer, in the Workspace or not
-       yap history [<path>] [--commit <sha>] [--wait [--message <text>]]
-                                show the History, narrowed to a file, with a commit selected
        yap terminal [--run <command>]
                                 open a Terminal in the Workspace root, running the command
        yap plugin install <folder> [--yes]
@@ -43,8 +39,9 @@ const USAGE: &str = "usage: yap                      start yap in this folder
        yap plugin uninstall <name>
                                 remove a Plugin
        yap plugin list          show the Plugins yap can open: built in, or installed
-       yap plugin open <name> [<file>] [--wait [--message <text>] [--messages]]
-                                open the Plugin's Card, with the JSON in the file as its input
+       yap plugin open <name> [<file> | --input <json>] [--wait [--message <text>] [--messages]]
+                                open the Plugin's Card, with the JSON in the file, or given,
+                                as its input; `yap plugin open history` shows the History
        yap plugin send <name or Card id> <message>
                                 send every Card of that Plugin in the window, or one Card, a
                                 message: JSON, else a string
@@ -58,9 +55,14 @@ const USAGE: &str = "usage: yap                      start yap in this folder
 {\"kind\":\"done\"}, {\"kind\":\"reply\",\"text\":…,\"references\":[…]}, or `Closed: …`.
 
 plugin open --wait blocks until the Plugin responds and prints its response as JSON, or `Closed: …` when
-you close the Card; if the command ends first, the Card closes. With --messages, every line on stdin
-that is JSON goes to the Plugin as a message, and what the Plugin sends comes out as {\"message\":…}
-lines, the response as {\"response\":…}. Quitting yap exits 1.";
+you close the Card; if the command ends first, the Card closes. A Plugin's Card with a prompt bar (the
+History's) also takes a Reply, printed as --wait prints it. With --messages, every line on stdin that
+is JSON goes to the Plugin as a message, and what the Plugin sends comes out as {\"message\":…} lines,
+the response as {\"response\":…}, a Reply as {\"reply\":…}. Quitting yap exits 1.
+
+The History's input is {\"root\":…, \"path\":…, \"commit\":…}, each optional: the checkout, a file to
+narrow it to (absolute, or relative to the checkout or else the Workspace root), and a commit to select:
+  yap plugin open history --input '{\"path\":\"'\"$PWD\"'/src/auth.rs\",\"commit\":\"3f2a9c1\"}' --wait";
 
 /// A command line the CLI understood.
 #[derive(Debug, PartialEq)]
@@ -68,9 +70,8 @@ enum Request {
     Workspace { path: PathBuf },
     Save { path: PathBuf, force: bool },
     Open { path: PathBuf, wait: Option<String> },
-    History { path: Option<PathBuf>, commit: Option<String>, wait: Option<String> },
     Terminal { run: Option<String> },
-    PluginOpen { name: String, file: Option<PathBuf>, wait: Option<String>, messages: bool },
+    PluginOpen { name: String, input: Option<Input>, wait: Option<String>, messages: bool },
     PluginSend { to: String, message: serde_json::Value },
 }
 
@@ -135,7 +136,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
 fn parse(args: &[String]) -> Result<Request, String> {
     let (command, rest) = args.split_first().ok_or("no command")?;
     let mut words = Vec::new();
-    let (mut wait, mut force, mut message, mut commit, mut run) = (false, false, None, None, None);
+    let (mut wait, mut force, mut message, mut run, mut input) = (false, false, None, None, None);
     let mut messages = false;
     let mut rest = rest.iter();
     while let Some(arg) = rest.next() {
@@ -145,7 +146,7 @@ fn parse(args: &[String]) -> Result<Request, String> {
             "--force" => force = true,
             "--messages" => messages = true,
             "--message" | "-m" => message = Some(value(arg)?),
-            "--commit" => commit = Some(value(arg)?),
+            "--input" => input = Some(value(arg)?),
             "--run" => run = Some(value(arg)?),
             flag if flag.starts_with('-') && flag.len() > 1 => return Err(format!("unknown option {flag}")),
             word => words.push(PathBuf::from(word)),
@@ -165,9 +166,12 @@ fn parse(args: &[String]) -> Result<Request, String> {
     if messages && command != "plugin" {
         return Err(format!("{command} takes no --messages"));
     }
+    if input.is_some() && command != "plugin" {
+        return Err(format!("{command} takes no --input"));
+    }
     match command.as_str() {
         "plugin" => {
-            only(&[("--commit", commit.is_some()), ("--run", run.is_some()), ("--force", force)])?;
+            only(&[("--run", run.is_some()), ("--force", force)])?;
             let mut words = words.into_iter();
             if words.next().as_deref() != Some(Path::new("open")) {
                 return Err("plugin takes install, uninstall, list, open or send".to_owned());
@@ -178,40 +182,36 @@ fn parse(args: &[String]) -> Result<Request, String> {
             if words.next().is_some() {
                 return Err("plugin open takes a name and a file at most".to_owned());
             }
-            Ok(Request::PluginOpen { name, file, wait, messages })
+            let input = match (file, input) {
+                (Some(_), Some(_)) => return Err("plugin open takes a file or --input, not both".to_owned()),
+                (Some(file), None) => Some(Input::File(file)),
+                (None, Some(json)) => {
+                    Some(Input::Json(serde_json::from_str(&json).map_err(|e| format!("--input isn't JSON: {e}"))?))
+                }
+                (None, None) => None,
+            };
+            Ok(Request::PluginOpen { name, input, wait, messages })
         }
         "open" => {
-            only(&[("--commit", commit.is_some()), ("--run", run.is_some()), ("--force", force)])?;
+            only(&[("--run", run.is_some()), ("--force", force)])?;
             let [path] = <[PathBuf; 1]>::try_from(words).map_err(|_| "open takes one path".to_owned())?;
             Ok(Request::Open { path, wait })
         }
-        "history" => {
-            only(&[("--run", run.is_some()), ("--force", force)])?;
-            if words.len() > 1 {
-                return Err("history takes one path at most".to_owned());
-            }
-            Ok(Request::History { path: words.pop(), commit, wait })
-        }
         "terminal" => {
-            only(&[("--commit", commit.is_some()), ("--wait", wait.is_some()), ("--force", force)])?;
+            only(&[("--wait", wait.is_some()), ("--force", force)])?;
             if !words.is_empty() {
                 return Err("terminal takes no path: give the command with --run".to_owned());
             }
             Ok(Request::Terminal { run })
         }
         "save" => {
-            only(&[("--commit", commit.is_some()), ("--run", run.is_some()), ("--wait", wait.is_some())])?;
+            only(&[("--run", run.is_some()), ("--wait", wait.is_some())])?;
             let [path] = <[PathBuf; 1]>::try_from(words).map_err(|_| "save takes one path".to_owned())?;
             Ok(Request::Save { path, force })
         }
         // `yap .`, `yap ~/code/app`, `yap app.yap-workspace`: open it as the Workspace.
         path if Path::new(path).exists() || path.contains('/') || is_workspace_file(Path::new(path)) => {
-            let flags = [
-                ("--commit", commit.is_some()),
-                ("--run", run.is_some()),
-                ("--wait", wait.is_some()),
-                ("--force", force),
-            ];
+            let flags = [("--run", run.is_some()), ("--wait", wait.is_some()), ("--force", force)];
             only(&flags)?;
             if !words.is_empty() {
                 return Err("give one folder or Workspace file".to_owned());
@@ -232,8 +232,8 @@ fn send(request: Request) -> i32 {
         Err(e) => return fail(&e),
     };
     let (route, body) = match request {
-        Request::PluginOpen { name, file, wait, messages } => {
-            return open_plugin(&mut stream, port, &here, &name, file.as_deref(), wait, messages);
+        Request::PluginOpen { name, input, wait, messages } => {
+            return open_plugin(&mut stream, port, &here, &name, input.as_ref(), wait, messages);
         }
         Request::PluginSend { to, message } => {
             ("/plugin/send", in_terminal(serde_json::json!({ "to": to, "message": message })))
@@ -247,16 +247,6 @@ fn send(request: Request) -> i32 {
         Request::Open { path, wait } => {
             let path = server::absolute(&path, &here);
             ("/open", with_wait(in_terminal(serde_json::json!({ "path": text(&path) })), wait))
-        }
-        Request::History { path, commit, wait } => {
-            let mut body = serde_json::json!({ "dir": text(&here) });
-            if let Some(path) = path {
-                body["path"] = text(&server::absolute(&path, &here)).into();
-            }
-            if let Some(commit) = commit {
-                body["commit"] = commit.into();
-            }
-            ("/history", with_wait(in_terminal(body), wait))
         }
         Request::Terminal { run } => ("/terminal", in_terminal(serde_json::json!({ "run": run }))),
     };
@@ -347,6 +337,25 @@ fn trust(folder: &str, backend: &[String]) -> bool {
     matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
 }
 
+/// What a Plugin's Card is opened with.
+#[derive(Debug, PartialEq)]
+enum Input {
+    /// The JSON in a file.
+    File(PathBuf),
+    /// JSON given with `--input`.
+    Json(serde_json::Value),
+}
+
+impl Input {
+    /// The JSON, read from the file, named from `here`, when it's in one.
+    fn read(&self, here: &Path) -> Result<serde_json::Value, String> {
+        match self {
+            Self::File(file) => read_input(&server::absolute(file, here)),
+            Self::Json(json) => Ok(json.clone()),
+        }
+    }
+}
+
 /// The JSON in `file`, which is what a Plugin's `open` gets.
 fn read_input(file: &Path) -> Result<serde_json::Value, String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("can't read {}: {e}", file.display()))?;
@@ -354,18 +363,18 @@ fn read_input(file: &Path) -> Result<serde_json::Value, String> {
 }
 
 /// `yap plugin open`: opens the Plugin's Card. With `wait`, holds until the Plugin responds and prints
-/// its response, or `Closed: …`. With `messages`, lines of JSON on stdin go to the Plugin, and what
-/// it sends comes out as lines.
+/// its response, or your Reply, or `Closed: …`. With `messages`, lines of JSON on stdin go to the
+/// Plugin, and what it sends comes out as lines.
 fn open_plugin(
     stream: &mut TcpStream,
     port: u16,
     here: &Path,
     name: &str,
-    file: Option<&Path>,
+    input: Option<&Input>,
     wait: Option<String>,
     messages: bool,
 ) -> i32 {
-    let input = match file.map(|file| read_input(&server::absolute(file, here))).transpose() {
+    let input = match input.map(|input| input.read(here)).transpose() {
         Ok(input) => input.unwrap_or(serde_json::Value::Null),
         Err(e) => return fail(&e),
     };
@@ -390,6 +399,8 @@ fn open_plugin(
         Ok(PluginEnd::Response(response)) if messages => println!("{}", serde_json::json!({ "response": response })),
         Ok(PluginEnd::Response(response)) => println!("{response}"),
         Ok(PluginEnd::Closed) => println!("Closed: {CLOSED}"),
+        Ok(PluginEnd::Reply(reply)) if messages => println!("{}", serde_json::json!({ "reply": reply })),
+        Ok(PluginEnd::Reply(reply)) => println!("{reply}"),
         Err(ClientError::Refused(message)) => return fail(&message),
         Err(e) => return fail(&e.to_string()),
     }
@@ -487,7 +498,6 @@ enum Start {
 /// as the Dock does. Checked first, so yap doesn't start only to refuse.
 fn start_for(request: &Request, here: &Path) -> Result<Start, String> {
     let there = |path: &PathBuf| server::absolute(path, here);
-    let in_here = || Workspace::of_folder(here).map_err(|e| e.to_string());
     match request {
         Request::Workspace { path } => {
             OpenWorkspace::check(&there(path)).map_err(|e| e.to_string())?;
@@ -498,14 +508,10 @@ fn start_for(request: &Request, here: &Path) -> Result<Start, String> {
             server::check_file(&there(path))?;
             return Ok(Start::Windows);
         }
-        Request::History { path, commit, .. } => {
-            let path = path.as_ref().map(there);
-            server::check_history(path.as_deref(), commit.as_deref(), Some(here), &in_here()?)?;
-        }
-        Request::PluginOpen { name, file, .. } => {
+        Request::PluginOpen { name, input, .. } => {
             plugins()?.load(name).map_err(|e| e.to_string())?;
-            if let Some(file) = file {
-                read_input(&there(file))?;
+            if let Some(input) = input {
+                input.read(here)?;
             }
             return Ok(Start::Windows);
         }

@@ -1,0 +1,6 @@
+{
+  "name": "history",
+  "interface": 1,
+  "backend": ["yap", "backend", "history"],
+  "promptBar": true
+}

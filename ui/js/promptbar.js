@@ -1,4 +1,5 @@
-// The prompt bar at the foot of a Viewer or the History: it shows its Target (the Terminal Prompts
+// The prompt bar at the foot of a Viewer or of a Plugin's Card that has one, the History's among
+// them (ADR 0016): it shows its Target (the Terminal Prompts
 // go to), sends a Prompt there with the references waiting, or offers other ways to send it (the
 // fan, ⌘⏎). While an Agent waits on its Card (`yap … --wait`), it's a reply bar instead: who waits
 // and why, a text field, and Done.
@@ -24,7 +25,7 @@ const references = [];
 /** Every prompt bar, with its Card. */
 const bars = new Set();
 
-/** The prompt bar of `card` (a Viewer or the History). */
+/** The prompt bar of `card` (a Viewer, or a Plugin's Card). */
 export function promptBar(card) {
   card.waits ??= [];
   const bar = { card };
@@ -183,7 +184,7 @@ function paintBar(bar) {
       class: "who", title: terminal ? "Show its Terminal" : "",
       onclick: () => terminal && barHooks.show(terminal),
     }, terminal ? `${terminal.label()} in Terminal ${terminal.id}` : "An Agent"), wait.message ? h("span", { class: "ask" }, wait.message) : "");
-    bar.input.placeholder = referencesOf(wait).length ? "Your Reply, with the references  ⏎" : "Reply (select lines or a commit to reference them)  ⏎";
+    bar.input.placeholder = referencesOf(wait).length ? "Your Reply, with the references  ⏎" : "Reply (reference lines or a commit to add them)  ⏎";
     bar.tail.replaceChildren(
       card.waits.length > 1 ? h("span", { class: "more" }, `${card.waits.length - 1} more waiting`) : "",
       h("button", { class: "chip mini done", title: "Done: reply with nothing to add", onclick: () => reply(bar, true) }, "Done"));
@@ -212,7 +213,7 @@ function action(target) {
 function placeholder(target, card, withRefs) {
   const { hint } = action(target);
   if (withRefs) return `What about it?  ⏎ ${hint.charAt(0).toLowerCase()}${hint.slice(1)}`;
-  return card.kind === "viewer" ? `${hint}…  (select text to reference it)` : `${hint}…  (Reference adds a commit)`;
+  return card.kind === "viewer" ? `${hint}…  (select text to reference it)` : `${hint}…`;
 }
 
 // ---------- the menus: the Target's, and the fan ----------

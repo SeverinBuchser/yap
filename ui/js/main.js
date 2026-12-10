@@ -1,5 +1,5 @@
 // The window: a title bar with the search, and Cards in a Layout you arrange: Terminals, Viewers,
-// the History, Searches, the Find Card, the Settings Card and Plugins' Cards. It shows what the CLI asks for (ADR 0005), keeps the Target, and tells
+// Searches, the Find Card, the Settings Card and Plugins' Cards, the History's among them. It shows what the CLI asks for (ADR 0005), keeps the Target, and tells
 // you when an Agent is done or blocked where you can't see it.
 
 import { h, base, notice } from "./dom.js";
@@ -10,13 +10,12 @@ import { barHooks, paintBars, addWait, wireReferences } from "./promptbar.js";
 import { Search } from "./search.js";
 import { FindCard } from "./findcard.js";
 import { SettingsCard } from "./settings.js";
-import { History } from "./history.js";
 import { PluginCard, pluginCard } from "./plugincard.js";
 import { splitButton, closeFan, fanOpen } from "./splitmenu.js";
 import { openPalette, closePalette, paletteOpen } from "./palette.js";
 import { openFind, findKey, checkFind, selectedText } from "./find.js";
 import { showPeek, peekSoon, peekLeave, hidePeek, expandPeek, peekShown } from "./peek.js";
-import { listenRemote, seenSession, notify, zoom, savedLayout, saveLayout, closeWindow } from "./backend.js";
+import { listenRemote, seenSession, notify, zoom, savedLayout, saveLayout, closeWindow, pluginCommand } from "./backend.js";
 import { W, fontStack, inGit, badgeText, historyPlaces, onWorkspace, refreshWorkspace } from "./workspace.js";
 import { HISTORY, search } from "./icons.js";
 import { showUpdate, confirmRestart } from "./update.js";
@@ -62,16 +61,19 @@ function addTab(card) {
   return addCard(card, last ? { beside: last, zone: "center" } : {});
 }
 
-/** Shows the History of the Place at `root`, narrowed to `filter` (a path) and with `commit`
- *  selected when given: in the History Card if there is one, else as a new tab. Returns its Card. */
-function openHistory(root, { filter = null, commit = null } = {}) {
-  const shown = leaves(L.root).find((l) => l.card.kind === "history" && l.card.rootPath === root);
+/** The History is the Built-in Plugin of this name (ADR 0016). */
+const HISTORY_PLUGIN = "history";
+
+/** Shows the History, `{ root, path }` (the checkout, narrowed to a file) or, without them, the
+ *  Workspace root's: in the History Card if one is open, else as a new tab. */
+function openHistory(input = {}) {
+  const shown = leaves(L.root).find((l) => l.card.kind === "plugin" && l.card.name === HISTORY_PLUGIN && l.card.id != null);
   if (shown) {
-    shown.card.show(filter, commit);
+    pluginCommand(shown.card.id, { show: input }).catch((e) => console.error("yap:", e));
     touch(shown.id);
-    return shown.card;
+    return;
   }
-  return addTab(new History(root, { filter, commit })).card;
+  addTab(PluginCard.open(HISTORY_PLUGIN, input));
 }
 
 /** Shows `file` (`{ root, path }`): where a Viewer shows it already, else as a new tab. Returns its
@@ -131,7 +133,6 @@ function showSettings() {
 function openPicked(what) {
   if (what.file) showFile(what.file);
   else if (what.plugin) addTab(PluginCard.open(what.plugin));
-  else if (what.view === "history") openHistory(historyPlaces()[0].root);
   else if (what.view === "find") showFind();
   else { const card = newTerminal(); addTab(card); startTerminal(card); }
 }
@@ -139,15 +140,14 @@ function openPicked(what) {
 hooks.headButtons = (card) => [
   card.kind === "viewer" && inGit(card.file.root) ? h("button", {
     class: "chip ico", html: HISTORY, title: `The History of ${base(card.file.path)}${badgeText(card.file.root)}`,
-    onclick: () => openHistory(card.file.root, { filter: card.file.path }),
+    onclick: () => openHistory({ root: card.file.root, path: card.file.path }),
   }) : "",
-  card.kind === "terminal" ? h("button", { class: "chip ico histbtn", html: HISTORY, title: "The History", onclick: () => openHistory(historyPlaces()[0].root) }) : "",
+  card.kind === "terminal" ? h("button", { class: "chip ico histbtn", html: HISTORY, title: "The History", onclick: () => openHistory() }) : "",
   splitButton(card, addSearch),
 ];
 hooks.replaceWith = (node, what) => {
   if (what.file) { replaceCard(node, new Viewer(what.file)); return; }
   if (what.plugin) { replaceCard(node, PluginCard.open(what.plugin)); return; }
-  if (what.view === "history") { replaceCard(node, new History(historyPlaces()[0].root)); return; }
   if (what.view === "find") {
     if (findCard()) closeCard(node);
     else replaceCard(node, new FindCard());
@@ -286,12 +286,15 @@ async function showRemote(request) {
   if (request.kind === "plugin_failed") { pluginCard(request.id)?.fail(request.why); return; }
   // A Plugin's Card is made before anything is awaited: its command may send it a message at once,
   // and a message for a Card that isn't there yet would be lost.
-  if (request.kind === "plugin") { addTab(PluginCard.fromRemote(request)); return; }
+  if (request.kind === "plugin") {
+    const card = addTab(PluginCard.fromRemote(request)).card;
+    if (request.wait) addWait(card, request.wait);
+    return;
+  }
   // The Place may have joined just now: its Badge is shown right away.
   await refreshWorkspace().catch((e) => console.error("yap:", e));
   let card = null;
   if (request.kind === "file") card = showFile({ root: request.root, path: request.path });
-  else if (request.kind === "history") card = openHistory(request.root, { filter: request.path, commit: request.commit });
   else if (request.kind === "terminal") {
     const terminal = newTerminal({ run: request.run });
     addTab(terminal);
@@ -322,7 +325,8 @@ onWorkspace(applyWorkspace);
 /** The Card that was saved as `saved`. */
 function restoreCard(saved) {
   if (saved.kind === "viewer") return Viewer.restore(saved);
-  if (saved.kind === "history") return new History(saved.root, { filter: saved.path });
+  // A History saved before it was a Plugin (ADR 0016).
+  if (saved.kind === "history") return PluginCard.open(HISTORY_PLUGIN, { root: saved.root, path: saved.path });
   if (saved.kind === "find") return new FindCard();
   if (saved.kind === "settings") return new SettingsCard();
   if (saved.kind === "search") return new Search("center", { focus: false });

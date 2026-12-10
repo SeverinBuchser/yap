@@ -11,16 +11,20 @@ import { W, badgesOf, badgeEls, historyPlaces, refreshWorkspace } from "./worksp
 import { picker } from "./picker.js";
 import { HISTORY, TERMINAL, PLUGIN, search, iconOf } from "./icons.js";
 
-/** What a search offers besides files: `{ view, name, icon, words, meta }`. */
+/** The History, a Built-in Plugin (ADR 0016), which the search offers among the views, by its name. */
+const HISTORY_PLUGIN = "history";
+
+/** What a search offers besides files: `{ view, name, icon, words, meta }`, or a Plugin's Card with
+ *  `plugin` in place of `view`. */
 const VIEWS = [
-  { view: "history", name: "History", icon: HISTORY, words: "git history commits log changes", meta: "commits and uncommitted Changes", offered: () => historyPlaces().length > 0 },
+  { plugin: HISTORY_PLUGIN, name: "History", icon: HISTORY, words: "git history commits log changes", meta: "commits and uncommitted Changes", offered: () => historyPlaces().length > 0 },
   { view: "find", name: "Find", icon: search(), words: "find text grep", meta: "text in the Workspace's files" },
   { view: "terminal", name: "Terminal", icon: TERMINAL, words: "terminal shell zsh console session", meta: "a new shell, in this folder" },
 ];
 
 /** What a search offers for each Plugin that can be opened (`pluginList()`): `{ plugin, name, icon,
  *  meta }`. Asked for again each time a search opens, so a Plugin installed meanwhile is there. */
-export const pluginItems = (plugins) => plugins.map((p) => ({ plugin: p.name, name: p.name, icon: PLUGIN, meta: p.builtin ? "a Plugin built into yap" : "a Plugin" }));
+export const pluginItems = (plugins) => plugins.filter((p) => p.name !== HISTORY_PLUGIN).map((p) => ({ plugin: p.name, name: p.name, icon: PLUGIN, meta: p.builtin ? "a Plugin built into yap" : "a Plugin" }));
 
 /** The Plugins that can be opened, as `pluginItems` makes them; none when they can't be listed. */
 export const listPlugins = () => pluginList().then(pluginItems, (e) => { console.error("yap: can't list the Plugins:", e); return []; });

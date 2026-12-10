@@ -1,7 +1,10 @@
 // yap's script in a Plugin's page (ADR 0009). It runs first, in the sandboxed iframe, and makes the
-// interface: a Plugin's `plugin.js` calls `yap.register({ open, receive, find })` to say what yap may
-// call, and `yap.setTitle(text)`, `yap.send(message)` and `yap.respond(response)` to reach yap.
-// Everything goes to yap's page as a message, which yap's page checks. It also takes away WebRTC,
+// interface: a Plugin's `plugin.js` calls `yap.register({ open, receive, find, head })` to say what
+// yap may call, and `yap.setTitle(text)`, `yap.setHead(items)`, `yap.send(message)`,
+// `yap.respond(response)`, `yap.close()`, `yap.openFile(file)` and `yap.reference(reference)` to
+// reach yap (ADR 0016). Everything goes to
+// yap's page as a message, which yap's page checks. `yap.highlight(text, path)` stays here: it's
+// yap's own highlighter, which the core puts before this script as `yapHighlight`. It also takes away WebRTC,
 // which the page's policy can't stop, and the frames that would bring it back, hands yap's ⌘
 // shortcuts on, and tells yap when the Plugin's Card is used.
 (() => {
@@ -54,13 +57,15 @@
       if (message.type === "open") handlers.open?.(message.input);
       else if (message.type === "receive") handlers.receive?.(message.message);
       else if (message.type === "find") handlers.find?.();
+      else if (message.type === "head") handlers.head?.(message.id, message.value ?? null);
     } catch (e) {
       console.error("yap: the Plugin failed:", e);
     }
   };
 
   const api = {
-    /** Says what yap may call: `open(input)`, `receive(message)` and, optionally, `find()`. */
+    /** Says what yap may call: `open(input)`, `receive(message)` and, optionally, `find()` and
+     *  `head(id, value)`, when you use an item of the Card's top bar. */
     register(object) {
       if (handlers) throw new Error("yap: the Plugin registered twice");
       handlers = object ?? {};
@@ -68,10 +73,22 @@
     },
     /** Names the Card's tab. */
     setTitle: (text) => toHost({ type: "title", text: String(text) }),
+    /** Puts `items` in the Card's top bar, drawn by yap as its own Cards' are; see docs/plugins.md. */
+    setHead: (items) => toHost({ type: "head", items: json(items) }),
     /** Sends the command that opened the Card a message. */
     send: (message) => toHost({ type: "send", message: json(message) }),
     /** Responds to the command that opened the Card: yap closes the Card. */
     respond: (response) => toHost({ type: "respond", response: json(response) }),
+    /** Closes the Card, as its ✕ does: the command that opened it hears it was closed. */
+    close: () => toHost({ type: "close" }),
+    /** Opens `{ root, path }`, a file of the Workspace, in a new Viewer. yap checks it's one. */
+    openFile: (file) => toHost({ type: "openFile", root: String(file?.root ?? ""), path: String(file?.path ?? "") }),
+    /** Adds a Reference to the next Prompt or Reply, in a Card with a prompt bar: `{ chip, say,
+     *  reply, file }`, see docs/plugins.md. */
+    reference: (reference) => toHost({ type: "reference", reference: json(reference) }),
+    /** `text` as HTML, its tokens wrapped in `<span class="t-…">` for the language `path`'s
+     *  extension names, in the Theme's colours; escaped text for a language yap doesn't know. */
+    highlight: (text, path) => yapHighlight.highlight(String(text), yapHighlight.kindOf(String(path ?? ""))),
   };
   Object.defineProperty(window, "yap", { value: Object.freeze(api), configurable: false, writable: false });
 

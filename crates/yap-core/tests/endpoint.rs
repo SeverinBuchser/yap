@@ -119,6 +119,7 @@ fn start_with(terminal: Option<Arc<Running>>) -> Endpoint {
     let home = Some(data.path().to_path_buf());
     let plugins = Plugins::new(data.path().join("plugins"));
     plugins.install(&echo_plugin(), |_| true).unwrap();
+    plugins.install(&fixture("note"), |_| true).unwrap();
     let app =
         Arc::new(FakeApp { windows, shown: Mutex::default(), terminals: Mutex::default(), terminal, home, plugins });
     let waits = Arc::new(Waits::new());
@@ -172,7 +173,12 @@ impl Endpoint {
 
 /// The Plugin in `tests/fixtures/echo`, installed in every endpoint.
 fn echo_plugin() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/echo")
+    fixture("echo")
+}
+
+/// The Plugin in `tests/fixtures/<name>`: `note` has a prompt bar, and is installed in every endpoint.
+fn fixture(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
 }
 
 /// Sends `request` as raw HTTP and returns the status line.
@@ -280,17 +286,6 @@ fn the_window_without_a_workspace_takes_the_next_file_too() {
 }
 
 #[test]
-fn a_file_the_window_without_a_workspace_cant_hold_isnt_in_a_workspace() {
-    let endpoint = start();
-    endpoint.app.windows.closed(endpoint.window);
-    let repo = Folder::repo(&[("a.md", "a")]);
-
-    let result = endpoint.post("/history", serde_json::json!({ "path": repo.path().join("a.md") }));
-
-    assert!(matches!(result, Err(ClientError::Refused(_))), "{result:?}");
-}
-
-#[test]
 fn opening_a_file_that_doesnt_exist_is_refused() {
     let endpoint = start();
 
@@ -384,7 +379,7 @@ fn a_command_in_a_terminal_acts_on_that_terminals_window() {
     endpoint.app.terminals.lock().unwrap().insert(4, endpoint.window);
 
     endpoint.post("/terminal", serde_json::json!({ "terminal": 4 })).unwrap();
-    endpoint.post("/history", serde_json::json!({ "terminal": 4 })).unwrap();
+    endpoint.post("/open", serde_json::json!({ "path": endpoint.file("README.md"), "terminal": 4 })).unwrap();
 
     let windows: Vec<_> = endpoint.shown().into_iter().map(|(window, ..)| window).collect();
     assert_eq!(windows, [endpoint.window, endpoint.window]);
@@ -417,32 +412,6 @@ fn a_command_elsewhere_opens_a_file_in_the_window_whose_workspace_holds_it() {
 }
 
 #[test]
-fn the_history_of_a_file_no_window_holds_fails_saying_it_is_outside_the_workspace() {
-    let endpoint = start();
-    let elsewhere = Folder::new();
-    elsewhere.write("notes.md", "hi");
-
-    let result = endpoint.post("/history", serde_json::json!({ "path": elsewhere.path().join("notes.md") }));
-
-    let Err(ClientError::Refused(message)) = result else { panic!("{result:?}") };
-    assert!(message.contains("outside the Workspace"), "{message}");
-    assert!(endpoint.cards().is_empty());
-}
-
-#[test]
-fn the_history_of_a_file_outside_the_terminals_workspace_fails_saying_so() {
-    let endpoint = start();
-    let (other, _) = endpoint.another_window();
-    endpoint.app.terminals.lock().unwrap().insert(4, endpoint.window);
-
-    let result =
-        endpoint.post("/history", serde_json::json!({ "path": other.path().join("lib/mod.rs"), "terminal": 4 }));
-
-    let Err(ClientError::Refused(message)) = result else { panic!("{result:?}") };
-    assert!(message.contains("outside the Workspace"), "{message}");
-}
-
-#[test]
 fn a_command_elsewhere_without_a_path_acts_on_the_window_used_last() {
     let endpoint = start();
     let (_other, in_other) = endpoint.another_window();
@@ -456,16 +425,14 @@ fn a_command_elsewhere_without_a_path_acts_on_the_window_used_last() {
 }
 
 #[test]
-fn with_no_window_open_the_history_and_a_terminal_fail_saying_how_to_open_one() {
+fn with_no_window_open_a_terminal_fails_saying_how_to_open_one() {
     let endpoint = start();
     endpoint.app.windows.closed(endpoint.window);
 
-    for route in ["/history", "/terminal"] {
-        let result = endpoint.post(route, serde_json::json!({}));
+    let result = endpoint.post("/terminal", serde_json::json!({}));
 
-        let Err(ClientError::Refused(message)) = result else { panic!("{result:?}") };
-        assert_eq!(message, "No yap window is open: open a Workspace with `yap <folder>`.");
-    }
+    let Err(ClientError::Refused(message)) = result else { panic!("{result:?}") };
+    assert_eq!(message, "No yap window is open: open a Workspace with `yap <folder>`.");
     assert!(endpoint.cards().is_empty());
 }
 
@@ -503,63 +470,6 @@ fn saving_the_workspace_writes_a_workspace_file() {
 }
 
 #[test]
-fn the_history_opens_narrowed_to_a_file_with_a_commit_selected() {
-    let endpoint = start();
-    let head = String::from_utf8(
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(endpoint.folder.path())
-            .args(["rev-parse", "HEAD"])
-            .output()
-            .unwrap()
-            .stdout,
-    )
-    .unwrap();
-
-    endpoint
-        .post("/history", serde_json::json!({ "path": endpoint.file("src/auth.rs"), "commit": &head[..7] }))
-        .unwrap();
-
-    let expected = Show::History {
-        root: endpoint.folder.path().into(),
-        path: Some("src/auth.rs".into()),
-        commit: Some(head.trim().to_owned()),
-    };
-    assert_eq!(endpoint.cards(), vec![(expected, None)]);
-}
-
-#[test]
-fn the_history_refuses_a_commit_that_doesnt_exist() {
-    let endpoint = start();
-
-    let result = endpoint.post("/history", serde_json::json!({ "commit": "deadbeef" }));
-
-    let Err(ClientError::Refused(message)) = result else { panic!("{result:?}") };
-    assert!(message.contains("deadbeef isn't a commit"), "{message}");
-}
-
-#[test]
-fn the_history_without_a_path_is_the_checkouts_it_was_asked_from() {
-    let endpoint = start();
-    let worktree = Folder::new();
-    let dir = worktree.path().join("fix");
-    endpoint.folder.git(&["worktree", "add", "-q", dir.to_str().unwrap()]);
-
-    endpoint.post("/history", serde_json::json!({ "dir": dir.join("src") })).unwrap();
-    endpoint.post("/history", serde_json::json!({ "dir": "/" })).unwrap();
-
-    let roots: Vec<_> = endpoint
-        .cards()
-        .into_iter()
-        .map(|(card, _)| match card {
-            Show::History { root, path: None, commit: None } => root,
-            card => panic!("{card:?}"),
-        })
-        .collect();
-    assert_eq!(roots, [dir, endpoint.folder.path().to_path_buf()]);
-}
-
-#[test]
 fn a_terminal_runs_the_command_it_was_given() {
     let endpoint = start();
 
@@ -594,7 +504,8 @@ fn a_wait_ends_with_your_reply_as_json() {
 #[test]
 fn a_wait_ends_with_done() {
     let endpoint = start();
-    let waiting = endpoint.post_waiting("/history", serde_json::json!({ "wait": true }));
+    let waiting =
+        endpoint.post_waiting("/open", serde_json::json!({ "path": endpoint.file("README.md"), "wait": true }));
     let wait = endpoint.wait();
 
     endpoint.waits.reply(wait.id, Reply::Done).unwrap();
@@ -763,6 +674,48 @@ fn a_waiting_command_hears_the_plugins_messages_and_then_its_response() {
             PluginSignal::Message(serde_json::json!({ "draft": 2 })),
         ]
     );
+}
+
+#[test]
+fn a_waiting_command_on_a_card_with_a_prompt_bar_prints_your_reply_and_the_card_stays_open() {
+    let endpoint = start();
+    let (waiting, _heard) =
+        endpoint.open_plugin_waiting(serde_json::json!({ "name": "note", "wait": true, "message": "Good?" }));
+    let (_, card) = endpoint.plugin_card();
+    let wait = card.wait.clone().expect("the Card's bar is a reply bar");
+    assert!(card.prompt_bar);
+    assert_eq!(wait.message, "Good?");
+
+    let references = vec![Reference { path: None, lines: None, quote: Some("the note".into()), commit: None }];
+    endpoint.waits.reply(wait.id, Reply::Reply { text: "yes".into(), references }).unwrap();
+
+    let reply = serde_json::json!({ "kind": "reply", "text": "yes", "references": [{ "quote": "the note" }] });
+    assert_eq!(waiting.join().unwrap().unwrap(), PluginEnd::Reply(reply));
+    assert_eq!(endpoint.app.plugins.window_of(card.id), Some(endpoint.window));
+    assert!(!endpoint.app.plugins.is_waiting(card.id));
+}
+
+#[test]
+fn closing_a_card_with_a_prompt_bar_ends_the_wait_as_closed_and_the_reply_with_it() {
+    let endpoint = start();
+    let (waiting, _heard) = endpoint.open_plugin_waiting(serde_json::json!({ "name": "note", "wait": true }));
+    let (_, card) = endpoint.plugin_card();
+
+    endpoint.app.plugins.close(card.id).unwrap();
+
+    assert_eq!(waiting.join().unwrap().unwrap(), PluginEnd::Closed);
+    assert!(endpoint.waits.reply(card.wait.unwrap().id, Reply::Done).is_err());
+}
+
+#[test]
+fn a_card_without_a_prompt_bar_takes_no_reply() {
+    let endpoint = start();
+    let (waiting, _heard) = endpoint.open_plugin_waiting(serde_json::json!({ "name": "echo", "wait": true }));
+    let (_, card) = endpoint.plugin_card();
+
+    assert_eq!((card.prompt_bar, card.wait), (false, None));
+    endpoint.app.plugins.respond(card.id, serde_json::json!(null)).unwrap();
+    waiting.join().unwrap().unwrap();
 }
 
 #[test]

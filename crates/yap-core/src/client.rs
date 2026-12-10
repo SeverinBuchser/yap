@@ -61,6 +61,8 @@ pub enum PluginEnd {
     Response(serde_json::Value),
     /// You closed the Card without a response.
     Closed,
+    /// You replied in the Card's reply bar (ADR 0016): the Reply, as `yap open --wait` prints it.
+    Reply(serde_json::Value),
 }
 
 /// Posts `body` (JSON) to `/plugin/open` with `wait` set, over `stream`, and calls `on` with each
@@ -110,6 +112,7 @@ pub fn open_plugin(
             Some("message") => on(PluginSignal::Message(event["message"].clone())),
             Some("response") => return Ok(PluginEnd::Response(event["response"].clone())),
             Some("closed") => return Ok(PluginEnd::Closed),
+            Some("reply") => return Ok(PluginEnd::Reply(event["reply"].clone())),
             _ => {}
         }
     }

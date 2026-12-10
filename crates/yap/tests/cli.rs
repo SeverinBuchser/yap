@@ -326,7 +326,7 @@ fn open_with_wait_blocks_until_you_reply_and_prints_the_reply() {
 #[test]
 fn a_wait_whose_card_you_close_prints_closed_and_exits_0() {
     let running = start();
-    let child = yap(running.port, &running.repo.0, &["history", "--wait"]).spawn().unwrap();
+    let child = yap(running.port, &running.repo.0, &["open", "src/auth.rs", "--wait"]).spawn().unwrap();
     let wait = running.wait();
 
     running.waits.close(wait.id).unwrap();
@@ -334,19 +334,6 @@ fn a_wait_whose_card_you_close_prints_closed_and_exits_0() {
 
     assert_eq!(output.status.code(), Some(0));
     assert!(stdout(&output).starts_with("Closed: "), "{}", stdout(&output));
-}
-
-#[test]
-fn history_takes_a_file_and_a_commit() {
-    let running = start();
-
-    let output = yap(running.port, &running.repo.0, &["history", "src/auth.rs", "--commit", "HEAD"]).output().unwrap();
-
-    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    let shown = running.shown();
-    let [(Show::History { path, commit, .. }, None)] = shown.as_slice() else { panic!("{shown:?}") };
-    assert_eq!(path.as_deref(), Some("src/auth.rs"));
-    assert_eq!(commit.as_ref().map(String::len), Some(40));
 }
 
 #[test]
@@ -363,7 +350,7 @@ fn terminal_runs_the_command_it_is_given() {
 fn a_command_run_in_a_yap_terminal_says_which_one() {
     let running = start();
 
-    for args in [&["terminal"][..], &["history"], &["open", "src/auth.rs"]] {
+    for args in [&["terminal"][..], &["open", "src/auth.rs"], &["terminal", "--run", "ls"]] {
         let output = yap(running.port, &running.repo.0, args).env("YAP_TERMINAL", "5").output().unwrap();
         assert_eq!(output.status.code(), Some(0), "yap {args:?}: {}", stderr(&output));
     }
@@ -409,15 +396,13 @@ fn save_writes_a_workspace_file_named_from_the_working_directory() {
 
 #[test]
 fn what_cant_be_shown_doesnt_start_yap() {
-    let (here, elsewhere) = (Repo::new(), Repo::new());
+    let here = Repo::new();
     std::fs::write(here.0.join("bad.yap-workspace"), "{").unwrap();
-    let outside = elsewhere.0.join("src/auth.rs");
 
     for (args, why) in [
         (&["open", "src"][..], "open it as the Workspace with `yap "),
         (&["open", "missing.rs"], "there's no file"),
         (&["open", "/dev/null"], "device"),
-        (&["history", outside.to_str().unwrap()], "outside the Workspace"),
         (&["bad.yap-workspace"], "isn't valid JSON"),
         (&["gone.yap-workspace"], "there's nothing at"),
         (&["src/auth.rs"], "show a file with `yap open "),
@@ -448,6 +433,10 @@ fn bad_arguments_exit_2_without_reaching_the_app() {
         &["plugin", "uninstall", "a", "b"],
         &["plugin", "list", "x"],
         &["open", "src/auth.rs", "--messages"],
+        &["history"],
+        &["open", "src/auth.rs", "--input", "{}"],
+        &["plugin", "open", "echo", "round.json", "--input", "{}"],
+        &["plugin", "open", "echo", "--input", "not json"],
     ] {
         let output = yap(running.port, &running.repo.0, args).output().unwrap();
         assert_eq!(output.status.code(), Some(2), "yap {args:?}: {}", stderr(&output));
@@ -464,7 +453,6 @@ fn help_lists_the_commands() {
     for command in [
         "yap save",
         "yap open",
-        "yap history",
         "yap terminal",
         "yap agent-help",
         "yap plugin install",
@@ -564,11 +552,17 @@ fn plugins_are_installed_listed_updated_and_uninstalled() {
 
     assert_eq!(stdout(&installed), "installed the Plugin echo\n");
     assert_eq!(stdout(&again), "updated the Plugin echo\n");
-    assert_eq!(stdout(&listed), "docker  (built in; Backend: yap backend docker)\necho\n");
+    assert_eq!(
+        stdout(&listed),
+        "docker  (built in; Backend: yap backend docker)\necho\nhistory  (built in; Backend: yap backend history)\n"
+    );
     assert_eq!(stdout(&removed), "uninstalled the Plugin echo\n");
     assert_eq!(
         (stdout(&none).as_str(), unknown.status.code()),
-        ("docker  (built in; Backend: yap backend docker)\n", Some(1))
+        (
+            "docker  (built in; Backend: yap backend docker)\nhistory  (built in; Backend: yap backend history)\n",
+            Some(1)
+        )
     );
     assert!(stderr(&unknown).contains("no Plugin echo is installed"), "{}", stderr(&unknown));
 }
@@ -599,6 +593,34 @@ fn open_shows_the_plugins_card_with_the_files_json_as_input_and_prints_nothing()
     assert_eq!((output.status.code(), stdout(&output)), (Some(0), String::new()), "{}", stderr(&output));
     let card = running.plugin_card();
     assert_eq!((card.name.as_str(), card.input), ("echo", serde_json::json!({"title":"Round 1","questions":[1,2]})));
+}
+
+#[test]
+fn open_takes_the_cards_input_as_json_on_the_command_line() {
+    let running = start();
+    running.install_echo();
+
+    let output =
+        running.plugin_command(&["plugin", "open", "echo", "--input", r#"{"path":"src/auth.rs"}"#]).output().unwrap();
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(running.plugin_card().input, serde_json::json!({ "path": "src/auth.rs" }));
+}
+
+#[test]
+fn open_with_wait_on_a_card_with_a_prompt_bar_prints_your_reply() {
+    let running = start();
+    let note = Path::new(env!("CARGO_MANIFEST_DIR")).join("../yap-core/tests/fixtures/note");
+    let installed = running.plugin_command(&["plugin", "install", note.to_str().unwrap()]).output().unwrap();
+    assert_eq!(installed.status.code(), Some(0), "{}", stderr(&installed));
+    let child = running.plugin_command(&["plugin", "open", "note", "--wait"]).spawn().unwrap();
+    let card = running.plugin_card();
+
+    running.waits.reply(card.wait.unwrap().id, Reply::Done).unwrap();
+    let output = child.wait_with_output().unwrap();
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "{\"kind\":\"done\"}\n");
 }
 
 #[test]
@@ -786,7 +808,10 @@ fn the_list_marks_built_in_plugins_and_backends() {
 
     let listed = stdout(&running.plugin_command(&["plugin", "list"]).output().unwrap());
 
-    assert_eq!(listed, "docker  (built in; Backend: yap backend docker)\necho\nrelay  (Backend: ./backend.sh)\n");
+    assert_eq!(
+        listed,
+        "docker  (built in; Backend: yap backend docker)\necho\nhistory  (built in; Backend: yap backend history)\nrelay  (Backend: ./backend.sh)\n"
+    );
 }
 
 #[test]
@@ -1085,4 +1110,190 @@ fn the_docker_backend_sends_nothing_when_only_the_times_docker_shows_moved_on() 
     std::fs::write(backend.file("ps.jsonl"), list.replace(r#""State":"exited""#, r#""State":"dead""#)).unwrap();
 
     assert_eq!(backend.next()[2]["State"], "dead", "it sent the list again only for the times");
+}
+
+// ---------- `yap backend history` (ADR 0016) ----------
+
+/// `yap backend history` on a repository of its own, opened with an input, and told a Workspace
+/// whose one Place is that repository.
+struct HistoryBackend {
+    child: std::process::Child,
+    lines: std::sync::mpsc::Receiver<serde_json::Value>,
+    repo: Repo,
+}
+
+impl HistoryBackend {
+    /// Starts it with `input`, once `prepare` has had the repository.
+    fn start(input: serde_json::Value, prepare: impl FnOnce(&Path)) -> Self {
+        let repo = Repo::new();
+        prepare(&repo.0);
+        let mut child = Command::new(YAP)
+            .args(["backend", "history"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (sink, lines) = std::sync::mpsc::channel();
+        let stdout = child.stdout.take().unwrap();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+                let _ = sink.send(serde_json::from_str(&line).unwrap());
+            }
+        });
+        let mut backend = Self { child, lines, repo };
+        let root = backend.root();
+        backend.write(serde_json::json!({ "from": "input", "message": input }));
+        let place = serde_json::json!({ "root": root, "name": "app", "badges": [], "git": true, "worktree": false });
+        backend.write(serde_json::json!({ "from": "workspace", "message": { "root": root, "places": [place] } }));
+        backend
+    }
+
+    fn root(&self) -> String {
+        self.repo.0.to_string_lossy().into_owned()
+    }
+
+    fn write(&mut self, line: serde_json::Value) {
+        use std::io::Write;
+        writeln!(self.child.stdin.as_mut().unwrap(), "{line}").unwrap();
+    }
+
+    /// Sends the Card's `message` to it.
+    fn ask(&mut self, message: serde_json::Value) {
+        self.write(serde_json::json!({ "from": "card", "message": message }));
+    }
+
+    /// What it next sends the Card under `key`, skipping the rest.
+    fn next(&self, key: &str) -> serde_json::Value {
+        loop {
+            let line = self.lines.recv_timeout(TIMEOUT).expect("the Backend sent the Card nothing");
+            assert_eq!(line["to"], "card", "{line}");
+            if let Some(value) = line["message"].get(key) {
+                return value.clone();
+            }
+        }
+    }
+}
+
+impl Drop for HistoryBackend {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+    }
+}
+
+/// Commits what changed in the repository at `path`, with `message`.
+fn commit_all(path: &Path, message: &str) {
+    let git = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(path).args(args).status().unwrap().success());
+    git(&["add", "-A"]);
+    git(&[
+        "-c",
+        "user.name=yap",
+        "-c",
+        "user.email=yap@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        message,
+    ]);
+}
+
+#[test]
+fn the_history_backend_shows_the_workspace_roots_checkout_and_its_commits() {
+    let backend = HistoryBackend::start(serde_json::Value::Null, |_| {});
+
+    let places = backend.next("places");
+    let show = backend.next("show");
+    let log = backend.next("log");
+
+    assert_eq!(places[0]["root"], backend.root());
+    assert_eq!(places[0]["workspaceRoot"], true);
+    assert_eq!((show["root"].as_str(), &show["path"]), (Some(backend.root().as_str()), &serde_json::Value::Null));
+    let subjects: Vec<&str> =
+        log["commits"].as_array().unwrap().iter().map(|c| c["subject"].as_str().unwrap()).collect();
+    assert_eq!(subjects, ["first"]);
+}
+
+#[test]
+fn the_history_backend_opens_narrowed_to_a_file_with_a_commit_selected() {
+    let backend = HistoryBackend::start(serde_json::json!({ "path": "src/auth.rs", "commit": "HEAD" }), |_| {});
+
+    let show = backend.next("show");
+
+    assert_eq!(show["path"], "src/auth.rs");
+    assert_eq!(show["commit"].as_str().map(str::len), Some(40));
+}
+
+#[test]
+fn the_history_backend_says_why_when_the_input_names_no_commit() {
+    let backend = HistoryBackend::start(serde_json::json!({ "commit": "deadbeef" }), |_| {});
+
+    let error = backend.next("error");
+
+    assert!(error.as_str().unwrap().contains("deadbeef isn't a commit"), "{error}");
+}
+
+#[test]
+fn the_history_backend_lists_the_uncommitted_changes() {
+    let backend = HistoryBackend::start(serde_json::Value::Null, |repo| {
+        std::fs::write(repo.join("src/auth.rs"), "fn login() { retry(); }\n").unwrap();
+    });
+
+    let log = backend.next("log");
+
+    assert_eq!(log["working"], serde_json::json!([{ "path": "src/auth.rs", "change": "modified", "lines": [1, 1] }]));
+}
+
+#[test]
+fn the_history_backend_answers_a_commits_files_and_a_files_diff() {
+    let mut backend = HistoryBackend::start(serde_json::Value::Null, |repo| {
+        std::fs::write(repo.join("src/auth.rs"), "fn login() { retry(); }\n").unwrap();
+        commit_all(repo, "retry");
+    });
+    let log = backend.next("log");
+    let hash = log["commits"][0]["hash"].as_str().unwrap().to_owned();
+    let root = backend.root();
+
+    backend.ask(serde_json::json!({ "files": { "root": root, "hash": hash } }));
+    let files = backend.next("files");
+    backend.ask(
+        serde_json::json!({ "diff": { "root": root, "hash": hash, "path": "src/auth.rs", "change": "modified" } }),
+    );
+    let diff = backend.next("diff");
+
+    assert_eq!(files["files"], serde_json::json!([{ "path": "src/auth.rs", "change": "modified", "lines": [1, 1] }]));
+    assert_eq!(
+        (diff["originalText"].as_str(), diff["text"].as_str()),
+        (Some("fn login() {}\n"), Some("fn login() { retry(); }\n"))
+    );
+    assert_eq!(diff["binary"], false);
+}
+
+#[test]
+fn the_history_backend_reads_no_folder_outside_the_workspace() {
+    let mut backend = HistoryBackend::start(serde_json::Value::Null, |_| {});
+    backend.next("log");
+    let elsewhere = Repo::new();
+    let root = elsewhere.0.to_string_lossy().into_owned();
+
+    backend.ask(serde_json::json!({ "files": { "root": root, "hash": "HEAD" } }));
+    let files = backend.next("files");
+    backend.ask(serde_json::json!({ "show": { "root": root } }));
+    let error = backend.next("error");
+
+    assert!(files["error"].as_str().unwrap().contains("isn't a checkout in the Workspace"), "{files}");
+    assert!(files.get("files").is_none());
+    assert!(error.as_str().unwrap().contains("isn't a checkout in the Workspace"), "{error}");
+}
+
+#[test]
+fn the_history_backend_shows_what_the_command_line_asks() {
+    let mut backend = HistoryBackend::start(serde_json::Value::Null, |_| {});
+    backend.next("show");
+
+    backend.write(serde_json::json!({ "from": "command", "message": { "show": { "path": "src/auth.rs" } } }));
+    let show = backend.next("show");
+    let log = backend.next("log");
+
+    assert_eq!((&show["path"], &log["path"]), (&serde_json::json!("src/auth.rs"), &serde_json::json!("src/auth.rs")));
 }

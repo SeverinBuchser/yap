@@ -4,13 +4,17 @@
 // CSS anchors keep each over its Card's hole. The page is built by the core (a policy that lets
 // nothing out, and yap's script); this only loads it, and passes on what the interface says. What a
 // Plugin sends is checked here as it comes: only its own iframe is heard, and only a few kinds of
-// message.
+// message. A Plugin whose plugin.json asks for it has yap's prompt bar under its Card, which takes
+// its References and, while a command waits, your Reply. A Plugin can put items in its Card's top
+// bar, which yap draws with its own controls, and hears which you use (ADR 0016).
 
-import { h } from "./dom.js";
+import { h, toast } from "./dom.js";
 import { closeCard, nodeOfCard, refresh, touch, leaves, L } from "./layout.js";
-import { hooks } from "./viewer.js";
-import { iconOf, PLUGIN } from "./icons.js";
-import { pluginSend, pluginRespond, pluginClose, pluginReady, openPluginCard } from "./backend.js";
+import { hooks, openFile } from "./viewer.js";
+import { iconOf, viewSwitch, PLUGIN, HISTORY } from "./icons.js";
+import { picker } from "./picker.js";
+import { pluginSend, pluginRespond, pluginClose, pluginReady, pluginWorkspace, openPluginCard, resolveFile } from "./backend.js";
+import { promptBar, addReference, waitBadge, endWaits } from "./promptbar.js";
 import { W } from "./workspace.js";
 import { chord } from "./keys.js";
 
@@ -22,6 +26,39 @@ const OFFSCREEN = "-9999px";
 
 /** The longest title a Plugin may give its Card's tab, in characters, so a Plugin can't fill the tab bar. */
 const MAX_TITLE = 200;
+
+/** The longest a Reference's chip may be, in characters, and the longest of what else it says. */
+const MAX_CHIP = 80;
+const MAX_SAID = 2000;
+
+/** The icon and name of yap's Built-in Plugins that have their own; the rest show the Plugin's icon and name. */
+const BUILT_IN = { history: { icon: HISTORY, name: "History" } };
+
+/** The most items a Plugin may put in its Card's top bar, and the most choices one may offer. */
+const MAX_HEAD = 30;
+const MAX_OPTIONS = 100;
+
+/** `value` if it's a string, cut to `max` characters, else "". */
+const text = (value, max = MAX_CHIP) => (typeof value === "string" ? value.slice(0, max) : "");
+
+/** An item of `yap.setHead`, checked: only the kinds yap draws, with only text in them; null for anything else. */
+function headItem(item) {
+  if (!item || typeof item !== "object") return null;
+  const { kind } = item, id = text(item.id), title = text(item.title, MAX_SAID);
+  switch (kind) {
+    case "nav": case "button": return { kind, id, title, label: text(item.label), disabled: item.disabled === true };
+    case "note": return { kind, title, label: text(item.label) };
+    case "filter": return { kind, id, title, label: text(item.label), clear: text(item.clear) };
+    case "pick": case "switch": {
+      const options = (Array.isArray(item.options) ? item.options : []).slice(0, MAX_OPTIONS)
+        .filter((o) => typeof o?.value === "string")
+        .map((o) => ({ value: o.value.slice(0, MAX_SAID), label: text(o.label) || text(o.value) }));
+      return { kind, id, title, options, value: text(item.value, MAX_SAID) };
+    }
+    case "spacer": return { kind };
+    default: return null;
+  }
+}
 
 let nextAnchor = 0;
 
@@ -35,11 +72,10 @@ export class PluginCard {
    *  page, comes_back }`, or a promise of that: until it comes the Card says it's opening, and if
    *  it fails, why. */
   constructor(name, input, opened) {
-    Object.assign(this, { id: null, name, input, comesBack: false, frame: null, shownTitle: null, ready: false, queue: [], ended: false, disposed: false });
+    Object.assign(this, { id: null, name, input, comesBack: false, frame: null, shownTitle: null, ready: false, queue: [], ended: false, disposed: false, headItems: [], headShown: null });
     this.anchor = `--plugin-${nextAnchor++}`;
-    this.head = h("div", { class: "toolbar head" }, h("span", { class: "grip" }, "⠿"), iconOf(PLUGIN), h("b", {}, name), h("div", { class: "spacer" }),
-      ...hooks.headButtons(this),
-      h("button", { class: "chip", title: "Close", onclick: () => this.close() }, "✕"));
+    this.head = h("div", { class: "toolbar head" });
+    this.paintHead();
     this.hole = h("div", { class: "grow hole", style: `anchor-name: ${this.anchor}` });
     this.note = h("div", { class: "pluginnote" }, "Opening…");
     this.el = h("div", { class: "card plugincard" }, this.head, this.hole, this.note);
@@ -53,12 +89,14 @@ export class PluginCard {
   /** A Card of Plugin `name` this window opens itself, from the Search or a saved Layout. */
   static open(name, input = null) { return new PluginCard(name, input, openPluginCard(name, input)); }
 
-  /** The core made the Card: its page loads into a sandboxed iframe over the Card's hole. */
-  load({ id, page, comes_back }) {
-    Object.assign(this, { id, comesBack: !!comes_back });
+  /** The core made the Card: its page loads into a sandboxed iframe over the Card's hole, with the
+   *  prompt bar under it when the Plugin has one. */
+  load({ id, page, comes_back, prompt_bar }) {
+    Object.assign(this, { id, comesBack: !!comes_back, hasBar: !!prompt_bar });
     // Closed while it was opening: the core's Card goes too.
     if (this.disposed) { pluginClose(id).catch(() => {}); return; }
     this.note.remove();
+    if (this.hasBar) this.el.append(promptBar(this));
     // Scripts only: no same-origin access, forms, popups, top navigation or downloads.
     this.frame = h("iframe", { class: "pluginframe", sandbox: "allow-scripts", title: this.name });
     if (ANCHORS) {
@@ -84,7 +122,52 @@ export class PluginCard {
   closable() { return true; }
   label() { return this.shownTitle || this.name; }
   title() { return `The ${this.name} Plugin`; }
-  iconEl() { return iconOf(PLUGIN); }
+  iconEl() { return iconOf(BUILT_IN[this.name]?.icon ?? PLUGIN); }
+
+  /** The top bar: the Plugin's `nav` items in front of its icon and name (else the grip), its other
+   *  items after them, then yap's buttons. A Plugin with no spacer of its own gets one before yap's. */
+  paintHead() {
+    const items = this.headItems;
+    const lead = items.filter((i) => i.kind === "nav").map((i) => this.headEl(i));
+    const rest = items.filter((i) => i.kind !== "nav").map((i) => this.headEl(i));
+    this.head.replaceChildren(
+      ...(lead.length ? lead : [h("span", { class: "grip" }, "⠿")]),
+      iconOf(BUILT_IN[this.name]?.icon ?? PLUGIN), h("b", {}, BUILT_IN[this.name]?.name ?? this.name),
+      ...rest, items.some((i) => i.kind === "spacer") ? "" : h("div", { class: "spacer" }),
+      ...hooks.headButtons(this),
+      h("button", { class: "chip", title: "Close", onclick: () => this.close() }, "✕"));
+  }
+
+  /** Item `i` of the top bar, drawn as yap's own Cards draw it; using it tells the Plugin `head(id, value)`. */
+  headEl(i) {
+    const used = (value = null) => this.post({ type: "head", id: i.id, value });
+    const title = i.title || null;
+    switch (i.kind) {
+      case "nav": return h("button", { class: "nav", title, disabled: i.disabled, onclick: () => used() }, i.label);
+      case "button": return h("button", { class: "chip", title, disabled: i.disabled, onclick: () => used() }, i.label);
+      case "note": return h("span", { class: "crumbs note", title }, i.label);
+      case "filter": return h("span", { class: "chip filter", title }, i.label, h("button", { title: i.clear || null, onclick: () => used() }, "✕"));
+      case "switch": return viewSwitch(i.options.map((o) => [o.value, o.label]), i.value, (value) => used(value));
+      case "pick": {
+        const items = () => i.options.map((o) => ({ name: o.label, value: o.value }));
+        return picker({ items, current: () => items().find((o) => o.value === i.value), onPick: (o) => used(o.value), title });
+      }
+      default: return h("div", { class: "spacer" });
+    }
+  }
+
+  /** `yap.setHead(items)`: the Plugin's items for the top bar, drawn again only when they changed. */
+  setHead(items) {
+    if (!Array.isArray(items)) return;
+    this.headItems = items.slice(0, MAX_HEAD).map(headItem).filter(Boolean);
+    const shown = JSON.stringify(this.headItems);
+    if (shown === this.headShown) return;
+    this.headShown = shown;
+    this.paintHead();
+  }
+  badges() { return waitBadge(this); }
+  /** The window's Workspace changed: the Card's Backend hears it, from the core. */
+  workspaceChanged() { if (this.id !== null && !this.disposed) pluginWorkspace(this.id).catch((e) => console.error("yap:", e)); }
   // Only a Card of a Plugin with a Backend comes back, opened with the same input (ADR 0013); the
   // others need the command that opened them.
   saved() { return this.comesBack ? { kind: "plugin", name: this.name, input: this.input } : null; }
@@ -99,6 +182,7 @@ export class PluginCard {
 
   dispose() {
     this.disposed = true;
+    endWaits(this);
     if (this.id !== null && !this.ended) pluginClose(this.id).catch((e) => console.error("yap:", e));
     this.ended = true;
     byId.delete(this.id);
@@ -151,7 +235,47 @@ export class PluginCard {
         break;
       case "used": if (nodeOfCard(this)) touch(nodeOfCard(this).id); break;
       case "key": this.key(message); break;
+      case "close": this.close(); break;
+      case "head": this.setHead(message.items); break;
+      case "openFile": this.openFile(message); break;
+      case "reference": this.reference(message.reference); break;
     }
+  }
+
+  /** `yap.openFile({ root, path })`: a file of the Workspace, in a new Viewer. The core says
+   *  whether it is one: a file outside the Workspace, or a root that isn't a Place, opens nothing. */
+  async openFile({ root, path }) {
+    if (typeof root !== "string" || typeof path !== "string" || !W.places.some((p) => p.root === root)) return;
+    try {
+      const file = await resolveFile(root, path);
+      if (file.root) openFile(file, { newCard: true });
+    } catch (e) {
+      toast(String(e));
+    }
+  }
+
+  /** `yap.reference({ chip, say, reply, file })`, in a Card with a prompt bar: adds a Reference to
+   *  the next Prompt or Reply. `file`, a `{ root, path }` of the Workspace, is what it's about: its
+   *  path as the Agent can open it takes the place of `{path}` in what a Prompt says, and is the
+   *  Reply's `path`. */
+  reference(r) {
+    if (!this.hasBar || typeof r?.chip !== "string" || typeof r.say !== "string") return;
+    const reply = {};
+    for (const key of ["commit", "path", "lines", "quote"]) if (typeof r.reply?.[key] === "string") reply[key] = r.reply[key].slice(0, MAX_SAID);
+    let file = null;
+    if (r.file) {
+      const { root, path } = r.file;
+      const fine = typeof root === "string" && typeof path === "string" && W.places.some((p) => p.root === root) && !path.split("/").includes("..");
+      if (!fine) return;
+      file = { root, path };
+    }
+    const say = r.say.slice(0, MAX_SAID);
+    addReference({
+      chip: r.chip.slice(0, MAX_CHIP),
+      file,
+      say: (path) => (file ? say.replaceAll("{path}", path) : say),
+      ref: (path) => (file ? { ...reply, path } : reply),
+    });
   }
 
   /** A ⌘ shortcut pressed in the Plugin's page: yap takes it as if it were pressed in its own. Only

@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use super::backend::{Backend, Exit, Line, Program};
 use super::{Plugin, PluginError, PluginHost};
+use crate::reply::Reply;
 use crate::windows::WindowId;
 
 /// What reaches the command waiting on a Plugin's Card.
@@ -21,6 +22,9 @@ pub enum PluginEvent {
     Response(serde_json::Value),
     /// The Card closed without a response: the end.
     Closed,
+    /// You replied in the Card's reply bar (ADR 0016): the end for the command, which prints it. The
+    /// Card stays open, with no command behind it.
+    Replied(Reply),
 }
 
 /// A Card's Backend.
@@ -43,6 +47,8 @@ struct Card {
     /// The command waiting on it, if one does.
     waiting: Option<Sender<PluginEvent>>,
     beside: Beside,
+    /// The Workspace its Backend last heard of, so it hears again only when it changed.
+    workspace: Option<serde_json::Value>,
 }
 
 /// A Card that has ended while its Backend is still stopping: what the Backend writes until it
@@ -124,7 +130,8 @@ impl Cards {
             }
             false => (None, None),
         };
-        self.shared.state().open.insert(id, Card { window, plugin: plugin.name.clone(), waiting, beside });
+        let card = Card { window, plugin: plugin.name.clone(), waiting, beside, workspace: None };
+        self.shared.state().open.insert(id, card);
         (id, receiver)
     }
 
@@ -175,6 +182,29 @@ impl Cards {
             // Nothing listens any more; the Card shows why.
             Beside::Ended => Ok(true),
         }
+    }
+
+    /// Tells Card `id`'s Backend, if it has one, the Workspace of its window, `window`, when it
+    /// changed since it last heard. A Card of another window hears nothing.
+    pub(super) fn tell_workspace(&self, window: WindowId, id: u64, workspace: serde_json::Value) {
+        {
+            let mut state = self.shared.state();
+            let Some(card) = state.open.get_mut(&id).filter(|c| c.window == window) else { return };
+            if matches!(card.beside, Beside::Nothing) || card.workspace.as_ref() == Some(&workspace) {
+                return;
+            }
+            card.workspace = Some(workspace.clone());
+        }
+        // The Card is open: it was just found.
+        let _ = self.to_backend(id, "workspace", &workspace);
+    }
+
+    /// You replied to the command waiting on Card `id`, in its reply bar: the command hears the
+    /// Reply and ends, and the Card stays open with no command behind it.
+    pub(super) fn replied(&self, id: u64, reply: Reply) -> Result<(), PluginError> {
+        let sender =
+            self.shared.state().open.get_mut(&id).and_then(|c| c.waiting.take()).ok_or(PluginError::NotWaiting)?;
+        sender.send(PluginEvent::Replied(reply)).map_err(|_| PluginError::NotWaiting)
     }
 
     /// The Frontend of Card `id` called `send`: to its Backend, else to the waiting command.

@@ -381,3 +381,25 @@ fn quitting_stops_every_backend_and_ends_the_waits_with_no_ending() {
     let ended = events.unwrap().recv_timeout(Duration::from_secs(10));
     assert_eq!(ended, Err(std::sync::mpsc::RecvTimeoutError::Disconnected));
 }
+
+#[test]
+fn the_backend_hears_its_windows_workspace_after_its_input_and_again_only_when_it_changed() {
+    let relay = Relay::new();
+    let folder = Folder::repo(&[("a.txt", "a\n")]);
+    let workspace = yap_core::Workspace::of_folder(folder.path()).unwrap();
+    let plugin = relay.plugins.load("relay").unwrap();
+    let (id, _) = relay.plugins.open_card(WINDOW, false, &plugin, json!(null));
+
+    relay.plugins.tell_workspace(WINDOW, id, &workspace);
+    relay.plugins.card_ready(id);
+    relay.plugins.tell_workspace(WINDOW, id, &workspace);
+    relay.plugins.tell_workspace(WindowId(2), id, &workspace);
+    relay.plugins.send(id, json!("after")).unwrap();
+
+    let received = relay.received(3);
+    assert_eq!(received[0]["from"], "input");
+    assert_eq!(received[1]["from"], "workspace");
+    let place = &received[1]["message"]["places"][0];
+    assert_eq!((place["root"].as_str(), &place["git"]), (folder.path().canonicalize().unwrap().to_str(), &json!(true)));
+    assert_eq!(received[2], json!({ "from": "card", "message": "after" }));
+}

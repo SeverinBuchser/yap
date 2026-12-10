@@ -1,5 +1,5 @@
-//! The Tauri commands the page reads the Workspace's files with, for Viewers and the search, and
-//! its commits, for the History. The page names a file by the root of its Place and its path in it,
+//! The Tauri commands the page reads the Workspace's files with, for Viewers and the search. The
+//! History reads its commits in a Backend of its own (ADR 0016). The page names a file by the root of its Place and its path in it,
 //! or, for a file outside the Workspace (#24), by an empty root and its absolute path.
 
 use std::collections::HashMap;
@@ -11,10 +11,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 use tauri::ipc::{Channel, Response};
 
-use yap_core::{
-    Change, Commit, CommitFile, FileAt, FileWatch, FindQuery, FoundMatch, Place, check_outside, read_outside,
-    reference_path,
-};
+use yap_core::{Change, FileAt, FileWatch, FindQuery, FoundMatch, Place, check_outside, read_outside, reference_path};
 
 use crate::terminals::Sessions;
 use crate::windows::{Win, Window};
@@ -185,92 +182,6 @@ fn change_name(change: Change) -> &'static str {
         Change::Modified => "modified",
         Change::Deleted => "deleted",
     }
-}
-
-/// A commit, as the page sees it.
-#[derive(Serialize)]
-pub(crate) struct CommitInfo {
-    hash: String,
-    short: String,
-    author: String,
-    date: String,
-    subject: String,
-    body: String,
-    refs: Vec<String>,
-    root: bool,
-}
-
-impl From<Commit> for CommitInfo {
-    fn from(c: Commit) -> Self {
-        Self {
-            hash: c.hash,
-            short: c.short,
-            author: c.author,
-            date: c.date,
-            subject: c.subject,
-            body: c.body,
-            refs: c.refs,
-            root: c.root,
-        }
-    }
-}
-
-/// A file a commit touched, as the page sees it: `lines` is `[added, removed]`, or `null` for a
-/// binary file.
-#[derive(Serialize)]
-pub(crate) struct CommitFileInfo {
-    path: String,
-    change: &'static str,
-    lines: Option<(u32, u32)>,
-}
-
-impl From<CommitFile> for CommitFileInfo {
-    fn from(f: CommitFile) -> Self {
-        Self { path: f.path, change: change_name(f.change), lines: f.lines }
-    }
-}
-
-/// The commits of the Place at `root`, newest first; with `path`, only those that changed it.
-#[tauri::command]
-pub(crate) async fn history_log(window: Win, root: String, path: Option<String>) -> Result<Vec<CommitInfo>, String> {
-    let log = place(&window, &root)?.log(path.as_deref()).map_err(|e| e.to_string())?;
-    Ok(log.into_iter().map(CommitInfo::from).collect())
-}
-
-/// The files commit `hash` of the Place at `root` changed.
-#[tauri::command]
-pub(crate) async fn commit_files(window: Win, root: String, hash: String) -> Result<Vec<CommitFileInfo>, String> {
-    let files = place(&window, &root)?.commit_files(&hash).map_err(|e| e.to_string())?;
-    Ok(files.into_iter().map(CommitFileInfo::from).collect())
-}
-
-/// The uncommitted Changes of the Place at `root`, as files with their lines.
-#[tauri::command]
-pub(crate) async fn uncommitted_files(window: Win, root: String) -> Result<Vec<CommitFileInfo>, String> {
-    let files = place(&window, &root)?.uncommitted().map_err(|e| e.to_string())?;
-    Ok(files.into_iter().map(CommitFileInfo::from).collect())
-}
-
-/// The bytes of the file at `path` as commit `hash` left it, as raw bytes: none when it wasn't in
-/// that commit.
-#[tauri::command]
-pub(crate) async fn read_at(window: Win, root: String, hash: String, path: String) -> Result<Response, String> {
-    let bytes = place(&window, &root)?.read_at(&hash, &path).map_err(|e| e.to_string())?;
-    Ok(Response::new(bytes.unwrap_or_default()))
-}
-
-/// The bytes of the file at `path` just before commit `hash`, as raw bytes: none when it wasn't
-/// there.
-#[tauri::command]
-pub(crate) async fn read_before(window: Win, root: String, hash: String, path: String) -> Result<Response, String> {
-    let bytes = place(&window, &root)?.read_before(&hash, &path).map_err(|e| e.to_string())?;
-    Ok(Response::new(bytes.unwrap_or_default()))
-}
-
-/// The branch checked out in the Place at `root`, or `null` outside git.
-#[tauri::command]
-pub(crate) async fn history_branch(window: Win, root: String) -> Result<Option<String>, String> {
-    Ok(place(&window, &root)?.branch())
 }
 
 /// What was found in the Workspace, as the page shows it.

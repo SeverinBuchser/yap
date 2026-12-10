@@ -118,6 +118,8 @@ pub(crate) fn run(folder: Option<PathBuf>) {
             remote::plugin_respond,
             remote::plugin_close,
             remote::plugin_ready,
+            remote::plugin_workspace,
+            remote::plugin_command,
             windows::close_window,
             remote::plugin_list,
             remote::open_plugin_card,
@@ -144,12 +146,6 @@ pub(crate) fn run(folder: Option<PathBuf>) {
             files::unwatch_file,
             files::reference_paths,
             files::resolve_file,
-            files::history_log,
-            files::commit_files,
-            files::uncommitted_files,
-            files::read_at,
-            files::read_before,
-            files::history_branch,
         ])
         .on_window_event(|window, event| {
             let app = window.app_handle();

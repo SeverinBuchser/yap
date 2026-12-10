@@ -84,6 +84,10 @@ export const closeWindow = () => invoke("close_window").catch((e) => console.err
 
 /** The Frontend of Plugin's Card `id` loaded: its Backend, if it has one, starts. */
 export const pluginReady = (id) => invoke("plugin_ready", { id });
+/** The window's Workspace changed: Plugin's Card `id`'s Backend hears it, from the core (ADR 0016). */
+export const pluginWorkspace = (id) => invoke("plugin_workspace", { id });
+/** Sends Plugin's Card `id` `message` as the command line does (`yap plugin send`): to its Backend. */
+export const pluginCommand = (id, message) => invoke("plugin_command", { id, message });
 
 /** The Plugins that can be opened, for the Search and ⌘P: `[{ name, builtin }]`. */
 export const pluginList = () => invoke("plugin_list");
@@ -106,9 +110,9 @@ export const notify = (title, body) => invoke("notify", { title, body }).catch((
 
 /** Calls `onRequest(request)` with each thing to show: `{ kind: "notice", text }` to tell you,
  *  `{ kind: "workspace" }` when the Workspace or the Settings changed, `{ kind: "update", state, version,
- *  message }` as self-update moves along, `{ kind: "confirm_restart", text }` when a restart would stop work, and the Cards the CLI asks for: `{ kind: "file", root, path, wait }`,
- *  `{ kind: "history", root, path, commit, wait }` or `{ kind: "terminal", run }`, `wait` being
- *  `{ id, terminal, message }` or null; and a Plugin's Card: `{ kind: "plugin", id, name, page, input, comes_back }`, then
+ *  message }` as self-update moves along, `{ kind: "confirm_restart", text }` when a restart would stop work, and the Cards the CLI asks for: `{ kind: "file", root, path, wait }`
+ *  or `{ kind: "terminal", run }`, `wait` being `{ id, terminal, message }` or null; and a Plugin's
+ *  Card: `{ kind: "plugin", id, name, page, input, comes_back, prompt_bar, wait }`, then
  *  `{ kind: "plugin_message", id, message }` from its command or Backend, `{ kind: "plugin_close", id }` when
  *  its command has gone or its Backend ended it, and `{ kind: "plugin_failed", id, why }` when its Backend failed. */
 export function listenRemote(onRequest) {
@@ -182,27 +186,4 @@ export function watchFile(root, path, onChange) {
   };
 }
 
-/** The commits of the Place at `root`, newest first: `[{ hash, short, author, date, subject,
- *  body, refs, root }]`. With `path`, only those that changed it. */
-export const historyLog = (root, path = null) => invoke("history_log", { root, path });
 
-/** The files commit `hash` changed: `[{ path, change, lines: [added, removed] | null }]`. */
-export const commitFiles = (root, hash) => invoke("commit_files", { root, hash });
-
-/** The uncommitted Changes, as `commitFiles` gives a commit's. */
-export const uncommittedFiles = (root) => invoke("uncommitted_files", { root });
-
-/** The branch checked out in the Place at `root`, or null. */
-export const historyBranch = (root) => invoke("history_branch", { root });
-
-/** The file at `path` before and after commit `hash`, as Viewers' views take it: `{ path, text,
- *  originalText, binary, change }`. */
-export async function readCommitFile(root, hash, path, change) {
-  const [after, before] = await Promise.all([
-    change === "deleted" ? new Uint8Array() : invoke("read_at", { root, hash, path }).then((b) => new Uint8Array(b)),
-    change === "added" ? new Uint8Array() : invoke("read_before", { root, hash, path }).then((b) => new Uint8Array(b)),
-  ]);
-  const decode = (b) => new TextDecoder().decode(b);
-  const binary = [after, before].some((b) => b.subarray(0, 8000).includes(0));
-  return { root, path, change, bytes: after, binary, text: decode(after), originalText: decode(before) };
-}

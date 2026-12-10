@@ -348,7 +348,7 @@ fn a_plugin_with_a_backend_is_listed_with_its_command() {
     });
 }
 
-/// Plugins with the folder of fixtures as their Built-in Plugins: `echo` and `relay`.
+/// Plugins with the folder of fixtures as their Built-in Plugins: `echo`, `note` and `relay`.
 fn with_builtins() -> (Plugins, Folder) {
     let data = Folder::new();
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -362,7 +362,7 @@ fn built_in_plugins_are_listed_as_such_and_open_without_being_installed() {
     let listed = plugins.list();
 
     let names: Vec<_> = listed.iter().map(|p| (p.name.as_str(), p.builtin)).collect();
-    assert_eq!(names, [("echo", true), ("relay", true)]);
+    assert_eq!(names, [("echo", true), ("note", true), ("relay", true)]);
     assert!(plugins.load("relay").unwrap().is_builtin());
 }
 
@@ -387,6 +387,41 @@ fn a_plugin_installed_before_a_built_in_took_its_name_doesnt_shadow_it() {
 
     assert!(plugins.load("echo").unwrap().is_builtin());
     assert_eq!(plugins.list().iter().filter(|p| p.name == "echo").count(), 1);
+}
+
+#[test]
+fn the_binary_carries_the_history_with_a_prompt_bar() {
+    let data = Folder::new();
+    let plugins = Plugins::new(data.path().join("plugins")).with_builtins(Builtins::Embedded);
+
+    let history = plugins.load("history").unwrap();
+
+    assert!(history.is_builtin() && history.has_prompt_bar());
+    assert_eq!(history.backend(), Some(&["yap".to_owned(), "backend".to_owned(), "history".to_owned()][..]));
+}
+
+#[test]
+fn a_plugin_keeps_its_prompt_bar_when_installed_and_others_have_none() {
+    let (plugins, _data) = plugins();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+
+    plugins.install(&fixtures.join("note"), yes).unwrap();
+    plugins.install(&echo(), yes).unwrap();
+
+    assert!(plugins.load("note").unwrap().has_prompt_bar());
+    assert!(!plugins.load("echo").unwrap().has_prompt_bar());
+}
+
+#[test]
+fn every_plugins_page_has_yaps_highlighter_and_its_colours() {
+    let (plugins, _data) = plugins();
+    plugins.install(&echo(), yes).unwrap();
+
+    let page = plugins.load("echo").unwrap().page();
+
+    assert!(page.contains("const yapHighlight") && page.contains("highlight: (text, path)"), "{page}");
+    assert!(page.contains(".t-k{color:var(--yap-syntax-keyword)}"), "{page}");
+    assert!(!page.contains("export function highlight"), "the highlighter is a module in the page: {page}");
 }
 
 #[test]
