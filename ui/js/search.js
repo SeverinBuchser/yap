@@ -19,12 +19,15 @@ const HISTORY_PLUGIN = "history";
 const VIEWS = [
   { plugin: HISTORY_PLUGIN, name: "History", icon: HISTORY, words: "git history commits log changes", meta: "commits and uncommitted Changes", offered: () => historyPlaces().length > 0 },
   { view: "find", name: "Find", icon: search(), words: "find text grep", meta: "text in the Workspace's files" },
-  { view: "terminal", name: "Terminal", icon: TERMINAL, words: "terminal shell zsh console session", meta: "a new shell, in this folder" },
+  { view: "terminal", name: "Terminal", icon: TERMINAL, words: "terminal shell zsh console session", meta: "a new shell, at the Workspace's root" },
 ];
 
 /** What a search offers for each Plugin that can be opened (`pluginList()`): `{ plugin, name, icon,
  *  meta }`. Asked for again each time a search opens, so a Plugin installed meanwhile is there. */
-export const pluginItems = (plugins) => plugins.filter((p) => p.name !== HISTORY_PLUGIN).map((p) => ({ plugin: p.name, name: p.name, icon: PLUGIN, meta: p.builtin ? "a Plugin built into yap" : "a Plugin" }));
+export const pluginItems = (plugins) => plugins.filter((p) => p.name !== HISTORY_PLUGIN).map((p) => ({ plugin: p.name, name: p.name, icon: PLUGIN, meta: (p.builtin && BUILT_IN_META[p.name]) || "" }));
+
+/** What the search says next to a Built-in Plugin; any other Plugin shows its name alone. */
+const BUILT_IN_META = { docker: "containers: start, stop, a shell" };
 
 /** The Plugins that can be opened, as `pluginItems` makes them; none when they can't be listed. */
 export const listPlugins = () => pluginList().then(pluginItems, (e) => { console.error("yap: can't list the Plugins:", e); return []; });
@@ -93,7 +96,7 @@ function matching(files, query) {
 
 /**
  * The results of searching `files` (`[{ root, path, change }]`, or null while listing) in `scope`
- * for `query`: the views first, then the Plugins (`pluginItems`), then the files. `sel` is the one
+ * for `query`: the views, the Plugins (`pluginItems`) among them, then the files. `sel` is the one
  * picked by the arrow keys; `go(item, event)` opens one. Returns `{ all, res }`: every result in
  * order, and their element.
  */
@@ -118,7 +121,7 @@ export function searchResults({ files, query, sel, go, scope = EVERYWHERE, error
   };
   const section = (title, list) => (list.length ? [h("div", { class: "sec" }, title), list.slice(0, MAX_RESULTS).map(row)] : "");
   const res = h("div", { class: "res" },
-    section("Views", views), section("Plugins", pluginsFound), section("There", named), section("Changed since the last commit", changed), section("Files", rest), section("Worktrees", worktrees),
+    section("Views", [...views, ...pluginsFound]), section("There", named), section("Changed since the last commit", changed), section("Files", rest), section("Worktrees", worktrees),
     error ? h("div", { class: "none" }, error) : !files ? h("div", { class: "none" }, "Listing files…") : all.length ? "" : h("div", { class: "none" }, "Nothing matches"));
   return { all, res };
 }
