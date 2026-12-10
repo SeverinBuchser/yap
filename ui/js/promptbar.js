@@ -8,6 +8,7 @@ import { sendPrompt, replyWait, closeWait, referencePaths } from "./backend.js";
 import { stateDot, stateTitle } from "./terminal.js";
 import { refresh } from "./layout.js";
 import { W, badgeText } from "./workspace.js";
+import { chord, keys } from "./keys.js";
 
 /** What main.js provides: the Target (`target()`), every Terminal (`terminals()`), the Terminal
  *  with a Session id (`terminalById(id)`), `pick(terminal)` to make one the Target,
@@ -33,7 +34,7 @@ export function promptBar(card) {
     if (e.key !== "Enter") return;
     e.preventDefault();
     if (card.waits.length) reply(bar, false);
-    else if (e.metaKey) openFan(bar);
+    else if (chord(e).cmd) openFan(bar);
     else send(bar);
   });
   bar.lead = h("span", { class: "lead" });
@@ -193,7 +194,7 @@ function paintBar(bar) {
     target ? [stateDot(target.overview.state, stateTitle(target)), target.label(), W.name ? h("span", { class: "d" }, ` · ${W.name}`) : ""] : "New Terminal"));
   bar.input.placeholder = placeholder(target, card, references.length > 0);
   bar.tail.replaceChildren(
-    h("button", { class: "fanbtn", title: "Other ways to send (⌘⏎)", onclick: () => openFan(bar) }, "▾"),
+    h("button", { class: "fanbtn", title: `Other ways to send (${keys("⌘⏎")})`, onclick: () => openFan(bar) }, "▾"),
     h("span", { class: "kbd" }, "⏎"));
 }
 

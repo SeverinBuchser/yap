@@ -1,8 +1,9 @@
-//! Replacing the install the running executable belongs to with a release's asset: the `yap.app`
-//! bundle, as a whole.
+//! Replacing the install the running executable belongs to with a release's asset: a Linux binary
+//! by an atomic rename, with its launcher entry and icons, or the macOS `yap.app` bundle as a whole.
 
 use std::fs;
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -10,33 +11,49 @@ use sha2::{Digest, Sha256};
 
 use super::{Release, Releases, UpdateError, Version, release_offered};
 
-/// The platform a release asset is built for: its target triple.
+/// The platform a release asset is built for: its target triple, and how it is packed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
     triple: String,
+    archive: Archive,
+}
+
+/// How a release asset is packed, as `packaging/package.sh` makes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Archive {
+    /// Linux: `yap-<tag>-<target>/yap` and its launcher entry and icons in a `.tar.gz`.
+    TarGz,
+    /// macOS: `yap.app` in a `.zip`.
+    Zip,
 }
 
 impl Target {
-    /// The platform with target triple `triple`.
-    pub fn new(triple: &str) -> Self {
-        Target { triple: triple.to_owned() }
+    /// The platform with target triple `triple`, whose assets are packed as `archive`.
+    pub fn new(triple: &str, archive: Archive) -> Self {
+        Target { triple: triple.to_owned(), archive }
     }
 
     /// The platform this binary runs on, among those the release workflow builds; `None` on any
     /// other. Keep this table in step with `release_target` in `install.sh` and the matrix in
     /// `.github/workflows/release.yml`.
     pub fn current() -> Option<Target> {
-        let triple = match (std::env::consts::OS, std::env::consts::ARCH) {
-            ("macos", "aarch64") => "aarch64-apple-darwin",
-            ("macos", "x86_64") => "x86_64-apple-darwin",
+        let (triple, archive) = match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("linux", "x86_64") => ("x86_64-unknown-linux-gnu", Archive::TarGz),
+            ("linux", "aarch64") => ("aarch64-unknown-linux-gnu", Archive::TarGz),
+            ("macos", "aarch64") => ("aarch64-apple-darwin", Archive::Zip),
+            ("macos", "x86_64") => ("x86_64-apple-darwin", Archive::Zip),
             _ => return None,
         };
-        Some(Target::new(triple))
+        Some(Target::new(triple, archive))
     }
 
     /// The name of `tag`'s asset for this platform, as `release.yml` names it.
     fn asset(&self, tag: &str) -> String {
-        format!("yap-{tag}-{}.zip", self.triple)
+        let ext = match self.archive {
+            Archive::TarGz => "tar.gz",
+            Archive::Zip => "zip",
+        };
+        format!("yap-{tag}-{}.{ext}", self.triple)
     }
 }
 
@@ -73,13 +90,25 @@ pub struct Updater {
     /// The running executable's real path, symlinks resolved.
     exe: PathBuf,
     running: Version,
+    /// Where a Linux update puts the launcher entry and icons, as `install.sh` does: the XDG
+    /// data home. `None` on macOS, whose bundle holds both.
+    data_home: Option<PathBuf>,
 }
 
 impl Updater {
-    /// Updates the install `exe` belongs to (a real path, symlinks resolved), from `releases`, for
-    /// this platform, as the version this binary was built as.
+    /// Updates the install `exe` belongs to (a real path, symlinks resolved: on Linux, resolve
+    /// it at startup, as `/proc/self/exe` names a replaced binary "(deleted)"), from `releases`,
+    /// for this platform, as the version this binary was built as.
     pub fn new(releases: Releases, exe: PathBuf) -> Self {
-        Updater { releases, target: Target::current(), exe, running: Version::running() }
+        // `dirs` reads `$XDG_DATA_HOME` and ignores a relative one, as `install.sh` does.
+        let data_home = if cfg!(target_os = "linux") { dirs::data_dir() } else { None };
+        Updater { releases, target: Target::current(), exe, running: Version::running(), data_home }
+    }
+
+    /// Puts the launcher entry and icons of a Linux update under `dir` instead of the XDG data home.
+    pub fn data_home(mut self, dir: PathBuf) -> Self {
+        self.data_home = Some(dir);
+        self
     }
 
     /// Installs `target`'s assets instead of this platform's.
@@ -109,13 +138,20 @@ impl Updater {
     /// `SHA256SUMS`. On any failure the install is left as it was. Refuses an install in a
     /// directory the user can't write to, pointing to the install script.
     pub fn install(&self, release: &Release) -> Result<(), UpdateError> {
-        let app = bundle_of(&self.exe).ok_or_else(|| UpdateError::NotAnInstall { path: self.exe.clone() })?;
-        let dir = app.parent().unwrap_or(Path::new("/"));
+        let target = self.target.as_ref().ok_or(UpdateError::NoPlatform)?;
+        let install = match target.archive {
+            Archive::TarGz => Install::Binary(self.exe.clone()),
+            Archive::Zip => Install::Bundle(
+                bundle_of(&self.exe).ok_or_else(|| UpdateError::NotAnInstall { path: self.exe.clone() })?.to_owned(),
+            ),
+        };
+        let dir = install.dir();
         // Unpacked beside the install, so it moves in by a rename on the same file system.
         let staging = tempfile::Builder::new().prefix(".yap-update").tempdir_in(dir).map_err(unwritable(dir))?;
-        // The bundle moves out of `dir` as a whole, which needs write access to the bundle itself.
-        tempfile::tempfile_in(app).map_err(unwritable(app))?;
-        let target = self.target.as_ref().ok_or(UpdateError::NoPlatform)?;
+        if let Install::Bundle(app) = &install {
+            // The bundle moves out of `dir` as a whole, which needs write access to the bundle itself.
+            tempfile::tempfile_in(app).map_err(unwritable(app))?;
+        }
         let name = target.asset(&release.tag);
         let url = |name: &str| release.assets.iter().find(|a| a.name == name).map(|a| a.url.clone());
         let asset_url =
@@ -133,13 +169,81 @@ impl Updater {
         fs::write(&packed, &archive).map_err(io_at(&packed))?;
         let unpacked = staging.path().join("unpacked");
         fs::create_dir(&unpacked).map_err(io_at(&unpacked))?;
-        unpack(&packed, &unpacked).map_err(|message| UpdateError::Unpack { name: name.clone(), message })?;
-        let new = unpacked.join(BUNDLE);
-        if !new.join(BUNDLE_BINARY).is_file() {
-            return Err(UpdateError::Unpack { name, message: format!("it holds no {BUNDLE}") });
+        unpack(target.archive, &packed, &unpacked)
+            .map_err(|message| UpdateError::Unpack { name: name.clone(), message })?;
+        match &install {
+            Install::Binary(exe) => {
+                let stem = name.strip_suffix(".tar.gz").unwrap_or(&name).to_owned();
+                let binary = unpacked.join(&stem).join("yap");
+                if !binary.is_file() {
+                    return Err(UpdateError::Unpack { name, message: format!("it holds no {stem}/yap") });
+                }
+                fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).map_err(io_at(&binary))?;
+                fs::rename(&binary, exe).map_err(io_at(exe))?;
+                if let Some(data) = &self.data_home {
+                    // Best-effort: the new binary is in place and runs; a launcher entry or icon
+                    // left out of date only shows in the desktop's app menu.
+                    if let Err(error) = install_launcher(&unpacked.join(&stem), data) {
+                        eprintln!("yap: can't update the launcher entry and icons in {}: {error}", data.display());
+                    }
+                }
+                Ok(())
+            }
+            Install::Bundle(app) => {
+                let new = unpacked.join(BUNDLE);
+                if !new.join(BUNDLE_BINARY).is_file() {
+                    return Err(UpdateError::Unpack { name, message: format!("it holds no {BUNDLE}") });
+                }
+                swap_bundle(app, &new, &staging.path().join("old.app"))
+            }
         }
-        swap_bundle(app, &new, &staging.path().join("old.app"))
     }
+}
+
+/// What an update replaces: the binary itself, or the macOS bundle it is inside.
+enum Install {
+    Binary(PathBuf),
+    Bundle(PathBuf),
+}
+
+impl Install {
+    /// The directory the install is in, which the update writes to.
+    fn dir(&self) -> &Path {
+        let (Install::Binary(path) | Install::Bundle(path)) = self;
+        path.parent().unwrap_or(Path::new("/"))
+    }
+}
+
+/// Copies the launcher entry and the `hicolor` icons of the unpacked tarball dir `dir` into the
+/// data home `data`, as `install.sh` lays them out, each written beside its target and renamed
+/// over it.
+fn install_launcher(dir: &Path, data: &Path) -> io::Result<()> {
+    let entry = dir.join("yap.desktop");
+    if entry.is_file() {
+        replace_file(&entry, &data.join("applications/yap.desktop"))?;
+    }
+    let icons = dir.join("icons/hicolor");
+    let Ok(sizes) = fs::read_dir(&icons) else { return Ok(()) };
+    for size in sizes {
+        let size = size?.file_name();
+        let icon = icons.join(&size).join("apps/yap.png");
+        if icon.is_file() {
+            replace_file(&icon, &data.join("icons/hicolor").join(&size).join("apps/yap.png"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies `src` to `dest` (mode 644) by writing beside `dest` and renaming over it, so a reader
+/// never sees half a file.
+fn replace_file(src: &Path, dest: &Path) -> io::Result<()> {
+    let dir = dest.parent().unwrap_or(Path::new("/"));
+    fs::create_dir_all(dir)?;
+    let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = dir.join(format!(".{name}.new"));
+    fs::copy(src, &tmp)?;
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644))?;
+    fs::rename(&tmp, dest)
 }
 
 /// Puts the bundle `new` at `app`, moving the old one to `old` (inside the work dir, which goes
@@ -156,17 +260,25 @@ fn swap_bundle(app: &Path, new: &Path, old: &Path) -> Result<(), UpdateError> {
 }
 
 /// Unpacks `packed` into `into`, with the platform's own tools, as the install script does.
-fn unpack(packed: &Path, into: &Path) -> Result<(), String> {
-    let mut cmd = if cfg!(target_os = "macos") {
-        // `ditto` keeps what a bundle needs (extended attributes, the signature's resources).
-        let mut cmd = Command::new("ditto");
-        cmd.arg("-x").arg("-k").arg(packed).arg(into);
-        cmd
-    } else {
-        // Other systems only meet a bundle in tests.
-        let mut cmd = Command::new("unzip");
-        cmd.arg("-q").arg(packed).arg("-d").arg(into);
-        cmd
+fn unpack(archive: Archive, packed: &Path, into: &Path) -> Result<(), String> {
+    let mut cmd = match archive {
+        Archive::TarGz => {
+            let mut cmd = Command::new("tar");
+            cmd.arg("-xzf").arg(packed).arg("-C").arg(into);
+            cmd
+        }
+        // `ditto` keeps what a bundle needs (extended attributes, the signature's resources);
+        // other systems only meet a bundle in tests.
+        Archive::Zip if cfg!(target_os = "macos") => {
+            let mut cmd = Command::new("ditto");
+            cmd.arg("-x").arg("-k").arg(packed).arg(into);
+            cmd
+        }
+        Archive::Zip => {
+            let mut cmd = Command::new("unzip");
+            cmd.arg("-q").arg(packed).arg("-d").arg(into);
+            cmd
+        }
     };
     let program = cmd.get_program().to_string_lossy().into_owned();
     let out = cmd.output().map_err(|e| format!("can't run {program}: {e}"))?;

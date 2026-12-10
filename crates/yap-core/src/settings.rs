@@ -137,14 +137,22 @@ pub(crate) fn parse(text: &str) -> Result<(Layer, Vec<String>), String> {
     Ok((layer, problems))
 }
 
-/// Where your Settings are: the file `YAP_SETTINGS` names, else `~/.config/yap/settings.json`, or
-/// `~/.config/yap-dev/settings.json` for a `debug` build.
+/// Where your Settings are: the file `YAP_SETTINGS` names, else `yap/settings.json` in the config
+/// folder, or `yap-dev/settings.json` for a `debug` build. The config folder is `~/.config` on macOS,
+/// and on Linux `$XDG_CONFIG_HOME` (when it's an absolute path), else `~/.config`.
 pub fn settings_file(debug: bool, env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     if let Some(file) = env("YAP_SETTINGS").filter(|f| !f.is_empty()) {
         return Some(PathBuf::from(file));
     }
-    let folder = if debug { ".config/yap-dev" } else { ".config/yap" };
-    Some(Path::new(&env("HOME")?).join(folder).join("settings.json"))
+    let config = xdg_folder(&env, "XDG_CONFIG_HOME", ".config")?;
+    Some(config.join(if debug { "yap-dev" } else { "yap" }).join("settings.json"))
+}
+
+/// The folder the variable `xdg` names on Linux when it's an absolute path (the spec ignores a
+/// relative one, as `dirs` does), else `fallback` in the home folder. macOS ignores `xdg`.
+pub(crate) fn xdg_folder(env: &impl Fn(&str) -> Option<String>, xdg: &str, fallback: &str) -> Option<PathBuf> {
+    let named = env(xdg).map(PathBuf::from).filter(|dir| cfg!(target_os = "linux") && dir.is_absolute());
+    named.or_else(|| Some(Path::new(&env("HOME")?).join(fallback)))
 }
 
 /// Creates the settings file `file`, setting nothing, unless it's there already: yap never changes

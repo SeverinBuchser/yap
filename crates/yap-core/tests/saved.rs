@@ -193,3 +193,32 @@ fn a_debug_build_keeps_its_data_apart() {
 
     assert_eq!(folders, ["yap", "yap-dev"]);
 }
+
+#[test]
+fn linux_keeps_its_data_in_xdg_state_home_and_macos_in_application_support() {
+    let env = |key: &str| match key {
+        "HOME" => Some("/home/me".to_owned()),
+        "XDG_STATE_HOME" => Some("/xdg/state".to_owned()),
+        _ => None,
+    };
+
+    let folder = data_folder(false, env);
+
+    let expected =
+        if cfg!(target_os = "linux") { "/xdg/state/yap" } else { "/home/me/Library/Application Support/yap" };
+    assert_eq!(folder, Some(PathBuf::from(expected)));
+}
+
+#[test]
+fn without_xdg_state_home_linux_keeps_its_data_in_local_state() {
+    let home = |key: &str| (key == "HOME").then(|| "/home/me".to_owned());
+
+    let folder = data_folder(false, home);
+
+    let expected = if cfg!(target_os = "linux") {
+        "/home/me/.local/state/yap"
+    } else {
+        "/home/me/Library/Application Support/yap"
+    };
+    assert_eq!(folder, Some(PathBuf::from(expected)));
+}

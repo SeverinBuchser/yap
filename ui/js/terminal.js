@@ -3,6 +3,7 @@
 // output as links to the files of the Workspace.
 
 import { h, base } from "./dom.js";
+import { MAC, chord } from "./keys.js";
 import { locatePaths, sessionRunning, cancelQueue } from "./backend.js";
 import { startDrag } from "./layout.js";
 import { W, fontStack } from "./workspace.js";
@@ -171,17 +172,22 @@ export function createTerminal(hooks, headExtras, { dir = null, conversation = n
 
       // Shift+Enter starts a new line in Claude Code's prompt instead of sending it. xterm.js 6 can't
       // report Shift+Enter apart from Enter, so send what Option+Enter would: ESC then CR.
-      // Cmd+Backspace deletes the line, as in iTerm2 and Ghostty: it sends Ctrl+U, which zsh and
-      // Claude Code's prompt take as "kill the line".
-      const SHORTCUTS = [
-        { key: "Enter", shift: true, meta: false, bytes: "\x1b\r" },
-        { key: "Backspace", shift: false, meta: true, bytes: "\x15" },
-      ];
+      // Cmd+Backspace (Ctrl+Shift+Backspace on Linux) deletes the line, as in iTerm2 and Ghostty: it
+      // sends Ctrl+U, which zsh and Claude Code's prompt take as "kill the line".
       term.attachCustomKeyEventHandler((event) => {
-        const shortcut = SHORTCUTS.find((s) => s.key === event.key && s.shift === event.shiftKey
-          && s.meta === event.metaKey && !event.ctrlKey && !event.altKey);
-        if (!shortcut) return true;
-        if (event.type === "keydown") send(shortcut.bytes);
+        const { cmd, shift, key } = chord(event);
+        let bytes = null;
+        if (event.key === "Enter" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) bytes = "\x1b\r";
+        else if (cmd && !shift && key === "Backspace") bytes = "\x15";
+        else if (!MAC && cmd && !shift && key === "c") {
+          // Ctrl+Shift+C copies the selection; plain Ctrl+C stays the Program's interrupt.
+          if (event.type === "keydown") navigator.clipboard.writeText(term.getSelection()).catch((e) => console.error("yap:", e));
+          return false;
+        }
+        // Ctrl+Shift+V pastes through the page's own paste, which xterm.js takes: nothing for it to send.
+        else if (!MAC && cmd && !shift && key === "v") return false;
+        if (bytes === null) return true;
+        if (event.type === "keydown") send(bytes);
         return false;
       });
 

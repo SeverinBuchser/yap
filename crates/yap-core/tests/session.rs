@@ -185,3 +185,33 @@ fn the_program_gets_yaps_plugin_alone_when_you_set_none() {
 
     running.wait_for_output("dirs:/yap/plugin.");
 }
+
+fn login_shell(shell: Option<&str>, user_database: Option<&str>) -> Program {
+    Program::login_shell_of(shell.map(str::to_owned), user_database.map(str::to_owned))
+}
+
+#[test]
+fn a_login_shell_is_the_one_shell_names_and_runs_as_a_login_shell() {
+    let program = login_shell(Some("/usr/bin/fish"), Some("/bin/zsh"));
+
+    assert_eq!((program.command(), program.args()), ("/usr/bin/fish", ["-l".to_owned()].as_slice()));
+}
+
+#[test]
+fn a_login_shell_without_shell_is_the_one_the_user_database_records() {
+    assert_eq!(login_shell(None, Some("/usr/bin/bash")).command(), "/usr/bin/bash");
+    assert_eq!(login_shell(Some(""), Some("/usr/bin/bash")).command(), "/usr/bin/bash");
+}
+
+#[test]
+fn a_login_shell_is_bin_sh_when_nothing_names_one() {
+    assert_eq!(login_shell(None, None).command(), "/bin/sh");
+    assert_eq!(login_shell(Some(""), Some("")).command(), "/bin/sh");
+}
+
+#[test]
+fn the_login_shell_of_this_user_is_a_shell_that_exists() {
+    let program = Program::login_shell();
+
+    assert!(std::path::Path::new(program.command()).exists() || !program.command().starts_with('/'), "{program:?}");
+}

@@ -161,11 +161,16 @@ impl Frame {
     }
 }
 
-/// Where yap keeps its own data: `~/Library/Application Support/yap` on macOS, `~/.local/state/yap`
-/// elsewhere, and `yap-dev` there for a `debug` build, so it can run next to an installed yap.
+/// Where yap keeps its own data: `~/Library/Application Support/yap` on macOS, and on Linux `yap` in
+/// `$XDG_STATE_HOME` (when it's an absolute path), else `~/.local/state`. A `debug` build uses
+/// `yap-dev`, so it can run next to an installed yap.
 pub fn data_folder(debug: bool, env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    let base = if cfg!(target_os = "macos") { "Library/Application Support" } else { ".local/state" };
-    Some(Path::new(&env("HOME")?).join(base).join(if debug { "yap-dev" } else { "yap" }))
+    let base = if cfg!(target_os = "macos") {
+        Path::new(&env("HOME")?).join("Library/Application Support")
+    } else {
+        crate::settings::xdg_folder(&env, "XDG_STATE_HOME", ".local/state")?
+    };
+    Some(base.join(if debug { "yap-dev" } else { "yap" }))
 }
 
 /// The entries yap saved, in a folder of its own.

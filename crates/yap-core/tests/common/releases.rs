@@ -89,6 +89,19 @@ fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// A `.tar.gz` of the directory `root` holding `files` (paths relative to it, and contents), as `tar`
+/// packs it.
+pub(crate) fn tar_gz(root: &str, files: &[(&str, &str)]) -> Vec<u8> {
+    let dir = Folder::new();
+    for (path, contents) in files {
+        dir.write(&format!("{root}/{path}"), contents);
+    }
+    let archive = dir.path().join("packed.archive");
+    let out = Command::new("tar").arg("-C").arg(dir.path()).arg("-czf").arg(&archive).arg(root).output().unwrap();
+    assert!(out.status.success(), "tar failed: {}", String::from_utf8_lossy(&out.stderr));
+    std::fs::read(&archive).unwrap()
+}
+
 /// A `.zip` of the directory `root` holding `files` (paths relative to it, and contents), as `zip`
 /// packs it.
 pub(crate) fn zip(root: &str, files: &[(&str, &str)]) -> Vec<u8> {

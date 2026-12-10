@@ -444,6 +444,34 @@ fn the_settings_file_is_yaps_own_for_each_kind_of_build() {
 }
 
 #[test]
+fn linux_follows_xdg_config_home_for_the_settings_file_and_macos_does_not() {
+    let env = |key: &str| match key {
+        "HOME" => Some("/home/me".to_owned()),
+        "XDG_CONFIG_HOME" => Some("/xdg/config".to_owned()),
+        _ => None,
+    };
+
+    let file = settings_file(false, env);
+
+    let expected =
+        if cfg!(target_os = "linux") { "/xdg/config/yap/settings.json" } else { "/home/me/.config/yap/settings.json" };
+    assert_eq!(file, Some(PathBuf::from(expected)));
+}
+
+#[test]
+fn a_relative_xdg_config_home_is_ignored() {
+    let env = |key: &str| match key {
+        "HOME" => Some("/home/me".to_owned()),
+        "XDG_CONFIG_HOME" => Some("config".to_owned()),
+        _ => None,
+    };
+
+    let file = settings_file(false, env);
+
+    assert_eq!(file, Some(PathBuf::from("/home/me/.config/yap/settings.json")));
+}
+
+#[test]
 fn a_settings_file_is_created_empty_and_never_changed() {
     let home = home();
     let (new, old) = (home.path().join("config/new.json"), home.path().join("old.json"));
@@ -511,4 +539,33 @@ fn a_bad_update_check_setting_is_ignored_and_reported() {
     let notices = notices.lock().unwrap();
     assert!(open.settings().check_for_updates);
     assert!(notices.iter().any(|n| n.contains("checkForUpdates")), "{notices:?}");
+}
+
+fn words(commands: Vec<Vec<std::ffi::OsString>>) -> Vec<Vec<String>> {
+    commands.into_iter().map(|c| c.into_iter().map(|w| w.to_string_lossy().into_owned()).collect()).collect()
+}
+
+#[test]
+fn the_settings_open_in_the_default_text_editor_before_anything_else() {
+    let commands =
+        words(yap_core::text_editor_commands(Path::new("/c/settings.json"), Some("org.gnome.TextEditor.desktop\n")));
+
+    let expected: &[&[&str]] = if cfg!(target_os = "macos") {
+        &[&["/usr/bin/open", "-t", "/c/settings.json"]]
+    } else {
+        &[&["gtk-launch", "org.gnome.TextEditor.desktop", "/c/settings.json"], &["xdg-open", "/c/settings.json"]]
+    };
+    assert_eq!(commands, expected);
+}
+
+#[test]
+fn without_a_default_text_editor_linux_asks_xdg_open() {
+    let commands = words(yap_core::text_editor_commands(Path::new("/c/settings.json"), None));
+
+    let expected: &[&[&str]] = if cfg!(target_os = "macos") {
+        &[&["/usr/bin/open", "-t", "/c/settings.json"]]
+    } else {
+        &[&["xdg-open", "/c/settings.json"]]
+    };
+    assert_eq!(commands, expected);
 }

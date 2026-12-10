@@ -1,0 +1,18 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "yap",
+        "visible": false,
+        "width": 1000,
+        "height": 700,
+        "theme": "Dark",
+        "backgroundColor": "#0d0c12",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
+      }
+    ]
+  }
+}

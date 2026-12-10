@@ -16,8 +16,9 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .spacer { flex: 1; }
 
 /* ---------- the title bar: macOS draws its window buttons over the first 80px, at a fixed size, so
-   their room doesn't zoom (--zoom, 1 being 100%) ---------- */
-#titlebar { flex: none; height: max(26px, 32px / var(--zoom)); display: flex; align-items: center; gap: 10px; padding: 0 10px 0 calc(84px / var(--zoom)); user-select: none; -webkit-user-select: none; }
+   their room doesn't zoom (--zoom, 1 being 100%); Linux has the system's title bar above this one ---------- */
+#titlebar { flex: none; height: max(26px, 32px / var(--zoom)); display: flex; align-items: center; gap: 10px; padding: 0 10px; user-select: none; -webkit-user-select: none; }
+[data-platform="mac"] #titlebar { padding-left: calc(84px / var(--zoom)); }
 #wintitle { flex: 1; min-width: 0; text-align: center; color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 #titlebar .barsearch { width: 26px; height: 22px; }
 

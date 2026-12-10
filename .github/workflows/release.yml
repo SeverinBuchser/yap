@@ -1,4 +1,4 @@
-# Builds yap natively on macOS and attaches the assets to a GitHub release.
+# Builds yap natively on Linux and macOS and attaches the assets to a GitHub release.
 #
 # Stable releases come from release-please: on every push to main it keeps a Release PR open that
 # bumps the version and the changelog from the Conventional Commits since the last release. Merging
@@ -50,12 +50,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, platform: linux }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, platform: linux }
           - { os: macos-15, target: aarch64-apple-darwin, platform: macos }
           - { os: macos-15-intel, target: x86_64-apple-darwin, platform: macos }
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.TAG || github.sha }}
+
+      # Tauri's Linux build needs WebKitGTK and its headers.
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
 
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
@@ -83,8 +92,13 @@ jobs:
       - name: Build
         id: build
         run: |
-          npx tauri build --bundles app
-          echo "built=target/release/bundle/macos/yap.app" >> "$GITHUB_OUTPUT"
+          if [[ ${{ matrix.platform }} == linux ]]; then
+            npx tauri build --no-bundle
+            echo "built=target/release/yap" >> "$GITHUB_OUTPUT"
+          else
+            npx tauri build --bundles app
+            echo "built=target/release/bundle/macos/yap.app" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Package
         id: package
@@ -176,9 +190,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
     steps:
       - uses: actions/checkout@v5
+
+      # The binary links WebKitGTK, as on a desktop system.
+      - name: Install Linux runtime dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-0
 
       - name: Install with install.sh
         env:

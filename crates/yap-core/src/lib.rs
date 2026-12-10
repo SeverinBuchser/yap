@@ -7,6 +7,7 @@ mod agent;
 pub mod client;
 mod conversation;
 mod dotenv;
+mod editor;
 mod find;
 mod history;
 mod jsonc;
@@ -25,6 +26,7 @@ mod workspace_file;
 
 pub use agent::{AgentReport, AgentState};
 pub use conversation::Conversation;
+pub use editor::text_editor_commands;
 pub use find::{FindError, FindQuery, Found, FoundFile, FoundMatch, MAX_MATCHES};
 pub use history::{Commit, CommitFile, MAX_COMMITS};
 pub use open_workspace::{OpenError, OpenWorkspace};

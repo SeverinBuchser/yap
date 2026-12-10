@@ -3,11 +3,12 @@
 
 import { h } from "./dom.js";
 import { SPLIT } from "./icons.js";
+import { keys } from "./keys.js";
 
 /** The choices, in the order they fan out. */
 const CHOICES = [
-  { zone: "right", label: "Split right  ⌘D" },
-  { zone: "bottom", label: "Split down  ⌘⇧D" },
+  { zone: "right", label: `Split right  ${keys("⌘D")}` },
+  { zone: "bottom", label: `Split down  ${keys("⇧⌘D")}` },
   { zone: "center", label: "Add to Stack" },
 ];
 /** How long the fan takes to fold back in, as in style.css (`fanin`). */

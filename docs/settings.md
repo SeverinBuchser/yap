@@ -1,6 +1,6 @@
 # Settings
 
-yap's Settings are in `~/.config/yap/settings.json`. ⌘, opens it in your text editor, and creates it if there's none yet. Edits apply at once.
+yap's Settings are in `~/.config/yap/settings.json` (`$XDG_CONFIG_HOME/yap/settings.json` on Linux, when that variable names an absolute path). ⌘, (Ctrl+Shift+, on Linux) opens it in your text editor, and creates it if there's none yet: the default app for `text/plain` on Linux, falling back to `xdg-open`, which often picks a browser for a `.json` file. Edits apply at once.
 
 ```jsonc
 {
@@ -15,7 +15,7 @@ The file only needs what you want to change:
 |---|---|---|
 | `font.family` | `"Menlo"` | The font of Terminals and all other monospaced text. If it isn't installed, yap uses Menlo. |
 | `font.size` | `13` | The font size of Terminals only |
-| `zoom` | `100` | The window's zoom, in percent, from 50 to 200. ⌘+ and ⌘− change it for one window, and ⌘0 goes back to this. |
+| `zoom` | `100` | The window's zoom, in percent, from 50 to 200. ⌘+ and ⌘− (Ctrl+Shift+ the same on Linux) change it for one window, and ⌘0 goes back to this. |
 | `defaultAgent` | `"claude"` | The Agent a Prompt starts: a command name, without flags |
 | `checkForUpdates` | `true` | Whether yap looks for a newer release at launch and then daily: see [Updates](#updates). `false` turns the check off. |
 
@@ -23,15 +23,15 @@ It's JSON, with comments and trailing commas allowed. yap ignores keys it doesn'
 
 A [Workspace file](workspace-file.md) can override any of them but `checkForUpdates`, key by key: one that sets only `font.size` keeps your `font.family`. Updates are for the whole app, so only your Settings file sets `checkForUpdates`; a Workspace file that sets it is ignored.
 
-A debug build of yap reads `~/.config/yap-dev/settings.json` instead. `YAP_SETTINGS` points any build at another file.
+A debug build of yap reads `yap-dev/settings.json` in the same folder instead. `YAP_SETTINGS` points any build at another file.
 
 ## Updates
 
 yap updates itself. At launch, and then daily, the app looks for a newer release on GitHub: a stable install is offered stable releases only, a pre-release install the newest of either kind. Only the app checks. The commands Agents run never do.
 
-When it finds one, yap shows a notice at the foot of the window with an Install button, and sends one system notification per version. The yap menu offers the same: **Check for Updates…**, then **Install yap X.Y.Z**, then **Restart to Run yap X.Y.Z**.
+When it finds one, yap shows a notice at the foot of the window with an Install button, and sends one system notification per version. The yap menu on macOS offers the same: **Check for Updates…**, then **Install yap X.Y.Z**, then **Restart to Run yap X.Y.Z**.
 
-Installing checks the download against the release's `SHA256SUMS`, then replaces the `yap.app` the running binary belongs to. An install yap can't write to is refused, and the message points to `install.sh`. `yap update` does the same from a shell, then tells a running app, whose menu offers the restart.
+Installing checks the download against the release's `SHA256SUMS`, then replaces the install the running binary belongs to: on Linux the binary, with its launcher entry and icons in your data home; on macOS the `yap.app` bundle. Linux has no menu bar, so the notice is where an update is offered there. An install yap can't write to is refused, and the message points to `install.sh`. `yap update` does the same from a shell, then tells a running app, whose menu offers the restart.
 
 Restarting happens only when you choose it. If a Terminal runs a Program or a working Agent, yap asks first, and names them: "Terminal 2 (claude, working) and Terminal 3 (npm run dev) will stop." Otherwise it restarts at once. After a restart, Claude Code's Conversations resume; other Programs end, and an Agent waiting with `--wait` gets exit 1.
 

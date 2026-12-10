@@ -7,7 +7,7 @@ mod restart;
 mod status;
 mod version;
 
-pub use install::{Target, Updater};
+pub use install::{Archive, Target, Updater};
 pub use releases::Releases;
 pub use restart::{Announced, restart_warning};
 pub use status::{Action, Status};
@@ -27,7 +27,7 @@ pub struct Release {
 /// A file attached to a [`Release`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asset {
-    /// The file name, such as `yap-v0.1.0-aarch64-apple-darwin.zip`.
+    /// The file name, such as `yap-v0.1.0-aarch64-apple-darwin.zip` or `yap-v0.1.0-x86_64-unknown-linux-gnu.tar.gz`.
     pub name: String,
     /// Where it downloads from.
     pub url: String,
@@ -60,7 +60,7 @@ pub enum UpdateError {
     /// The downloaded asset isn't the one `SHA256SUMS` lists.
     #[error("{0} doesn't match its hash in SHA256SUMS, so nothing was installed; try again later")]
     HashMismatch(String),
-    /// This yap isn't in a `yap.app`, so there's no install to replace.
+    /// This yap isn't in a `yap.app`, so there's no macOS install to replace.
     #[error("{} isn't in a yap.app, so there's nothing to update; install yap with install.sh", path.display())]
     NotAnInstall { path: std::path::PathBuf },
     /// The user can't write to the install at `path` (or the directory it is in).

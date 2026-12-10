@@ -33,7 +33,7 @@ fake_binary() {
     chmod 755 "$path"
 }
 
-# Publishes release `tag` (both assets and `SHA256SUMS`) into the fixture at `$releases`, laid
+# Publishes release `tag` (all four assets and `SHA256SUMS`) into the fixture at `$releases`, laid
 # out as GitHub serves it: `download/<tag>/<asset>`, and `latest/download/<asset>` when the second
 # argument is `latest`. The assets hold a stand-in binary, or a copy of the binary at `$3`.
 publish() {
@@ -50,6 +50,9 @@ publish() {
     fake_app "$build/yap.app" "$build/bin/yap"
     for target in aarch64-apple-darwin x86_64-apple-darwin; do
         "$root/packaging/package.sh" macos "$build/yap.app" "yap-$tag-$target" "$dir" >/dev/null 2>&1
+    done
+    for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+        "$root/packaging/package.sh" linux "$build/bin/yap" "yap-$tag-$target" "$dir" >/dev/null 2>&1
     done
     (cd "$dir" && sha256 yap-* >SHA256SUMS)
 
@@ -117,9 +120,9 @@ test_installs_a_pinned_pre_release() {
 }
 
 test_refuses_an_asset_whose_hash_doesnt_match() {
-    fake_platform Darwin arm64
+    fake_platform Linux x86_64
     publish v1.2.3
-    echo tampered >>"$releases/download/v1.2.3/yap-v1.2.3-aarch64-apple-darwin.zip"
+    echo tampered >>"$releases/download/v1.2.3/yap-v1.2.3-x86_64-unknown-linux-gnu.tar.gz"
 
     run_install YAP_VERSION=v1.2.3
 
@@ -139,15 +142,85 @@ test_an_unsupported_platform_is_refused_with_the_releases_page() {
     [[ ! -e $home/.local ]] || fail "installed something: $(find "$home/.local")"
 }
 
-test_linux_is_refused_until_there_is_a_linux_release() {
+test_installs_a_pinned_version_on_linux() {
+    fake_platform Linux x86_64
+    publish v1.2.3
+
+    run_install YAP_VERSION=v1.2.3
+
+    [[ $status -eq 0 ]] || fail "install exited $status: $output"
+    [[ $("$home/.local/bin/yap" --version) == "yap 1.2.3" ]] || fail "wrong binary installed"
+    [[ -f $home/.local/share/applications/yap.desktop ]] || fail "no launcher entry"
+    [[ $output == *"yap 1.2.3"* ]] || fail "doesn't report the installed version: $output"
+}
+
+test_installs_the_arm_asset_on_linux_arm64() {
+    fake_platform Linux aarch64
+    publish v1.2.3
+    rm "$releases/download/v1.2.3/yap-v1.2.3-x86_64-unknown-linux-gnu.tar.gz"
+
+    run_install YAP_VERSION=v1.2.3
+
+    [[ $status -eq 0 ]] || fail "install exited $status: $output"
+    [[ $("$home/.local/bin/yap" --version) == "yap 1.2.3" ]] || fail "wrong binary installed"
+}
+
+test_an_unsupported_linux_architecture_is_refused_with_the_releases_page() {
+    fake_platform Linux riscv64
+    publish v1.2.3 latest
+
+    run_install
+
+    [[ $status -ne 0 ]] || fail "install succeeded on Linux riscv64"
+    [[ $output == *"https://github.com/SeverinBuchser/yap/releases"* ]] || fail "no Releases page: $output"
+    [[ ! -e $home/.local ]] || fail "installed something: $(find "$home/.local")"
+}
+
+test_rerunning_on_linux_upgrades_the_install_in_place() {
+    fake_platform Linux x86_64
+    publish v1.2.3
+    publish v1.3.0 latest
+    run_install YAP_VERSION=v1.2.3
+
+    run_install
+
+    [[ $status -eq 0 ]] || fail "install exited $status: $output"
+    [[ $("$home/.local/bin/yap" --version) == "yap 1.3.0" ]] || fail "didn't replace the binary"
+    [[ $(ls -A "$home/.local/bin") == yap ]] || fail "left extra files: $(ls -A "$home/.local/bin")"
+}
+
+# Checks that the data home `$1` holds the launcher entry starting yap at the Workspace open last, and
+# every icon size `packaging/` ships, byte for byte.
+assert_launcher_and_icons() {
+    local data=$1 icon size
+    grep -qx 'Icon=yap' "$data/applications/yap.desktop" || fail "the launcher entry names no icon"
+    grep -qx 'Name=yap' "$data/applications/yap.desktop" || fail "the launcher entry isn't named yap"
+    grep -qx 'Exec=yap --last' "$data/applications/yap.desktop" || fail "the launcher entry doesn't open the last Workspace"
+    for icon in "$root"/packaging/icons/hicolor/*/apps/yap.png; do
+        size=$(basename "$(dirname "$(dirname "$icon")")")
+        cmp -s "$icon" "$data/icons/hicolor/$size/apps/yap.png" || fail "the $size icon isn't installed"
+    done
+}
+
+test_installs_the_icon_into_the_hicolor_theme_on_linux() {
     fake_platform Linux x86_64
     publish v1.2.3 latest
 
     run_install
 
-    [[ $status -ne 0 ]] || fail "install succeeded on Linux"
-    [[ $output == *"no yap release for Linux yet"* ]] || fail "doesn't say there's no Linux release: $output"
-    [[ ! -e $home/.local ]] || fail "installed something: $(find "$home/.local")"
+    [[ $status -eq 0 ]] || fail "install exited $status: $output"
+    assert_launcher_and_icons "$home/.local/share"
+}
+
+test_installs_the_launcher_entry_and_icon_under_xdg_data_home() {
+    fake_platform Linux x86_64
+    publish v1.2.3 latest
+
+    run_install XDG_DATA_HOME="$home/xdg-data"
+
+    [[ $status -eq 0 ]] || fail "install exited $status: $output"
+    assert_launcher_and_icons "$home/xdg-data"
+    [[ ! -e $home/.local/share ]] || fail "wrote under the default data home too"
 }
 
 # Checks a macOS install of `version` into `home`: the bundle, and the symlink into it.
@@ -264,13 +337,31 @@ test_warns_about_an_older_app_left_in_applications() {
     [[ $output == *"an older $work/Applications/yap.app is still installed"* ]] || fail "no warning: $output"
 }
 
-# Packages a stand-in bundle for `$1` (`macos`) and leaves the asset's path in `asset`.
+# Packages with a stand-in binary for `$1` (`linux` or `macos`) and leaves the asset's path in `asset`.
 package() {
     local build="$work/build/package"
     mkdir -p "$build"
     fake_binary "$build/yap" 1.2.3
     fake_app "$build/yap.app" "$build/yap"
-    asset=$("$root/packaging/package.sh" "$1" "$build/yap.app" yap-v1.2.3-test "$work/package" 2>/dev/null)
+    local built="$build/yap"
+    [[ $1 == macos ]] && built="$build/yap.app"
+    asset=$("$root/packaging/package.sh" "$1" "$built" yap-v1.2.3-test "$work/package" 2>/dev/null)
+}
+
+test_package_linux_holds_the_binary_the_icons_and_a_launcher_entry_naming_them() {
+    package linux
+
+    mkdir "$work/unpacked"
+    tar -C "$work/unpacked" -xzf "$asset"
+    local dir="$work/unpacked/yap-v1.2.3-test" icon size
+    [[ -x $dir/yap ]] || fail "no binary in the tarball"
+    [[ -f $dir/LICENSE-MIT && -f $dir/README.md ]] || fail "no license or README in the tarball"
+    grep -qx 'Icon=yap' "$dir/yap.desktop" || fail "the launcher entry names no icon"
+    grep -qx 'Exec=yap --last' "$dir/yap.desktop" || fail "the launcher entry doesn't open the last Workspace"
+    for icon in "$root"/packaging/icons/hicolor/*/apps/yap.png; do
+        size=$(basename "$(dirname "$(dirname "$icon")")")
+        cmp -s "$icon" "$dir/icons/hicolor/$size/apps/yap.png" || fail "the tarball lacks the $size icon"
+    done
 }
 
 test_package_macos_holds_yap_app_and_the_license() {

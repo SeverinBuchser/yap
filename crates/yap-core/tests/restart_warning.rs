@@ -53,13 +53,13 @@ fn a_program_is_named_by_its_command_line() {
     let home = Home::new();
     let running = terminal(&home);
 
-    running.session.write(b"sleep 30 --fake\r").unwrap();
+    running.session.write(b"tail -f /dev/null\r").unwrap();
 
     wait_until(
         || running.session.stops_on_restart().is_some(),
         "the Session never reported that the Program would stop",
     );
-    assert_eq!(running.session.stops_on_restart().as_deref(), Some("sleep 30 --fake"));
+    assert_eq!(running.session.stops_on_restart().as_deref(), Some("tail -f /dev/null"));
 }
 
 #[test]

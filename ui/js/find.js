@@ -4,6 +4,7 @@
 
 import { h } from "./dom.js";
 import { nodeOfCard } from "./layout.js";
+import { chord } from "./keys.js";
 
 /** The most matches the count names. */
 const MAX_COUNT = 1000;
@@ -387,9 +388,10 @@ function paint() {
 /** The keys find takes before anything else. Returns whether it did: `e` goes no further. */
 export function findKey(e) {
   if (!F) return false;
-  const cmd = e.metaKey && !e.ctrlKey && !e.altKey;
+  const k = chord(e);
   const inField = e.target === F.input;
-  if ((inField && e.key === "Enter" && !e.isComposing) || (cmd && e.key.toLowerCase() === "g")) step(e.shiftKey ? -F.finder.forward : F.finder.forward);
+  const enter = inField && e.key === "Enter" && !e.isComposing;
+  if (enter || (k.cmd && k.key === "g")) step((enter ? e.shiftKey : k.shift) ? -F.finder.forward : F.finder.forward);
   else if (inField && e.key === "Escape") closeFind();
   else return false;
   return true;

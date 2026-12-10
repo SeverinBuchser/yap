@@ -4,37 +4,57 @@
 
 A terminal for running Claude Code, with plugins.
 
-yap is a macOS terminal built mainly to run Claude Code. Plugins add to it, and [wat](https://github.com/SeverinBuchser/wat) is the first: its Rounds open next to, or over, the tab whose agent asked.
+yap is a terminal for macOS and Linux, built mainly to run Claude Code. Plugins add to it, and [wat](https://github.com/SeverinBuchser/wat) is the first: its Rounds open next to, or over, the tab whose agent asked.
 
 > Status: early. One window per Workspace, with Terminals, Viewers and the History, driven by you and by the Agents running in it. No plugins yet. See [`DESIGN.md`](DESIGN.md) for the plan.
 
 ## Install
 
-On macOS (Apple Silicon or Intel):
+On Linux (x86_64 or arm64) or macOS (Apple Silicon or Intel):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/SeverinBuchser/yap/main/install.sh | bash
 ```
 
-It installs the latest stable release from [GitHub Releases](https://github.com/SeverinBuchser/yap/releases), after checking it against the release's `SHA256SUMS`, and never asks for sudo. To install a given release, pre-releases included, name its tag: `curl -fsSL … | YAP_VERSION=v0.1.0-rc.1 bash`. Run it again to replace the install in place. Linux has no release yet.
+It installs the latest stable release from [GitHub Releases](https://github.com/SeverinBuchser/yap/releases), after checking it against the release's `SHA256SUMS`, and never asks for sudo. To install a given release, pre-releases included, name its tag: `curl -fsSL … | YAP_VERSION=v0.1.0-rc.1 bash`. Run it again to replace the install in place.
 
 There's one binary: it is both the `yap` CLI that agents call and the yap app. The script puts it here:
 
-- `~/Applications/yap.app`, and a `~/.local/bin/yap` symlink to the binary inside it, so the CLI and the app stay one binary. The script clears the Gatekeeper quarantine flag.
+- **Linux**: `~/.local/bin/yap`, and under your data home (`$XDG_DATA_HOME`, `~/.local/share` by default) the `applications/yap.desktop` launcher entry and the icon in `icons/hicolor/`.
+- **macOS**: `~/Applications/yap.app`, and a `~/.local/bin/yap` symlink to the binary inside it, so the CLI and the app stay one binary. The script clears the Gatekeeper quarantine flag.
 
-`~/.local/bin` must be on your `PATH`. The script prints the line to add when it isn't, and warns when another `yap` (Homebrew has a transcription tool by that name) comes first; it doesn't edit your shell's startup files. It also warns when yap is running, and never quits it: quit it yourself, so the next `yap` command starts the new one.
+`~/.local/bin` must be on your `PATH`, both for agents and for the Linux launcher entry, which runs `yap --last`. The script prints the line to add when it isn't, and warns when another `yap` (Homebrew has a transcription tool by that name) comes first; it doesn't edit your shell's startup files. It also warns when yap is running, and never quits it: quit it yourself, so the next `yap` command starts the new one.
 
 Check the install with `yap --version`.
 
+### Requirements on Linux
+
+Ubuntu 24.04 or newer (the binary is built on it, so it needs glibc 2.39 or newer), on Wayland or X11, with WebKitGTK 4.1: `libwebkit2gtk-4.1-0` on Debian and Ubuntu. The shell integration works with zsh, bash 4+ and fish. Without `SHELL`, a Terminal starts the login shell your user account records, and `/bin/sh` only when there is none.
+
 ### Installing by hand
 
-Download the asset for your Mac and `SHA256SUMS` from [GitHub Releases](https://github.com/SeverinBuchser/yap/releases). The `aarch64-apple-darwin` (Apple Silicon) and `x86_64-apple-darwin` (Intel) zips each hold `yap.app`, with the Claude Code plugin inside. Check the zip:
+Download the asset for your machine and `SHA256SUMS` from [GitHub Releases](https://github.com/SeverinBuchser/yap/releases). Check it (`sha256sum -c --ignore-missing SHA256SUMS` on Linux):
 
 ```sh
 shasum -a 256 -c --ignore-missing SHA256SUMS
 ```
 
-Install it to the same places the script does, so that self-update can replace it later. Unzip it, move it to `~/Applications`, and link the binary inside the bundle onto your `PATH`:
+#### Linux
+
+The `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` tarballs each hold the `yap` binary, the `yap.desktop` launcher entry and the `icons/hicolor` tree with the icon. Install them to the same places the script does, so that self-update can replace them later:
+
+```sh
+tar -xzf yap-*.tar.gz && cd yap-v*/
+data=${XDG_DATA_HOME:-~/.local/share}
+mkdir -p ~/.local/bin "$data/applications"
+install -m 755 yap ~/.local/bin/yap
+install -m 644 yap.desktop "$data/applications/"
+cp -R icons/hicolor "$data/icons/"
+```
+
+#### macOS
+
+The `aarch64-apple-darwin` (Apple Silicon) and `x86_64-apple-darwin` (Intel) zips each hold `yap.app`, with the Claude Code plugin inside. Install it to the same places the script does. Unzip it, move it to `~/Applications`, and link the binary inside the bundle onto your `PATH`:
 
 ```sh
 mkdir -p ~/Applications ~/.local/bin
@@ -74,9 +94,26 @@ yap app.yap-workspace                                 # open it
 
 A Workspace file lists several Folders, and holds the Workspace's environment variables and settings: see [the guide to Workspace files](docs/workspace-file.md). yap also opens Cursor's and VS Code's `.code-workspace` files.
 
-Your [Settings](docs/settings.md) (the font, its size, the zoom and the default Agent) are in `~/.config/yap/settings.json`, which ⌘, opens. ⌘+, ⌘− and ⌘0 zoom the window.
+Your [Settings](docs/settings.md) (the font, its size, the zoom and the default Agent) are in `~/.config/yap/settings.json` (`$XDG_CONFIG_HOME/yap/` on Linux), which ⌘, opens. ⌘+, ⌘− and ⌘0 zoom the window.
 
 ⌘F finds text in the Card you're in, and ⇧⌘F in all files of the Workspace.
+
+### Keys
+
+On Linux, plain Ctrl is the Terminal's and Super the desktop's, so yap's ⌘ is Ctrl+Shift there, and ⇧⌘ adds Alt:
+
+| macOS | Linux | What |
+|---|---|---|
+| ⌘P | Ctrl+Shift+P | Search |
+| ⌘F / ⌘G / ⇧⌘G | Ctrl+Shift+F / G / Ctrl+Shift+Alt+G | Find in a Card, next and previous match |
+| ⇧⌘F | Ctrl+Shift+Alt+F | Find in the Workspace |
+| ⌘D / ⇧⌘D | Ctrl+Shift+D / Ctrl+Shift+Alt+D | Split right / down |
+| ⌘C / ⌘V | Ctrl+Shift+C / V | Copy and paste in a Terminal |
+| ⌘+ ⌘− ⌘0, ⌘, | Ctrl+Shift+ the same | Zoom, Settings |
+| ⌘⌫ | Ctrl+Shift+Backspace | Delete the line in a Terminal |
+| ⌘-click | Ctrl+click | Open a path in a new Card, the fan in a prompt bar |
+
+The Settings open in your default text editor (the default app for `text/plain` on Linux, else `xdg-open`). A launcher entry starts yap with the Workspace open last, as the Dock does on macOS, and so does `yap --last`.
 
 A Claude Code started in yap learns these from yap's skill (`/yap:yap`, or `yap agent-help`), and shows its state as a dot on its Terminal (Claude Code 2.1.295 or later).
 
@@ -84,13 +121,14 @@ yap's shell integration (zsh, bash 4+, fish) tells it when a shell waits at its 
 
 ## Development
 
-Requires Node 24 (see `.nvmrc`) for the Tauri CLI, and Rust (`rust-toolchain.toml` pins the version; rustup installs it automatically).
+Requires Node 24 (see `.nvmrc`) for the Tauri CLI, and Rust (`rust-toolchain.toml` pins the version; rustup installs it automatically). On Linux, install Tauri's [system dependencies](https://tauri.app/start/prerequisites/#linux) first (`libwebkit2gtk-4.1-dev` and `librsvg2-dev` on Ubuntu), and zsh, bash, fish and git, which the tests run.
 
 ```sh
 npm install
 npm run dev     # run the app, reloading on change
 npm test        # cargo test --workspace --locked
 npm run build   # builds target/release/bundle/macos/yap.app
+npm run build -- --no-bundle   # Linux: target/release/yap
 npm run link    # puts the dev build on PATH as ~/.local/bin/yap
 ```
 
@@ -103,9 +141,9 @@ ui/                          the page: Cards in a Layout, terminals drawn by xte
 crates/yap-core              Sessions, Workspaces, the shell integration and the CLI's endpoint, free of any UI dependency
 crates/yap-core/shell        the shell integration scripts for zsh, bash and fish
 crates/yap                   the Tauri app and the `yap` CLI, one binary
-plugin/                      the Claude Code plugin with the yap skill, bundled with the app
+plugin/                      the Claude Code plugin with the yap skill, bundled with the app (carried in the binary on Linux)
 install.sh                   installs a release
-packaging/                   packages a build as a release asset, and tests install.sh
+packaging/                   packages a build as a release asset (with the Linux launcher entry and icons), and tests install.sh
 scripts/vendor-xterm.sh      copies xterm.js into ui/vendor
 assets/                      the icon and the script that makes its sizes
 ```

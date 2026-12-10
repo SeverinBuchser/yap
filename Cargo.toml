@@ -43,6 +43,11 @@ sha2 = "0.10"
 tempfile = "3"
 # Blocking HTTP for self-update: no async runtime in the core.
 ureq = "3"
+# Where the OS keeps your config, state and data: XDG's folders on Linux, as in wat.
+dirs = "6"
+# The user database's entry for the login shell (`getpwuid`), through a safe wrapper; the version
+# portable-pty already uses.
+nix = { version = "0.28", default-features = false, features = ["user"] }
 # A fake GitHub for self-update's tests.
 mockito = "1.7"
 

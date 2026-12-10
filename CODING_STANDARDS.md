@@ -77,7 +77,7 @@ Read [`GLOSSARY.md`](GLOSSARY.md) and the ADRs in [`docs/adr/`](docs/adr/) first
 
 ## Enforced by tooling
 
-CI (`.github/workflows/ci.yml`) runs these on macOS, and any warning fails the build:
+CI (`.github/workflows/ci.yml`) runs these on macOS (`macos-15`) and on Linux (`ubuntu-24.04`, with WebKitGTK's headers, zsh, bash, fish and git), and any warning fails the build:
 
 - `cargo fmt --all --check`, with `rustfmt.toml` (`max_width = 120`).
 - `cargo clippy --workspace --all-targets --locked -- -D warnings`, with the lints in `[workspace.lints]` in `Cargo.toml`.

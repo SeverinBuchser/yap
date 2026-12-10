@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=yap
+Comment=A terminal for running Claude Code
+Exec=yap --last
+Icon=yap
+Terminal=false
+Categories=Development;TerminalEmulator;
+StartupWMClass=yap

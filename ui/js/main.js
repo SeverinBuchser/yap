@@ -18,6 +18,7 @@ import { listenRemote, seenSession, notify, zoom, editSettings, savedLayout, sav
 import { W, fontStack, inGit, badgeText, historyPlaces, onWorkspace, refreshWorkspace } from "./workspace.js";
 import { HISTORY, search } from "./icons.js";
 import { showUpdate, confirmRestart } from "./update.js";
+import { chord, keys, newCardClick } from "./keys.js";
 
 const terminals = () => leaves(L.root).filter((l) => l.card.kind === "terminal").map((l) => l.card);
 
@@ -151,7 +152,7 @@ const terminalHooks = {
   hover: (file, event) => { if (!hasViewer()) peekSoon(file, event); },
   leave: () => peekLeave(),
   click: (file, event) => {
-    if (event.metaKey) { hidePeek(); openFile(file, { newCard: true }); }
+    if (newCardClick(event)) { hidePeek(); openFile(file, { newCard: true }); }
     else if (event.detail >= 2) { hidePeek(); openFile(file); }
     else if (hasViewer()) openFile(file);
     else showPeek(file, { x: event.clientX, y: event.clientY }, true);
@@ -248,6 +249,7 @@ function openSearch() {
   openPalette(openPicked);
 }
 document.querySelector("#titlebar .barsearch").innerHTML = search(15);
+document.querySelector("#titlebar .barsearch").title = `Search files, the History, a Terminal (${keys("⌘P")})`;
 document.querySelector("#titlebar .barsearch").addEventListener("click", openSearch);
 
 // ---------- what the CLI asks for ----------
@@ -305,31 +307,31 @@ if (inUse.kind === "search" || inUse.kind === "find") inUse.focus();
 /** The Card the cursor is in, else the one used last. */
 const cardInUse = () => (leaves(L.root).find((l) => l.card.el.contains(document.activeElement)) ?? focused()).card;
 
-// Keys the window takes before a Terminal sees them: ⌘ shortcuts, which a terminal on macOS never
-// gets, and, outside the Terminals, the keys of the Card used last.
+// Keys the window takes before a Terminal sees them: ⌘ shortcuts (Ctrl+Shift on Linux, see keys.js),
+// which a Terminal never gets, and, outside the Terminals, the keys of the Card used last.
 addEventListener("keydown", (e) => {
   const inTerminal = e.target.closest?.(".termcard .frame");
   const typing = e.target.closest?.("input, textarea") && !inTerminal;
-  const cmd = e.metaKey && !e.ctrlKey && !e.altKey;
+  const { cmd, shift, key } = chord(e);
   const take = () => { e.preventDefault(); e.stopPropagation(); };
   if (findKey(e)) { take(); return; }
-  if (cmd && e.key.toLowerCase() === "f") {
+  if (cmd && key === "f") {
     take();
-    if (e.shiftKey) { closePalette(); closeFan(true); hidePeek(); showFind(selectedText(cardInUse())); }
+    if (shift) { closePalette(); closeFan(true); hidePeek(); showFind(selectedText(cardInUse())); }
     else if (!paletteOpen()) { hidePeek(); openFind(cardInUse()); }
     return;
   }
-  if (cmd && e.key.toLowerCase() === "p") { take(); openSearch(); return; }
-  if (cmd && ["+", "=", "-", "0"].includes(e.key)) {
+  if (cmd && key === "p") { take(); openSearch(); return; }
+  if (cmd && ["+", "=", "-", "0"].includes(key)) {
     take();
-    zoom(e.key === "0" ? 0 : e.key === "-" ? -1 : 1).then(refreshWorkspace).catch((err) => console.error("yap:", err));
+    zoom(key === "0" ? 0 : key === "-" ? -1 : 1).then(refreshWorkspace).catch((err) => console.error("yap:", err));
     return;
   }
-  if (cmd && e.key === ",") { take(); editSettings().catch((err) => toast(String(err))); return; }
-  if (cmd && e.key.toLowerCase() === "d") {
+  if (cmd && key === ",") { take(); editSettings().catch((err) => toast(String(err))); return; }
+  if (cmd && key === "d") {
     take();
     const n = focused();
-    if (n) { closePalette(); closeFan(true); addSearch(n.card, e.shiftKey ? "bottom" : "right"); }
+    if (n) { closePalette(); closeFan(true); addSearch(n.card, shift ? "bottom" : "right"); }
     return;
   }
   if (e.key === "Escape" && fanOpen()) { take(); closeFan(); return; }

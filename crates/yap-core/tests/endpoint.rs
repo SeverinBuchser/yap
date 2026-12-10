@@ -404,7 +404,9 @@ fn an_update_that_names_no_version_is_refused() {
 
 #[test]
 fn telling_an_app_that_is_not_running_fails_quietly_for_the_caller_to_ignore() {
-    let port = Server::bind(0).unwrap().port();
+    // A port nothing listens on: a plain listener closes at once, where tiny_http's accept thread
+    // keeps a dropped server's socket open on Linux until it has accepted one more connection.
+    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
 
     let told = client::notify_updated(port, "0.4.0");
 

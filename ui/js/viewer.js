@@ -6,6 +6,7 @@ import { readFile, resolveFile, watchFile } from "./backend.js";
 import { kindOf, icon, modesFor, defaultMode, visualView, codeView, diffView, changeStats, linkTarget, imageUrl } from "./render.js";
 import { addCard, closeCard, focusedViewer, nodeOfCard, touch, refresh } from "./layout.js";
 import { viewSwitch } from "./icons.js";
+import { newCardClick } from "./keys.js";
 import { W, badgeText, badgeEls } from "./workspace.js";
 import { highlightRanges, scrollTo, textOf } from "./find.js";
 import { promptBar, offerReference, waitBadge, endWaits } from "./promptbar.js";
@@ -236,7 +237,7 @@ export class Viewer {
       const id = target.anchor.toLowerCase();
       [...this.body.querySelectorAll("h1, h2, h3, h4, h5, h6")].find((x) => x.textContent.toLowerCase().replace(/[^\w]+/g, "-").replace(/^-|-$/g, "") === id)?.scrollIntoView();
     } else if (target.path) {
-      const into = e.metaKey ? null : nodeOfCard(this), newCard = e.metaKey;
+      const newCard = newCardClick(e), into = newCard ? null : nodeOfCard(this);
       resolveFile(this.file.root, target.path).then((file) => openFile(file, { into, newCard }), (err) => toast(String(err)));
     } else toast("Links to the web don't open from yap yet");
   }

@@ -6,8 +6,7 @@
 # Installs the latest stable release, or the tag in `YAP_VERSION` (pre-releases included), after
 # checking the asset against the release's `SHA256SUMS`. Re-running it replaces the install in place.
 #
-#   Linux:  (refused until there are Linux releases, #18)
-#           ~/.local/bin/yap, and under the data home (`$XDG_DATA_HOME`, else ~/.local/share) the
+#   Linux:  ~/.local/bin/yap, and under the data home (`$XDG_DATA_HOME`, else ~/.local/share) the
 #           launcher entry applications/yap.desktop and the icon in icons/hicolor/
 #   macOS:  ~/Applications/yap.app, and a ~/.local/bin/yap symlink to the binary inside it
 #
@@ -22,8 +21,6 @@ releases_page=https://github.com/SeverinBuchser/yap/releases
 # How often curl retries a download that fails for a transient reason (a timeout, a 5xx), since
 # GitHub's release CDN sometimes drops a connection. A 404 isn't retried.
 download_retries=3
-# Whether releases hold Linux assets yet (#18). Until they do, Linux is refused with a clear message.
-linux_released=false
 
 say() { echo "yap: $*"; }
 
@@ -126,15 +123,11 @@ main() {
 
 # Prints the target triple and archive extension of this machine's release asset, or dies when
 # there's no release for it. Keep this table in step with the matrix in .github/workflows/release.yml
-# (and with self-update's, once it exists: #17).
+# and with `Target::current` in yap-core's self-update.
 release_target() {
     local os arch
     os=$(uname -s)
     arch=$(uname -m)
-    # The Linux code below stays, for when #18 builds yap there.
-    if [[ $os == Linux && $linux_released == false ]]; then
-        die "there's no yap release for Linux yet; see $releases_page for the platforms there are"
-    fi
     case "$os/$arch" in
     Linux/x86_64) echo x86_64-unknown-linux-gnu tar.gz ;;
     Linux/aarch64 | Linux/arm64) echo aarch64-unknown-linux-gnu tar.gz ;;
@@ -173,7 +166,11 @@ leftovers() {
         say "an older $legacy is still installed; remove it so only one yap app runs"
     fi
     if command -v pgrep >/dev/null && pgrep -x yap >/dev/null 2>&1; then
-        say "a yap app is running; choose Quit yap in its menu (⌘Q), and the next yap command starts the new one"
+        if [[ $(uname -s) == Darwin ]]; then
+            say "a yap app is running; choose Quit yap in its menu (⌘Q), and the next yap command starts the new one"
+        else
+            say "a yap app is running; close its window, and the next yap command starts the new one"
+        fi
     fi
 }
 

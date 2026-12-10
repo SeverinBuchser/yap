@@ -55,12 +55,13 @@ impl Window {
 
 /// Starts the app with the folder or Workspace file `path` and blocks until it quits. Without one, the
 /// Workspace is the folder yap was started from, or the one open last when Finder or the Dock started
-/// it (in `/`). Everything comes back as it was saved (#11).
-pub(crate) fn run(path: Option<PathBuf>) {
+/// it (in `/`), or `last`: a desktop launcher asked for it, wherever it runs. Everything comes back as
+/// it was saved (#11).
+pub(crate) fn run(path: Option<PathBuf>, last: bool) {
     let env = |key: &str| std::env::var(key).ok();
     let store =
         Store::new(data_folder(cfg!(debug_assertions), env).unwrap_or_else(|| std::env::temp_dir().join("yap")));
-    let open = match open_workspace(path, &store) {
+    let open = match open_workspace(path, last, &store) {
         Ok(open) => open,
         Err(e) => {
             eprintln!("yap: {e}");
@@ -89,8 +90,15 @@ pub(crate) fn run(path: Option<PathBuf>) {
                 });
                 let remote = Arc::new(Remote::new(app.handle().clone(), Arc::clone(&open), sessions));
                 app.manage(Arc::clone(&remote));
-                let (menu, update_item) = menu::build(app.handle())?;
-                app.set_menu(menu)?;
+                // Linux has no menu bar: yap's bar sits below the system's title bar, and the update
+                // is offered in the window's notice.
+                let update_item = if cfg!(target_os = "macos") {
+                    let (menu, update_item) = menu::build(app.handle())?;
+                    app.set_menu(menu)?;
+                    update_item
+                } else {
+                    None
+                };
                 app.manage(Arc::new(SelfUpdate::new(update_item)));
                 restore_frame(app.handle(), frame);
                 apply_zoom(app.handle());
@@ -173,13 +181,13 @@ pub(crate) fn run(path: Option<PathBuf>) {
 
 /// The Workspace of `path`, or of the folder yap started in, or the one open last, or of your home
 /// folder.
-fn open_workspace(path: Option<PathBuf>, store: &Store) -> Result<Arc<OpenWorkspace>, String> {
+fn open_workspace(path: Option<PathBuf>, last: bool, store: &Store) -> Result<Arc<OpenWorkspace>, String> {
     let settings = settings_file(cfg!(debug_assertions), |key| std::env::var(key).ok());
     if let Some(folder) = settings.as_deref().and_then(Path::parent) {
         // Best effort: edits to your settings file can only be followed in a folder that's there.
         let _ = std::fs::create_dir_all(folder);
     }
-    let started_in = std::env::current_dir().ok().filter(|dir| dir.parent().is_some());
+    let started_in = std::env::current_dir().ok().filter(|dir| dir.parent().is_some() && !last);
     let home = std::env::var_os("HOME").map(PathBuf::from);
     if path.is_none() && started_in.is_none() {
         // One that no longer opens gives way to your home folder.
@@ -308,17 +316,44 @@ fn integration() -> Option<ShellIntegration> {
     ShellIntegration::install(&dir).inspect_err(|e| eprintln!("yap: {e}")).ok()
 }
 
+/// The files of yap's Claude Code plugin, as the repository has them, for the build to carry: a Linux
+/// release is one binary, with no bundle to put them in.
+const PLUGIN_FILES: [(&str, &str); 2] = [
+    (".claude-plugin/plugin.json", include_str!("../../../plugin/.claude-plugin/plugin.json")),
+    ("skills/yap/SKILL.md", include_str!("../../../plugin/skills/yap/SKILL.md")),
+];
+
 /// The folder of yap's Claude Code plugin (ADR 0006): the repository's copy in a dev build, so
-/// changes to the skill show at once, else the one bundled with the app.
+/// changes to the skill show at once, else the one bundled with the app on macOS, and on Linux the
+/// one the binary carries, written to yap's own temp folder.
 fn plugin(app: &AppHandle) -> Option<PathBuf> {
     let dir = if cfg!(debug_assertions) {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin")
-    } else {
+    } else if cfg!(target_os = "macos") {
         app.path().resource_dir().ok()?.join("plugin")
+    } else {
+        let dir = std::env::temp_dir().join(format!("yap-{}", yap_core::VERSION)).join("plugin");
+        // Best effort: without it, Claude in yap only lacks the yap skill.
+        write_plugin(&dir)
+            .inspect_err(|e| eprintln!("yap: can't write yap's plugin to {}: {e}", dir.display()))
+            .ok()?;
+        dir
     };
     // Best effort: without it, Claude in yap only lacks the yap skill.
     let dir = dir.canonicalize().inspect_err(|e| eprintln!("yap: can't find yap's plugin: {e}")).ok()?;
     Some(dir)
+}
+
+/// Writes the plugin the binary carries into `dir`, over what an earlier start left.
+fn write_plugin(dir: &Path) -> std::io::Result<()> {
+    for (path, contents) in PLUGIN_FILES {
+        let file = dir.join(path);
+        if let Some(folder) = file.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        std::fs::write(file, contents)?;
+    }
+    Ok(())
 }
 
 /// The Layout the Workspace had when it was last open, or `null` when nothing's saved.
@@ -347,15 +382,23 @@ async fn edit_settings() -> Result<(), String> {
     let file = settings_file(cfg!(debug_assertions), |key| std::env::var(key).ok()).ok_or("HOME isn't set")?;
     let error = |e: std::io::Error| format!("can't open {}: {e}", file.display());
     create_settings(&file).map_err(error)?;
-    let mut editor = if cfg!(target_os = "macos") {
-        let mut open = std::process::Command::new("/usr/bin/open");
-        open.arg("-t");
-        open
-    } else {
-        std::process::Command::new("xdg-open")
-    };
-    let status = editor.arg(&file).status().map_err(error)?;
-    if status.success() { Ok(()) } else { Err(format!("no text editor opened {}", file.display())) }
+    let default_app = default_text_app();
+    for words in yap_core::text_editor_commands(&file, default_app.as_deref()) {
+        let [program, args @ ..] = words.as_slice() else { continue };
+        if std::process::Command::new(program).args(args).status().is_ok_and(|status| status.success()) {
+            return Ok(());
+        }
+    }
+    Err(format!("no text editor opened {}", file.display()))
+}
+
+/// The desktop entry of the default app for `text/plain`, which Linux asks `xdg-mime`; macOS has no use for it.
+fn default_text_app() -> Option<String> {
+    if cfg!(target_os = "macos") {
+        return None;
+    }
+    let out = std::process::Command::new("xdg-mime").args(["query", "default", "text/plain"]).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
 /// The Workspace, as the page sees it.

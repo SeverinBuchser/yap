@@ -9,8 +9,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use common::Folder;
-use common::releases::{FakeRelease, FakeReleases, write_executable, zip};
-use yap_core::update::{Asset, Release, Releases, Target, UpdateError, Updater, Version, release_offered};
+use common::releases::{FakeRelease, FakeReleases, tar_gz, write_executable, zip};
+use yap_core::update::{Archive, Asset, Release, Releases, Target, UpdateError, Updater, Version, release_offered};
 
 fn release(tag: &str) -> Release {
     Release { tag: tag.into(), version: tag.parse().unwrap(), assets: Vec::new() }
@@ -107,12 +107,53 @@ fn a_refused_release_lookup_is_an_error_naming_the_status() {
 
 const TAG: &str = "v9.0.0";
 const MACOS: &str = "aarch64-apple-darwin";
+const LINUX: &str = "x86_64-unknown-linux-gnu";
 
-/// The release `TAG` as the fake GitHub lists it, and the updater of the install `exe` from there.
+fn macos() -> Target {
+    Target::new(MACOS, Archive::Zip)
+}
+
+fn linux() -> Target {
+    Target::new(LINUX, Archive::TarGz)
+}
+
+/// The release `TAG` as the fake GitHub lists it, and the updater of the install `exe` from there,
+/// as a Mac.
 fn release_and_updater(github: &FakeReleases, exe: &Path) -> (Release, Updater) {
+    let (release, updater, _data) = release_and_linux_updater(github, macos(), exe);
+    (release, updater)
+}
+
+/// The same, as `target`, with a throwaway data home so no test writes to the user's own.
+fn release_and_linux_updater(github: &FakeReleases, target: Target, exe: &Path) -> (Release, Updater, Folder) {
     let releases = Releases::new(&github.api());
     let release = releases.list().unwrap().into_iter().find(|r| r.tag == TAG).expect("the fake release is listed");
-    (release, Updater::new(releases, exe.to_owned()).target(Target::new(MACOS)))
+    let data = Folder::new();
+    let updater = Updater::new(releases, exe.to_owned()).target(target).data_home(data.path().to_owned());
+    (release, updater, data)
+}
+
+/// A Linux release asset, as `packaging/package.sh linux` makes it: `<stem>/yap`, its launcher entry
+/// and an icon in a `.tar.gz`, the binary holding `binary`.
+fn linux_asset(binary: &str) -> (String, Vec<u8>) {
+    let stem = format!("yap-{TAG}-{LINUX}");
+    let archive = tar_gz(
+        &stem,
+        &[
+            ("yap", binary),
+            ("yap.desktop", "[Desktop Entry]\nName=yap\n"),
+            ("icons/hicolor/48x48/apps/yap.png", "new icon"),
+        ],
+    );
+    (format!("{stem}.tar.gz"), archive)
+}
+
+/// An installed Linux binary holding `contents`, in a folder of its own.
+fn linux_install(contents: &str) -> (Folder, PathBuf) {
+    let dir = Folder::new();
+    let exe = dir.path().join("yap");
+    write_executable(&exe, contents);
+    (dir, exe)
 }
 
 /// A release asset, as `packaging/package.sh macos` makes it: `yap.app` in a `.zip`, its binary and
@@ -175,7 +216,7 @@ fn a_release_without_this_platforms_asset_is_refused() {
     let apps = Folder::new();
     let exe = write_bundle(&apps.path().join("yap.app"), "old binary");
     let (release, updater) = release_and_updater(&github, &exe);
-    let updater = updater.target(Target::new("x86_64-apple-darwin"));
+    let updater = updater.target(Target::new("x86_64-apple-darwin", Archive::Zip));
 
     let error = updater.install(&release).unwrap_err();
 
@@ -259,4 +300,94 @@ fn an_install_is_offered_the_newer_release_github_lists() {
 
     assert_eq!(offered.map(|r| r.tag).as_deref(), Some("v0.3.0"));
     assert!(github.looked_up());
+}
+
+#[test]
+fn installing_a_release_replaces_a_linux_binary_in_place() {
+    let (name, archive) = linux_asset("new binary");
+    let github = FakeReleases::new(vec![FakeRelease::new(TAG).asset(&name, archive)]);
+    let (dir, exe) = linux_install("old binary");
+    let (release, updater, _data) = release_and_linux_updater(&github, linux(), &exe);
+
+    updater.install(&release).unwrap();
+
+    assert_eq!(fs::read_to_string(&exe).unwrap(), "new binary");
+    assert_eq!(fs::metadata(&exe).unwrap().permissions().mode() & 0o777, 0o755, "the new binary isn't executable");
+    assert_eq!(names(dir.path()), ["yap"], "the update left files beside the install");
+}
+
+#[test]
+fn a_linux_binary_in_a_folder_that_cannot_be_written_is_refused_with_a_pointer_to_the_install_script() {
+    let (name, archive) = linux_asset("new binary");
+    let github = FakeReleases::new(vec![FakeRelease::new(TAG).asset(&name, archive)]);
+    let (dir, exe) = linux_install("old binary");
+    let (release, updater, _data) = release_and_linux_updater(&github, linux(), &exe);
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+
+    let error = updater.install(&release).unwrap_err();
+
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(error, UpdateError::NotWritable { .. }), "{error:?}");
+    assert!(error.to_string().contains("install.sh"), "{error}");
+    assert_eq!(fs::read_to_string(&exe).unwrap(), "old binary");
+}
+
+#[test]
+fn a_linux_hash_mismatch_leaves_the_install_untouched() {
+    let (name, archive) = linux_asset("tampered binary");
+    let github = FakeReleases::new(vec![FakeRelease::new(TAG).asset(&name, archive).wrong_hash_for(&name)]);
+    let (dir, exe) = linux_install("old binary");
+    let (release, updater, _data) = release_and_linux_updater(&github, linux(), &exe);
+
+    let error = updater.install(&release).unwrap_err();
+
+    assert!(matches!(error, UpdateError::HashMismatch { .. }), "{error:?}");
+    assert_eq!(fs::read_to_string(&exe).unwrap(), "old binary");
+    assert_eq!(names(dir.path()), ["yap"], "the update left files beside the install");
+}
+
+#[test]
+fn installing_a_linux_release_also_installs_its_launcher_entry_and_icons() {
+    let (name, archive) = linux_asset("new binary");
+    let github = FakeReleases::new(vec![FakeRelease::new(TAG).asset(&name, archive)]);
+    let (_dir, exe) = linux_install("old binary");
+    let (release, updater, data) = release_and_linux_updater(&github, linux(), &exe);
+
+    updater.install(&release).unwrap();
+
+    let entry = fs::read_to_string(data.path().join("applications/yap.desktop")).unwrap();
+    assert_eq!(entry, "[Desktop Entry]\nName=yap\n");
+    let icon = fs::read_to_string(data.path().join("icons/hicolor/48x48/apps/yap.png")).unwrap();
+    assert_eq!(icon, "new icon");
+}
+
+#[test]
+fn installing_a_linux_release_replaces_an_out_of_date_launcher_entry_and_icon() {
+    let (name, archive) = linux_asset("new binary");
+    let github = FakeReleases::new(vec![FakeRelease::new(TAG).asset(&name, archive)]);
+    let (_dir, exe) = linux_install("old binary");
+    let (release, updater, data) = release_and_linux_updater(&github, linux(), &exe);
+    fs::create_dir_all(data.path().join("applications")).unwrap();
+    fs::write(data.path().join("applications/yap.desktop"), "old entry").unwrap();
+    fs::create_dir_all(data.path().join("icons/hicolor/48x48/apps")).unwrap();
+    fs::write(data.path().join("icons/hicolor/48x48/apps/yap.png"), "old icon").unwrap();
+
+    updater.install(&release).unwrap();
+
+    let entry = fs::read_to_string(data.path().join("applications/yap.desktop")).unwrap();
+    assert_eq!(entry, "[Desktop Entry]\nName=yap\n");
+    assert_eq!(fs::read_to_string(data.path().join("icons/hicolor/48x48/apps/yap.png")).unwrap(), "new icon");
+}
+
+#[test]
+fn a_release_without_a_linux_asset_is_refused_for_a_linux_install() {
+    let (name, archive) = asset("new binary");
+    let github = FakeReleases::new(vec![FakeRelease::new(TAG).asset(&name, archive)]);
+    let (_dir, exe) = linux_install("old binary");
+    let (release, updater, _data) = release_and_linux_updater(&github, linux(), &exe);
+
+    let error = updater.install(&release).unwrap_err();
+
+    assert!(matches!(error, UpdateError::NoAsset { .. }), "{error:?}");
+    assert_eq!(fs::read_to_string(&exe).unwrap(), "old binary");
 }

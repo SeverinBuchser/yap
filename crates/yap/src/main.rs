@@ -1,5 +1,6 @@
 //! yap: a terminal for running Claude Code, with plugins. One binary, two roles (ADR 0005): with no
-//! arguments it is the app, as Finder and the Dock start it; with arguments it is the CLI Agents
+//! arguments it is the app, as Finder and the Dock start it (a desktop launcher on Linux passes
+//! `--last`); with arguments it is the CLI Agents
 //! drive the app with. This crate is a thin Tauri shell around `yap-core` (ADR 0001).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -15,16 +16,21 @@ mod update;
 
 use std::path::PathBuf;
 
+/// How a desktop launcher starts the app, as the Dock does on macOS: with the Workspace open last,
+/// wherever it runs. `packaging/linux/yap.desktop` passes it.
+const LAST_FLAG: &str = "--last";
+
 /// How the CLI starts the app with a Workspace: `yap --workspace <folder or Workspace file>`.
 const WORKSPACE_FLAG: &str = "--workspace";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
-        [] => app::run(None),
-        [flag, path] if flag == WORKSPACE_FLAG => app::run(Some(PathBuf::from(path))),
+        [] => app::run(None, false),
+        [flag] if flag == LAST_FLAG => app::run(None, true),
+        [flag, path] if flag == WORKSPACE_FLAG => app::run(Some(PathBuf::from(path)), false),
         // Older macOS adds a process serial number when Finder starts an app.
-        [psn] if psn.starts_with("-psn_") => app::run(None),
+        [psn] if psn.starts_with("-psn_") => app::run(None, false),
         _ => std::process::exit(cli::run(&args)),
     }
 }

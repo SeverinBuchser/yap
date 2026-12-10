@@ -11,7 +11,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+dirs.workspace = true
 ignore.workspace = true
+nix.workspace = true
 notify.workspace = true
 portable-pty.workspace = true
 regex.workspace = true

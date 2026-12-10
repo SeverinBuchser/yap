@@ -42,8 +42,15 @@ const FALLBACK_LANG: &str = "en_US.UTF-8";
 /// The variable Claude Code reads extra plugin folders from, separated by `:` (ADR 0006).
 const PLUGIN_DIRS: &str = "CLAUDE_CODE_PLUGIN_DIRS";
 
-/// The shell a Session runs when `SHELL` isn't set: the macOS default.
-const FALLBACK_SHELL: &str = "/bin/zsh";
+/// The shell a Session runs when neither `SHELL` nor the user database names one: every system has it.
+const FALLBACK_SHELL: &str = "/bin/sh";
+
+/// The login shell the user database records for the user running yap: what `getpwuid` says on both
+/// platforms. `None` when there's no entry, or it names no shell.
+fn user_database_shell() -> Option<String> {
+    let user = nix::unistd::User::from_uid(nix::unistd::Uid::current()).ok().flatten()?;
+    user.shell.into_os_string().into_string().ok().filter(|shell| !shell.is_empty())
+}
 
 /// A Session's grid, in rows and columns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,18 +83,36 @@ impl Program {
         Self { program: program.into(), args: Vec::new(), cwd: None, env: Vec::new(), integration: None }
     }
 
-    /// The user's login shell (`SHELL`, else zsh), in the folder yap was started from, or in their
+    /// The user's login shell (see [`Program::login_shell_of`]), in the folder yap was started from, or in their
     /// home directory when yap was opened from Finder or the Dock (which start it in `/`). It runs
     /// as a login shell because yap opened from Finder inherits almost no `PATH`, and the login
     /// profile is where `claude` and the user's tools get onto it.
     pub fn login_shell() -> Self {
-        let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| FALLBACK_SHELL.to_owned());
-        let program = Self::new(shell).arg("-l");
+        let program = Self::login_shell_of(std::env::var("SHELL").ok(), user_database_shell());
         let started_in = std::env::current_dir().ok().filter(|dir| dir.parent().is_some());
         match started_in.or_else(|| std::env::var_os("HOME").map(PathBuf::from)) {
             Some(dir) => program.cwd(dir),
             None => program,
         }
+    }
+
+    /// A login shell, `-l`: the `shell` yap's environment names (`SHELL`), else the one the user
+    /// database records for the user (`user_database`, from `getpwuid`: a desktop launcher
+    /// starts yap without `SHELL`), else `/bin/sh`. Empty names count as none.
+    pub fn login_shell_of(shell: Option<String>, user_database: Option<String>) -> Self {
+        let named = |name: Option<String>| name.filter(|s| !s.is_empty());
+        let shell = named(shell).or_else(|| named(user_database)).unwrap_or_else(|| FALLBACK_SHELL.to_owned());
+        Self::new(shell).arg("-l")
+    }
+
+    /// What the Program runs: a program name, or a path.
+    pub fn command(&self) -> &str {
+        &self.program
+    }
+
+    /// The arguments the Program starts with.
+    pub fn args(&self) -> &[String] {
+        &self.args
     }
 
     /// Adds `arg` after the ones before it.
