@@ -243,8 +243,9 @@ function saveSoon() {
 }
 
 let shownTitle = null;
-/** Keeps the title (the bar's, and the window's in the Dock and the window list) on the Terminal
- *  used last, with its Agent's dot, and the prompt bars on the Target; and saves the Layout. */
+/** Keeps the title (the bar's, and the window's in the Dock and the window list) on the Workspace's
+ *  name (a Workspace file's, else the folder's), the dot on the Terminal used last, and the prompt
+ *  bars on the Target; and saves the Layout. */
 L.onChange = () => {
   for (const { card } of leaves(L.root)) card.paintClose?.();
   paintBars();
@@ -254,7 +255,7 @@ L.onChange = () => {
   requestAnimationFrame(markSeen);
   const last = lastUsed("terminal")?.card;
   document.getElementById("windot").replaceChildren(last ? stateDot(last.overview.state, stateTitle(last)) : "");
-  const title = last?.windowTitle() || "yap";
+  const title = W.name || "yap";
   if (title === shownTitle) return;
   shownTitle = title;
   document.getElementById("wintitle").textContent = title;

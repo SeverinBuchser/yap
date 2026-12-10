@@ -85,8 +85,6 @@ export function createTerminal(hooks, headExtras, { dir = null, conversation = n
     title: () => programTitle || `A Terminal running ${title.textContent}`,
     /** The title its Program set, or "". */
     ownTitle: () => programTitle,
-    /** What the window's title shows while this is the Terminal used last. */
-    windowTitle: () => programTitle || title.textContent,
     iconEl: () => iconOf(TERMINAL),
     /** What its tab shows after the name: the Agent's dot, and the Prompts queued. */
     badges: () => [stateDot(card.overview.state, stateTitle(card)), card.overview.queued ? h("button", { class: "badge queued", title: queuedTitle, onclick: cancel }, `${card.overview.queued} queued`) : ""],
