@@ -1,15 +1,17 @@
 // The prompt bar at the foot of a Viewer or of a Plugin's Card that has one, the History's among
-// them (ADR 0016): it shows its Target (the Terminal Prompts
-// go to), sends a Prompt there with the references waiting, or offers other ways to send it (the
-// fan, ⌘⏎). While an Agent waits on its Card (`yap … --wait`), it's a reply bar instead: who waits
-// and why, a text field, and Done.
+// them (ADR 0016): it shows where Prompts go, the Target or a new Terminal right or below its Card,
+// picked in a select (⌘⏎), and sends a Prompt there with the references waiting. While an Agent
+// waits on its Card (`yap … --wait`), it's a reply bar instead: who waits and why, a text field,
+// and Done.
 
 import { h, base, toast } from "./dom.js";
-import { sendPrompt, replyWait, closeWait, referencePaths } from "./backend.js";
+import { sendPrompt, sessionDir, replyWait, closeWait, referencePaths } from "./backend.js";
 import { stateDot, stateTitle } from "./terminal.js";
-import { refresh } from "./layout.js";
+import { refresh, nodeOfCard } from "./layout.js";
 import { W, badgeText } from "./workspace.js";
 import { chord, keys } from "./keys.js";
+import { CHEVRON } from "./icons.js";
+import { picture, fanPreview, fanPreviewEnd } from "./drop.js";
 
 /** What main.js provides: the Target (`target()`), every Terminal (`terminals()`), the Terminal
  *  with a Session id (`terminalById(id)`), `pick(terminal)` to make one the Target,
@@ -24,6 +26,15 @@ export const barHooks = { target: () => null, terminals: () => [], terminalById:
 const references = [];
 /** Every prompt bar, with its Card. */
 const bars = new Set();
+/** The side of its Card a prompt bar's Prompt starts a new Terminal on ("right", "bottom"), when
+ *  that was picked in the select over the Target; null sends to the Target. */
+let fresh = null;
+/** Where ⏎ sends: `{ zone }`, a new Terminal on that side of the bar's Card, when that's picked or
+ *  no Terminal is open; else `{ terminal }`, the Target. */
+function aim() {
+  const terminal = barHooks.target();
+  return fresh || !terminal ? { zone: fresh ?? "right" } : { terminal };
+}
 
 /** The prompt bar of `card` (a Viewer, or a Plugin's Card). */
 export function promptBar(card) {
@@ -35,7 +46,7 @@ export function promptBar(card) {
     if (e.key !== "Enter") return;
     e.preventDefault();
     if (card.waits.length) reply(bar, false);
-    else if (chord(e).cmd) openFan(bar);
+    else if (chord(e).cmd) openSelect(bar, true);
     else send(bar);
   });
   bar.lead = h("span", { class: "lead" });
@@ -63,13 +74,12 @@ async function promptText(bar, to) {
   return [...list.map((r, i) => r.say(paths[i])), typed].filter(Boolean).join(" ");
 }
 
-/** Sends what's in `bar` to the Target, through the core, which decides where it goes (#3, #4), or to
- *  a new Terminal on the right when there's none.
- *  When nothing was sent, the Prompt and its references stay. */
+/** Sends what's in `bar` where ⏎ aims: to the Target, through the core, which decides where it goes
+ *  (#3, #4), or to a new Terminal. When nothing was sent, the Prompt and its references stay. */
 async function send(bar) {
   if (!hasPrompt(bar)) return;
-  const target = barHooks.target();
-  if (!target) { sendToNew(bar, "right"); return; }
+  const { terminal: target, zone } = aim();
+  if (zone) { sendToNew(bar, zone); return; }
   if (target.id == null) { toast("The Terminal is still starting"); return; }
   let sent;
   try {
@@ -94,6 +104,8 @@ async function sendToNew(bar, zone) {
   if (!hasPrompt(bar)) return;
   barHooks.newTerminal(bar.card, zone, await promptText(bar, { fresh: true }));
   toast(`Starting ${W.agent} in a new Terminal`);
+  // The new Terminal is the one used last: it's the Target from now on.
+  fresh = null;
   clear(bar);
 }
 
@@ -190,68 +202,163 @@ function paintBar(bar) {
       h("button", { class: "chip mini done", title: "Done: reply with nothing to add", onclick: () => reply(bar, true) }, "Done"));
     return;
   }
-  const target = barHooks.target();
-  bar.lead.replaceChildren(h("button", { class: "target", title: "The Terminal Prompts go to: click to pick another", onclick: (e) => openTargets(e.currentTarget) },
-    target ? [stateDot(target.overview.state, stateTitle(target)), target.label(), W.name ? h("span", { class: "d" }, ` · ${W.name}`) : ""] : "New Terminal"));
-  bar.input.placeholder = placeholder(target, card, references.length > 0);
-  bar.tail.replaceChildren(
-    h("button", { class: "fanbtn", title: `Other ways to send (${keys("⌘⏎")})`, onclick: () => openFan(bar) }, "▾"),
-    h("span", { class: "kbd" }, "⏎"));
+  const { terminal, zone } = aim();
+  // A new Terminal shows only its picture: the select names it.
+  const where = terminal ? "Where Prompts go" : `Prompts go to a ${NEW[zone].charAt(0).toLowerCase()}${NEW[zone].slice(1)}`;
+  bar.lead.replaceChildren(h("button", { class: "target", title: `${where}: click to pick another (${keys("⌘⏎")})`, onclick: () => openSelect(bar) },
+    terminal ? [stateDot(terminal.overview.state, stateTitle(terminal)), terminal.label(), W.name ? h("span", { class: "d" }, ` · ${W.name}`) : ""] : picture(zone),
+    h("span", { class: "chev", html: CHEVRON })));
+  bar.input.placeholder = placeholder(terminal, card, references.length > 0);
+  bar.tail.replaceChildren(h("span", { class: "kbd" }, "⏎"));
 }
 
-/** What ⏎ does with the Target, in a few words. */
-function action(target) {
+/** What the select calls a new Terminal on each side. */
+const NEW = { right: "New Terminal right", bottom: "New Terminal below" };
+
+/** What ⏎ does with the Target, in a few words: nothing to say for a new Terminal, which the
+ *  Target's pill already names. */
+function hintFor(target) {
   const running = target?.running;
-  if (!target) return { hint: `Start ${W.agent} in a new Terminal` };
-  if (!running) return { send: "Send", hint: "Message the Terminal" };
-  if (running.kind === "agent") return { send: "Send", hint: `Message ${running.name}` };
-  if (running.kind === "prompt") return { send: `Start ${W.agent}`, hint: `Start ${W.agent}` };
-  if (running.kind === "program") return { send: "Queue", hint: `Queue for ${W.agent} once ${running.name} ends` };
-  return { send: "Send", hint: `${running.name} has no shell integration: start ${W.agent} yourself` };
+  if (!target) return "";
+  if (!running) return "Message the Terminal";
+  if (running.kind === "agent") return `Message ${running.name}`;
+  if (running.kind === "prompt") return `Start ${W.agent}`;
+  if (running.kind === "program") return `Queue for ${W.agent} once ${running.name} ends`;
+  return `${running.name} has no shell integration: start ${W.agent} yourself`;
 }
 
 function placeholder(target, card, withRefs) {
-  const { hint } = action(target);
-  if (withRefs) return `What about it?  ⏎ ${hint.charAt(0).toLowerCase()}${hint.slice(1)}`;
+  const hint = hintFor(target);
+  if (withRefs) return hint ? `What about it?  ⏎ ${hint.charAt(0).toLowerCase()}${hint.slice(1)}` : "What about it?";
+  if (!hint) return card.kind === "viewer" ? "Select text to reference it" : "";
   return card.kind === "viewer" ? `${hint}…  (select text to reference it)` : `${hint}…`;
 }
 
-// ---------- the menus: the Target's, and the fan ----------
-let menu = null;
-function closeMenu() { menu?.remove(); menu = null; }
-addEventListener("mousedown", (e) => { if (menu && !e.target.closest?.(".barmenu")) closeMenu(); }, true);
-addEventListener("keydown", (e) => { if (menu && e.key === "Escape") { e.stopPropagation(); closeMenu(); } }, true);
+// ---------- the select over the Target ----------
+/** The select while it's open: `{ el, bar, rows, at }`, `at` being the row marked (-1 for none). */
+let select = null;
+function closeSelect() {
+  if (!select) return;
+  select.el.remove();
+  select.bar.lead.querySelector(".target")?.classList.remove("on");
+  select = null;
+  fanPreviewEnd();
+  aimAt(null);
+}
+addEventListener("mousedown", (e) => { if (select && !e.target.closest?.(".tsel, .composer .target")) closeSelect(); }, true);
+addEventListener("keydown", (e) => {
+  if (!select) return;
+  const { at, rows, bar } = select;
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (step) mark(at < 0 ? (step > 0 ? 0 : rows.length - 1) : at + step);
+  else if (e.key === "Enter" && at >= 0) rows[at].pick();
+  else if (e.key === "Escape") { closeSelect(); bar.input.focus(); }
+  else return;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
 
-/** A menu of `items` (`{ label, onpick, on }`) above `anchor`. */
-function openMenu(anchor, items) {
-  closeMenu();
+/** Marks row `i` (wrapping round), and shows what it's about: where a new Terminal would go, or the
+ *  Terminal's Card. */
+function mark(i) {
+  const { rows, bar } = select;
+  select.at = (i + rows.length) % rows.length;
+  rows.forEach((r, j) => r.el.classList.toggle("sel", j === select.at));
+  const { zone, terminal } = rows[select.at];
+  if (zone) fanPreview(bar.card, zone, { kind: "terminal", label: "Terminal" });
+  else fanPreviewEnd();
+  aimAt(terminal ?? null);
+  // On a Terminal, the select turns to glass but that row, so its Card shows through.
+  select.el.classList.toggle("fading", !!terminal);
+}
+
+/** Outlines `terminal`'s Card (none with null): the one a row of the select is about. A Card on a
+ *  tab that isn't shown takes the place of the one that is, for as long, and its tab lights up:
+ *  the others in that place hide, a Plugin's page with them. */
+function aimAt(terminal) {
+  document.querySelectorAll("#tree .aimed, #tree .unaimed").forEach((el) => el.classList.remove("aimed", "unaimed"));
+  const n = terminal && nodeOfCard(terminal);
+  if (!n) { outline(null); return; }
+  document.querySelectorAll(`#tree :is(.card, .tab)[data-l="${n.id}"]`).forEach((el) => el.classList.add("aimed"));
+  // The tab strip shown for its place, if it's in one: a Stack, or a Split too small for its Cards.
+  const tabs = [...document.querySelectorAll(`#tree .tab[data-l="${n.id}"]`)].find((tab) => tab.getClientRects().length)?.parentElement;
+  tabs?.parentElement.querySelectorAll(`.card:not([data-l="${n.id}"])`).forEach((card) => card.classList.add("unaimed"));
+  outline(document.querySelector(`#tree .card[data-l="${n.id}"]`)?.getBoundingClientRect() ?? null);
+}
+
+/** The outline round the Card a row of the select is about: one, which glides from Card to Card
+ *  as the rows are marked, so you see where the next one is from the last. */
+let aimLine = null;
+/** Puts the outline on `rect` (fading it in where it lands if it wasn't out), or fades it out with null. */
+function outline(rect) {
+  if (!rect) { aimLine?.classList.remove("in"); return; }
+  const fresh = !aimLine?.classList.contains("in");
+  aimLine ??= document.body.appendChild(h("div", { class: "aimline" }));
+  const place = () => Object.assign(aimLine.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+  if (fresh) {
+    // It appears where it lands rather than gliding in from where it last was.
+    aimLine.classList.add("still");
+    place();
+    aimLine.getBoundingClientRect();
+    aimLine.classList.remove("still");
+  } else place();
+  aimLine.classList.add("in");
+}
+
+/** The last two parts of `dir`: enough to tell projects apart. */
+const shortDir = (dir) => dir.split("/").filter(Boolean).slice(-2).join("/");
+/** What a Terminal's row says, on one line: the title its Program set (else its name), then muted
+ *  its folder (`dir`, a span filled in once the core says), its name if the title took its place,
+ *  and its number. */
+function terminalText(t, dir) {
+  const own = t.ownTitle();
+  return h("span", { class: "nm" }, own || t.label(), h("span", { class: "d" }, "  ", dir, ` · ${own ? `${t.label()} · ` : ""}Terminal ${t.id}`));
+}
+
+/** Opens the select over `bar`'s Target, or closes it if it's open: every Terminal, with its
+ *  folder once the core says, then a new one right or below the bar's Card. Picking one is where ⏎
+ *  sends. With `keyboard`, the arrows start from what's picked now. */
+function openSelect(bar, keyboard = false) {
+  const anchor = bar.lead.querySelector(".target");
+  if (!anchor) return;
+  if (select?.bar === bar) { closeSelect(); return; }
+  closeSelect();
+  const aimed = aim();
+  const done = () => { closeSelect(); paintBars(); bar.input.focus(); };
+  const rows = [
+    ...barHooks.terminals().map((t) => {
+      const dir = h("span");
+      // Where its Program is now, not where it started.
+      if (t.id != null) sessionDir(t.id).then((d) => { dir.textContent = d ? shortDir(d) : ""; }).catch(() => {});
+      return {
+        terminal: t, on: t === aimed.terminal,
+        label: [stateDot(t.overview.state, stateTitle(t)), terminalText(t, dir)],
+        pick: () => { fresh = null; barHooks.pick(t); done(); },
+      };
+    }),
+    ...Object.entries(NEW).map(([zone, name]) => ({
+      zone, on: zone === aimed.zone,
+      label: [picture(zone), h("span", { class: "nm" }, name)],
+      pick: () => { fresh = zone; done(); },
+    })),
+  ];
+  const head = (text) => h("div", { class: "hd" }, text);
+  const row = (r, i) => (r.el = h("button", { class: "row" + (r.on ? " on" : ""), tabindex: -1,
+    onclick: r.pick, onmousemove: () => { if (select?.at !== i) mark(i); } },
+  h("span", { class: "ck" }, r.on ? "✓" : ""), ...r.label));
+  const terminals = rows.filter((r) => !r.zone);
+  const el = h("div", { class: "tsel" },
+    terminals.length ? [head("Terminals"), ...terminals.map(row)] : "",
+    head("New Terminal"), ...rows.filter((r) => r.zone).map((r, i) => row(r, terminals.length + i)));
+  el.addEventListener("mouseleave", () => { fanPreviewEnd(); el.classList.remove("fading"); });
+  document.body.append(el);
+  // Above the Target, and inside the window.
   const r = anchor.getBoundingClientRect();
-  menu = h("div", { class: "barmenu", style: `left:${r.left}px; bottom:${innerHeight - r.top + 6}px` },
-    items.map((it) => h("button", { class: "mi" + (it.on ? " on" : ""), onclick: () => { closeMenu(); it.onpick(); } }, it.label)));
-  document.body.append(menu);
-}
-
-/** Lists the Terminals: picking one makes it the Target. */
-function openTargets(anchor) {
-  const target = barHooks.target();
-  const terminals = barHooks.terminals();
-  if (!terminals.length) { toast("No Terminal is open: a Prompt opens one"); return; }
-  openMenu(anchor, terminals.map((t) => ({
-    label: [stateDot(t.overview.state, stateTitle(t)), t.label(), h("span", { class: "d" }, ` Terminal ${t.id}`)],
-    on: t === target,
-    onpick: () => { barHooks.pick(t); paintBars(); },
-  })));
-}
-
-/** The fan: what ⏎ would do with the Target, then the Prompt in a new Terminal right or below. */
-function openFan(bar) {
-  if (!hasPrompt(bar)) { toast("Type a prompt first"); return; }
-  const target = barHooks.target();
-  openMenu(bar.tail, [
-    ...(target ? [{ label: action(target).send, onpick: () => send(bar) }] : []),
-    { label: "New Terminal right", onpick: () => sendToNew(bar, "right") },
-    { label: "New Terminal below", onpick: () => sendToNew(bar, "bottom") },
-  ]);
+  el.style.left = `${Math.max(8, Math.min(r.left, innerWidth - el.offsetWidth - 8))}px`;
+  el.style.bottom = `${innerHeight - r.top + 6}px`;
+  anchor.classList.add("on");
+  select = { el, bar, rows, at: -1 };
+  if (keyboard) mark(Math.max(0, rows.findIndex((x) => x.on)));
 }
 
 // ---------- references to what you select ----------

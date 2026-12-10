@@ -83,6 +83,8 @@ export function createTerminal(hooks, headExtras, { dir = null, conversation = n
     saved: () => ({ kind: "terminal", session: card.id, dir, conversation }),
     label: () => title.textContent,
     title: () => programTitle || `A Terminal running ${title.textContent}`,
+    /** The title its Program set, or "". */
+    ownTitle: () => programTitle,
     /** What the window's title shows while this is the Terminal used last. */
     windowTitle: () => programTitle || title.textContent,
     iconEl: () => iconOf(TERMINAL),

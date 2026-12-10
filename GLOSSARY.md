@@ -155,7 +155,7 @@ Something added to a Prompt or a Reply: lines of a file, text quoted from it, or
 _Avoid_: attachment, context, mention
 
 **Target**:
-The Terminal prompts go to: the one used last, or the one you picked in a prompt bar.
+The Terminal prompts go to: the one used last, or the one you picked in a prompt bar. A prompt bar can send to a new Terminal instead, right or below its Card, picked in the same list; once it starts, it's the Target.
 _Avoid_: active terminal, current terminal
 
 **Reply**:

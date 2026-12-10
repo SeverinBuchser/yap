@@ -50,6 +50,8 @@ export const referencePaths = (files, { session = null, fresh = false } = {}) =>
 /** What runs in Session `id`: `{ kind, name }`, kind being "prompt" (a shell at its prompt),
  *  "shell" (one without integration), "agent" or "program"; or null. */
 export const sessionRunning = (id) => invoke("session_running", { id });
+/** The Working directory of Session `id`'s Program right now, or null. */
+export const sessionDir = (id) => invoke("session_dir", { id });
 
 /** Sends `text` as a Prompt to Session `id`: `{ kind, name }`, kind being "sent", "started",
  *  "typing", "queued" or "no_integration". */

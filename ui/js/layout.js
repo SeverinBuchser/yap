@@ -398,7 +398,7 @@ function nodeEl(n) {
 }
 function fillTabs(tabs, n) {
   const active = activeOf(n);
-  tabs.replaceChildren(...leaves(n).map((l) => h("div", { class: "tab" + (l.id === active ? " on" : ""), title: l.card.title(), onclick: () => touch(l.id),
+  tabs.replaceChildren(...leaves(n).map((l) => h("div", { class: "tab" + (l.id === active ? " on" : ""), "data-l": l.id, title: l.card.title(), onclick: () => touch(l.id),
     // A tab drags its Card, as the Card's top bar does; a click without moving still shows it.
     onmousedown: (e) => { if (e.button === 0 && !e.target.closest("button")) { e.preventDefault(); startDrag(e, { node: l }, l.card.label()); } } },
     l.card.iconEl(), h("span", { class: "nm" }, l.card.label()), l.card.badges?.() ?? "",

@@ -97,27 +97,65 @@ body.resizing-y { cursor: row-resize; user-select: none; }
 
 /* the prompt bar: message Claude without leaving the file */
 .composer { display: flex; align-items: center; gap: 6px; flex: none; flex-wrap: wrap; margin: 8px 10px 10px; padding: 6px 14px; border-radius: 999px; background: color-mix(in srgb, var(--yap-wash) 5.1%, transparent); border: 1px solid color-mix(in srgb, var(--yap-wash) 9%, transparent); }
-.composer > .m { color: var(--yap-accent); font: 15px var(--mono); }
+.composer > .m { color: var(--yap-accent); font: 19px var(--mono); }
 .composer .refs { display: contents; }
 .composer input { flex: 1; min-width: 200px; background: transparent; border: 0; outline: none; color: var(--yap-text); font: 13px var(--ui); padding: 4px 0; }
 .ref { display: inline-flex; align-items: center; gap: 4px; font: 11.5px var(--mono); color: var(--yap-background); background: var(--yap-info); border-radius: 5px; padding: 1px 6px; }
 .ref button { color: var(--yap-background); font-size: 13px; line-height: 1; }
 
 /* the bubble that offers a reference to what you selected, and the toast */
-/* The prompt bar's Target, the fan, and the reply bar while an Agent waits on the Card. */
+/* The prompt bar's Target, and the reply bar while an Agent waits on the Card. */
 .composer .lead { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .composer .tail { display: inline-flex; align-items: center; gap: 6px; }
-.composer .target { display: inline-flex; align-items: center; gap: 5px; font: 11.5px var(--ui); color: var(--yap-text-dim); padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--yap-wash) 3.9%, transparent); white-space: nowrap; }
-.composer .target:hover { color: var(--yap-text); background: color-mix(in srgb, var(--yap-wash) 7.8%, transparent); }
-.composer .target .d, .barmenu .d { color: var(--yap-text-muted); }
-.composer .fanbtn { color: var(--yap-text-dim); padding: 0 4px; border-radius: 4px; }
-.composer .fanbtn:hover { color: var(--yap-text); background: color-mix(in srgb, var(--yap-wash) 7.8%, transparent); }
+.composer .target { display: inline-flex; align-items: center; gap: 6px; height: 24px; font: 12px var(--ui); color: var(--yap-text-dim); padding: 0 8px 0 10px; border-radius: 999px; background: color-mix(in srgb, var(--yap-wash) 3.9%, transparent); border: 1px solid color-mix(in srgb, var(--yap-wash) 7.8%, transparent); white-space: nowrap; }
+.composer .target:hover, .composer .target.on { color: var(--yap-text); border-color: var(--yap-accent); }
+.composer .target .d, .tsel .d, .barmenu .d { color: var(--yap-text-muted); }
+/* A new Terminal's picture, small and drawn as it'll be: the Card, and the new one right or below. */
+.composer .target .pic, .tsel .pic { width: 18px; height: 14px; border-radius: 3px; border-width: 1px; }
+:is(.composer .target, .tsel) .pic .old { inset: 2px; border-radius: 1px; }
+:is(.composer .target, .tsel) .pic .new { opacity: 1; border-radius: 1px; }
+:is(.composer .target, .tsel) .pic.z-right .old { right: 9px; }
+:is(.composer .target, .tsel) .pic.z-right .new { top: 2px; bottom: 2px; right: 2px; width: 6px; }
+:is(.composer .target, .tsel) .pic.z-bottom .old { bottom: 7px; }
+:is(.composer .target, .tsel) .pic.z-bottom .new { left: 2px; right: 2px; bottom: 2px; height: 4px; }
+/* The Target's chevron, as on a row that opens: it turns while the select is open. */
+.composer .target .chev { display: inline-grid; color: var(--yap-text-muted); transform: rotate(-90deg); transition: transform .2s; }
+.composer .target.on .chev { transform: rotate(90deg); }
+.composer .tail .kbd { font-size: 14px; padding: 1px 6px; }
 .composer.replying { border-color: var(--yap-highlight); background: color-mix(in srgb, var(--yap-highlight) 7.1%, transparent); }
 .composer.replying > .m { color: var(--yap-highlight); }
 .composer .who { font: 600 11.5px var(--ui); color: var(--yap-highlight); white-space: nowrap; }
 .composer .who:hover { text-decoration: underline; }
 .composer .ask { font-size: 12px; color: var(--yap-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch; }
 .composer .more { font-size: 11px; color: var(--yap-text-dim); white-space: nowrap; }
+
+/* The Target's select: the Terminals, then the new Terminals a Prompt can start in. Its rows are
+   buttons the arrow keys mark (.sel); a ✓ shows where Prompts go now (.on). */
+.tsel { position: fixed; z-index: 2100; display: flex; flex-direction: column; min-width: 280px; max-width: 480px; max-height: 60vh; overflow: auto; padding: 5px; border-radius: 12px; background: var(--yap-raised); border: 1px solid var(--yap-border); box-shadow: 0 12px 32px color-mix(in srgb, var(--yap-shadow) 66.7%, transparent); outline: none; transition: background .15s, box-shadow .15s, border-color .15s, backdrop-filter .15s; }
+.tsel .hd { padding: 6px 10px 4px; font: 600 10.5px var(--ui); letter-spacing: .04em; text-transform: uppercase; color: var(--yap-text-muted); transition: opacity .2s; }
+.tsel .row + .hd { margin-top: 4px; border-top: 1px solid var(--yap-border); padding-top: 9px; }
+.tsel .row { display: flex; align-items: center; gap: 8px; text-align: left; padding: 6px 10px; border-radius: 7px; font-size: 12.5px; color: var(--yap-text); transition: opacity .2s, background .15s, box-shadow .15s, transform .15s; }
+.tsel .row.sel { background: color-mix(in srgb, var(--yap-wash) 7.1%, transparent); }
+.tsel .row .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tsel .row .ck { width: 14px; color: var(--yap-accent); text-align: center; }
+/* On a Terminal's row the select turns to clear glass, so the Card under it shows through: a light
+   blur that keeps it readable, a bright edge, and the other rows dim. The row marked stays solid,
+   ringed and lifted. */
+.tsel.fading { background: color-mix(in srgb, var(--yap-raised) 18%, transparent); backdrop-filter: blur(1.5px); -webkit-backdrop-filter: blur(1.5px); border-color: color-mix(in srgb, var(--yap-wash) 22%, transparent); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--yap-wash) 18%, transparent); }
+.tsel.fading :is(.row:not(.sel), .hd) { opacity: .35; }
+.tsel.fading .row.sel { background: var(--yap-raised); box-shadow: 0 0 0 1.5px var(--yap-highlight), 0 8px 22px color-mix(in srgb, var(--yap-shadow) 70%, transparent); transform: scale(1.02); }
+/* The Card of the Terminal a row of the select is about, and its tab. On a tab that isn't shown, it
+   takes the place of the one that is: the others there hide (.unaimed), and their holes let go of
+   their Plugin's page, which goes off screen. */
+#tree .card.aimed { visibility: visible !important; }
+/* The outline round it: one, gliding from Card to Card; over the Plugins' pages, under the select. */
+.aimline { position: fixed; z-index: 2000; pointer-events: none; border-radius: var(--r); border: 2px solid var(--yap-highlight); box-shadow: 0 0 0 4px color-mix(in srgb, var(--yap-highlight) 18%, transparent); opacity: 0;
+  transition: left .28s cubic-bezier(.2,.8,.2,1), top .28s cubic-bezier(.2,.8,.2,1), width .28s cubic-bezier(.2,.8,.2,1), height .28s cubic-bezier(.2,.8,.2,1), opacity .15s; }
+.aimline.in { opacity: 1; }
+.aimline.still { transition: none; }
+#tree .card.unaimed { visibility: hidden !important; }
+#tree .card.unaimed .hole { anchor-name: none !important; }
+#tree .tab.aimed:not(.on) { border-color: var(--yap-highlight); color: var(--yap-text); }
 .barmenu { position: fixed; z-index: 2100; display: flex; flex-direction: column; min-width: 180px; padding: 4px; border-radius: 10px; background: var(--yap-raised); border: 1px solid var(--yap-border); box-shadow: 0 12px 32px color-mix(in srgb, var(--yap-shadow) 66.7%, transparent); }
 .barmenu .mi { display: flex; align-items: center; gap: 6px; text-align: left; padding: 6px 10px; border-radius: 6px; font-size: 12.5px; }
 .barmenu .mi:hover { background: color-mix(in srgb, var(--yap-wash) 7.1%, transparent); }

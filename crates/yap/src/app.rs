@@ -107,6 +107,7 @@ pub(crate) fn run(folder: Option<PathBuf>) {
             terminals::write_session,
             terminals::resize_session,
             terminals::session_running,
+            terminals::session_dir,
             terminals::send_prompt,
             terminals::cancel_queue,
             terminals::seen_session,

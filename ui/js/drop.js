@@ -139,12 +139,13 @@ function showOutlines(places, { fan = false } = {}) {
   for (const f of free) { f.classList.add("gone"); setTimeout(() => f.remove(), FADE_MS); }
 }
 
-// ---------- the split button's fan ----------
-/** Outlines where every Card will be if the fan's choice `zone` adds a Search by `card`: beside its
- *  Stack if it's in one, as the fan does. */
-export function fanPreview(card, zone) {
+// ---------- the split button's fan, and the prompt bar's new Terminals ----------
+/** Outlines where every Card will be if a new Card (`fresh`: `{ kind, label }`, a Search unless
+ *  said) goes on side `zone` of `card`: beside its Stack if it's in one, as the fan and the prompt
+ *  bar's select put it. */
+export function fanPreview(card, zone, fresh = { kind: "search", label: "Search" }) {
   const n = nodeOfCard(card);
-  if (n) showOutlines(preview(null, besideTarget(n), zone, { kind: "search", label: "Search" }), { fan: true });
+  if (n) showOutlines(preview(null, besideTarget(n), zone, fresh), { fan: true });
 }
 /** The fan's outlines go. */
 export const fanPreviewEnd = () => showOutlines(null);

@@ -195,6 +195,13 @@ pub(crate) struct RunningInfo {
     name: String,
 }
 
+/// The Working directory of Session `id`'s Program right now, so the prompt bar's select can tell
+/// Terminals apart. `null` when the OS won't say.
+#[tauri::command]
+pub(crate) async fn session_dir(sessions: State<'_, Arc<Sessions>>, id: u32) -> Result<Option<String>, String> {
+    Ok(sessions.get(id)?.working_dir().map(|dir| dir.display().to_string()))
+}
+
 /// What runs in Session `id` right now, so the prompt bar can say what ⏎ does. `null` when the OS
 /// won't say.
 #[tauri::command]
