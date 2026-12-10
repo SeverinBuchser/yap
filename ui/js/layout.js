@@ -196,7 +196,7 @@ function successor(n) {
 }
 
 /** Gives node `n`'s Card Focus, and the keyboard with it: a Terminal gets the cursor. */
-function giveFocus(n) {
+export function giveFocus(n) {
   L.mru = [n.id, ...L.mru.filter((x) => x !== n.id)];
   refresh();
   if (n.card.focus) n.card.focus();
@@ -398,7 +398,9 @@ function nodeEl(n) {
 }
 function fillTabs(tabs, n) {
   const active = activeOf(n);
-  tabs.replaceChildren(...leaves(n).map((l) => h("div", { class: "tab" + (l.id === active ? " on" : ""), "data-l": l.id, title: l.card.title(), onclick: () => touch(l.id),
+  tabs.replaceChildren(...leaves(n).map((l) => h("div", { class: "tab" + (l.id === active ? " on" : ""), "data-l": l.id, title: l.card.title(),
+    // Picking a tab gives its Card the keyboard too, or keys would go on to the Card it hid.
+    onclick: () => giveFocus(l),
     // A tab drags its Card, as the Card's top bar does; a click without moving still shows it.
     onmousedown: (e) => { if (e.button === 0 && !e.target.closest("button")) { e.preventDefault(); startDrag(e, { node: l }, l.card.label()); } } },
     l.card.iconEl(), h("span", { class: "nm" }, l.card.label()), l.card.badges?.() ?? "",

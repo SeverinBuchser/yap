@@ -132,6 +132,17 @@ function step(by) {
   if (next) select(next.hash);
 }
 
+/** Unfolds the file `by` below (1) or above (-1) the one unfolded in the entry chosen. */
+function stepFile(by) {
+  const files = S.sel ? filesOf(S.sel) : null;
+  if (!Array.isArray(files) || !files.length) return;
+  if (S.view === "log") S.view = "commit";
+  const i = files.findIndex((f) => f.path === S.open);
+  S.open = files[Math.max(0, Math.min(files.length - 1, i < 0 ? (by > 0 ? 0 : files.length - 1) : i + by))].path;
+  paint();
+  body.querySelector(".cf.on")?.scrollIntoView({ block: "nearest" });
+}
+
 function setView(view) {
   S.view = view;
   paint();
@@ -271,7 +282,11 @@ function diffView(path, file) {
 addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.("select, input")) return;
   if (e.key === "Escape") yap.close();
+  // ⇧↑ and ⇧↓ go through the chosen entry's files, unfolding each.
+  else if (e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) stepFile(e.key === "ArrowUp" ? -1 : 1);
   else if (e.key === "ArrowUp" || e.key === "ArrowDown") step(e.key === "ArrowUp" ? -1 : 1);
+  // ⏎ in the list alone shows the entry's Changes, as a click does.
+  else if (e.key === "Enter" && S.view === "log" && S.sel) setView("commit");
   else if (e.key === "ArrowLeft" || e.key === "ArrowRight") step(e.key === "ArrowLeft" ? 1 : -1);
   else if (e.key === "Tab") { const keys = VIEWS.map(([k]) => k); setView(keys[(keys.indexOf(S.view) + 1) % keys.length]); }
   else return;

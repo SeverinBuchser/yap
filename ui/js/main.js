@@ -4,9 +4,9 @@
 
 import { notice } from "./dom.js";
 import { createTerminal, stateDot, stateTitle } from "./terminal.js";
-import { L, start, save, render, refresh, focused, nodeOfCard, closeCard, onlySearchLeft, addCard, replaceCard, leaves, lastUsed, touch } from "./layout.js";
+import { L, start, save, render, refresh, focused, nodeOfCard, closeCard, onlySearchLeft, addCard, replaceCard, leaves, lastUsed, touch, giveFocus } from "./layout.js";
 import { Viewer, openFile, hooks } from "./viewer.js";
-import { barHooks, paintBars, addWait, wireReferences } from "./promptbar.js";
+import { barHooks, paintBars, addWait, wireReferences, focusBar } from "./promptbar.js";
 import { Search } from "./search.js";
 import { FindCard } from "./findcard.js";
 import { SettingsCard } from "./settings.js";
@@ -373,6 +373,21 @@ addEventListener("keydown", (e) => {
     return;
   }
   if (cmd && key === "p") { take(); openSearch(); return; }
+  // ⌘1 to ⌘8 give Focus to the Card at that place in the Layout, ⌘9 to the last, as a browser's
+  // tabs do: a Card on a hidden tab is shown.
+  if (cmd && !shift && /^[1-9]$/.test(key)) {
+    take();
+    const all = leaves(L.root), n = key === "9" ? all.at(-1) : all[Number(key) - 1];
+    if (n) { closePalette(); closeFan(true); hidePeek(); giveFocus(n); }
+    return;
+  }
+  // ⌘L puts the cursor in the prompt bar of the Card with Focus, if it has one.
+  if (cmd && !shift && key === "l") {
+    take();
+    const n = focused();
+    if (n) { closePalette(); closeFan(true); hidePeek(); focusBar(n.card); }
+    return;
+  }
   if (cmd && ["+", "=", "-", "0"].includes(key)) {
     take();
     zoom(key === "0" ? 0 : key === "-" ? -1 : 1).then(refreshWorkspace).catch((err) => console.error("yap:", err));

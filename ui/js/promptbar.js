@@ -43,6 +43,14 @@ export function promptBar(card) {
   bar.refs = h("span", { class: "refs" });
   bar.input = h("input");
   bar.input.addEventListener("keydown", (e) => {
+    // Esc leaves the bar: the keys go back to its Card.
+    if (e.key === "Escape" && !select) {
+      e.preventDefault();
+      e.stopPropagation();
+      bar.input.blur();
+      card.focus?.();
+      return;
+    }
     if (e.key !== "Enter") return;
     e.preventDefault();
     if (card.waits.length) reply(bar, false);
@@ -171,9 +179,11 @@ export function addReference(reference) {
   toast(`Added ${reference.chip.split(" ")[0]} to the prompt`);
 }
 
-/** Puts the cursor in `card`'s bar. */
+/** Puts the cursor in `card`'s bar. Returns whether it has one. */
 export function focusBar(card) {
-  [...bars].find((b) => b.card === card)?.input.focus();
+  const bar = [...bars].find((b) => b.card === card && b.el.isConnected);
+  bar?.input.focus();
+  return !!bar;
 }
 
 /** Repaints every prompt bar: its Target, references and mode. */
@@ -255,7 +265,8 @@ addEventListener("keydown", (e) => {
   else if (e.key === "Escape") { closeSelect(); bar.input.focus(); }
   else return;
   e.preventDefault();
-  e.stopPropagation();
+  // Not only further on: main.js's keys also listen on the window, and would close the Card with Esc.
+  e.stopImmediatePropagation();
 }, true);
 
 /** Marks row `i` (wrapping round), and shows what it's about: where a new Terminal would go, or the
@@ -347,7 +358,7 @@ function openSelect(bar, keyboard = false) {
     onclick: r.pick, onmousemove: () => { if (select?.at !== i) mark(i); } },
   h("span", { class: "ck" }, r.on ? "✓" : ""), ...r.label));
   const terminals = rows.filter((r) => !r.zone);
-  const el = h("div", { class: "tsel" },
+  const el = h("div", { class: "tsel", tabindex: -1 },
     terminals.length ? [head("Terminals"), ...terminals.map(row)] : "",
     head("New Terminal"), ...rows.filter((r) => r.zone).map((r, i) => row(r, terminals.length + i)));
   el.addEventListener("mouseleave", () => { fanPreviewEnd(); el.classList.remove("fading"); });
@@ -358,6 +369,9 @@ function openSelect(bar, keyboard = false) {
   el.style.bottom = `${innerHeight - r.top + 6}px`;
   anchor.classList.add("on");
   select = { el, bar, rows, at: -1 };
+  // The select takes the keys, however it was opened: a click doesn't move the focus in WebKit, so
+  // it could have stayed in a Plugin's page, which would take Esc and the arrows for itself.
+  el.focus();
   if (keyboard) mark(Math.max(0, rows.findIndex((x) => x.on)));
 }
 

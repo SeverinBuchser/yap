@@ -177,7 +177,11 @@ export class PluginCard {
     this.post({ type: "find" });
     return false;
   }
-  focus() { this.frame?.focus(); }
+  /** Puts the cursor in the Plugin's page: focusing the frame alone leaves its page without the keys. */
+  focus() {
+    this.frame?.focus();
+    if (this.ready) this.frame?.contentWindow?.postMessage({ yap: true, type: "focus" }, "*");
+  }
   applyTheme() { this.sendTheme(); }
 
   dispose() {
