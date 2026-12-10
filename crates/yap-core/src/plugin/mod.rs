@@ -1,17 +1,23 @@
-//! Plugins (issue #14, ADR 0009): what draws a Card of its own. This holds the Plugins installed in
-//! yap's own folder, the page a Plugin's Card is loaded from, and the Plugins' Cards that are open,
-//! each linked to the command that opened it. yap passes inputs, messages and responses on as JSON
-//! without looking inside.
+//! Plugins (issue #14, ADR 0009): what draws a Card of its own. This holds the Built-in Plugins and
+//! those installed in yap's own folder (ADR 0014), the page a Plugin's Card is loaded from, and the
+//! Plugins' Cards that are open, each linked to the command that opened it and to its Backend, if
+//! its Plugin has one (ADR 0013). yap passes inputs, messages and responses on as JSON without
+//! looking inside.
 
+mod backend;
+mod builtin;
 mod cards;
+mod docker;
 mod page;
 mod store;
 
+pub use builtin::Builtins;
 pub use cards::PluginEvent;
 pub use page::Plugin;
 pub use store::{Installed, Listed};
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use cards::Cards;
@@ -26,7 +32,7 @@ pub const INTERFACE: u32 = 1;
 #[derive(Debug, thiserror::Error)]
 pub enum PluginError {
     /// A Plugin's name is its folder's name in yap's own folder, so it can't hold a path.
-    #[error("{0:?} isn't a Plugin's name: use lower-case letters, digits, - and _")]
+    #[error("{0:?} isn't a Plugin's name: use lower-case letters, digits, - and _, and not only digits")]
     BadName(String),
     /// `plugin.json`, `index.html` or `plugin.js` is missing, or can't be read.
     #[error("can't read {path}: {source}")]
@@ -48,18 +54,94 @@ pub enum PluginError {
     /// No command waits on that Plugin's Card: it closed, or nothing waits for it.
     #[error("no command waits on that Plugin's Card")]
     NotWaiting,
+    /// You said no to installing the Plugin's Backend.
+    #[error("didn't install the Plugin {0}: its Backend wasn't trusted")]
+    Declined(String),
+    /// No Card of that id is open.
+    #[error("no Plugin's Card {0} is open")]
+    NoCard(u64),
+    /// No Card of that Plugin is open in the window.
+    #[error("no Card of the Plugin {0} is open in this window")]
+    NoCardOf(String),
+    /// No Built-in Plugin of that name has a Backend: `yap backend <name>`.
+    #[error("no Built-in Plugin {0} has a Backend")]
+    NoBuiltinBackend(String),
+    /// A Built-in Plugin's Backend can't write to its Card.
+    #[error("the Backend of the Built-in Plugin {name} can't write: {source}")]
+    BackendWrite { name: String, source: std::io::Error },
+    /// A Built-in Plugin has that name: it can't be installed over or removed.
+    #[error("{0} is a Built-in Plugin of yap's: it can't be installed over or uninstalled")]
+    BuiltIn(String),
+}
+
+/// Runs the Backend of the Built-in Plugin `name` on this process's stdin and stdout, until its Card
+/// closes: `yap backend <name>`, which a Built-in Plugin's `plugin.json` names (ADR 0014).
+pub fn run_builtin_backend(name: &str) -> Result<(), PluginError> {
+    let stdin = std::io::BufReader::new(std::io::stdin());
+    match name {
+        "docker" => docker::run(stdin, std::io::stdout().lock())
+            .map_err(|source| PluginError::BackendWrite { name: name.to_owned(), source }),
+        _ => Err(PluginError::NoBuiltinBackend(name.to_owned())),
+    }
+}
+
+/// What a Card's Backend asks of the window the Card is in. The app implements it; until it's set
+/// (`Plugins::set_host`), what a Backend asks goes nowhere.
+pub trait PluginHost: Send + Sync {
+    /// Hands `message` to Card `id`'s Frontend, as its `receive` gets it.
+    fn to_frontend(&self, window: WindowId, id: u64, message: serde_json::Value);
+    /// Card `id` has ended on its Backend's side: it responded or exited with 0. The window closes it.
+    fn end_card(&self, window: WindowId, id: u64);
+    /// Card `id`'s Backend failed, or couldn't start. The Card stays open, showing `why`: how it
+    /// ended, and the end of its stderr.
+    fn backend_failed(&self, window: WindowId, id: u64, why: String);
+}
+
+/// Which Cards `yap plugin send` is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SendTo {
+    /// Every Card of the Plugin of that name, in the window the command acts on.
+    Plugin(String),
+    /// The Card of that id.
+    Card(u64),
+}
+
+impl SendTo {
+    /// What `yap plugin send` names: a Card's id when it's a number, else a Plugin's name.
+    pub fn parse(target: &str) -> Self {
+        target.parse().map_or_else(|_| Self::Plugin(target.to_owned()), Self::Card)
+    }
 }
 
 /// The Plugins installed in a folder of yap's own, and the Cards of Plugins that are open.
 pub struct Plugins {
     folder: PathBuf,
+    builtins: Builtins,
     cards: Cards,
+    /// yap's own binary, which a Backend run as `yap` is (ADR 0014).
+    yap: PathBuf,
 }
 
 impl Plugins {
     /// The Plugins in `folder`, which needn't exist yet: each is a folder of its own name in it.
     pub fn new(folder: impl Into<PathBuf>) -> Self {
-        Self { folder: folder.into(), cards: Cards::default() }
+        let yap = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("yap"));
+        Self { folder: folder.into(), builtins: Builtins::None, cards: Cards::default(), yap }
+    }
+
+    /// The same, running `yap` as yap's own binary for a Backend that names it.
+    pub fn with_yap(self, yap: PathBuf) -> Self {
+        Self { yap, ..self }
+    }
+
+    /// Sets what Cards' Backends ask of the windows. Once: later calls change nothing.
+    pub fn set_host(&self, host: Arc<dyn PluginHost>) {
+        self.cards.set_host(host);
+    }
+
+    /// The same, with the Built-in Plugins of `builtins`, which no installed Plugin can shadow.
+    pub fn with_builtins(self, builtins: Builtins) -> Self {
+        Self { builtins, ..self }
     }
 
     /// The Plugins in the `plugins` folder of yap's data folder `data` (see `data_folder`).
@@ -67,10 +149,46 @@ impl Plugins {
         Self::new(data.join("plugins"))
     }
 
-    /// Opens a Card in `window`, named by an id the page and the endpoint both use. With `wait`, a
-    /// command waits on it, and hears what its Plugin sends, then how the Card ended, on the receiver.
-    pub fn open_card(&self, window: WindowId, wait: bool) -> (u64, Option<Receiver<PluginEvent>>) {
-        self.cards.open(window, wait)
+    /// Opens a Card of `plugin` in `window`, named by an id the page and the endpoint both use, to be
+    /// opened with `input`. With `wait`, a command waits on it, and hears what its Plugin sends, then
+    /// how the Card ended, on the receiver. Its Backend, if it has one, starts once its Frontend has
+    /// loaded (`card_ready`), reading `input` first.
+    pub fn open_card(
+        &self,
+        window: WindowId,
+        wait: bool,
+        plugin: &Plugin,
+        input: serde_json::Value,
+    ) -> (u64, Option<Receiver<PluginEvent>>) {
+        self.cards.open(window, wait, plugin, input)
+    }
+
+    /// Card `id`'s Frontend has loaded: its Backend starts. What reached it before waits until then.
+    pub fn card_ready(&self, id: u64) {
+        self.cards.ready(id, &self.yap);
+    }
+
+    /// The command line sent Card `id` `message` (`yap plugin open --messages`, `yap plugin send`):
+    /// it goes to the Card's Backend, or without one is given back, for the Card's Frontend.
+    pub fn command_message(
+        &self,
+        id: u64,
+        message: serde_json::Value,
+    ) -> Result<Option<serde_json::Value>, PluginError> {
+        self.cards.command_sent(id, message)
+    }
+
+    /// The Cards `yap plugin send` reaches: every Card of a Plugin in `window`, or one Card, in
+    /// whichever window it is.
+    pub fn cards_for(&self, window: WindowId, to: &SendTo) -> Result<Vec<u64>, PluginError> {
+        let ids = match to {
+            SendTo::Card(id) => self.window_of(*id).map(|_| vec![*id]).ok_or(PluginError::NoCard(*id))?,
+            SendTo::Plugin(name) => self.cards.of_plugin(window, name),
+        };
+        match (ids.is_empty(), to) {
+            (true, SendTo::Plugin(name)) => Err(PluginError::NoCardOf(name.clone())),
+            _ => Ok(ids),
+        }
     }
 
     /// The window Card `id` is in, while it's open.
@@ -78,25 +196,35 @@ impl Plugins {
         self.cards.window_of(id)
     }
 
-    /// Window `window` is gone, and its Cards with it. Their commands hear that you closed them, or,
-    /// with `quitting`, that yap is quitting: their wait stops with no ending, so they can tell.
+    /// Window `window` is gone, and its Cards with it. Their Backends stop, and their commands hear
+    /// that you closed them, or, with `quitting`, that yap is quitting: their wait stops with no
+    /// ending, so they can tell, and Backends get SIGTERM at once.
     pub fn window_gone(&self, window: WindowId, quitting: bool) {
         self.cards.window_gone(window, quitting);
     }
 
-    /// The Plugin of Card `id` sent the waiting command `message`.
+    /// yap is quitting: every Card's Backend is stopped at once, and every waiting command's wait ends
+    /// with no ending.
+    pub fn quit(&self) {
+        self.cards.quit();
+    }
+
+    /// The Frontend of Card `id` called `send(message)`: it goes to the Card's Backend, or without
+    /// one to the waiting command. Fails when neither is there.
     pub fn send(&self, id: u64, message: serde_json::Value) -> Result<(), PluginError> {
-        self.cards.event(id, PluginEvent::Message(message), false)
+        self.cards.frontend_sent(id, message)
     }
 
-    /// The Plugin of Card `id` responded: the waiting command prints it, and the Card closes.
+    /// The Frontend of Card `id` called `respond(response)`, and the Card closes. It goes to the
+    /// Card's Backend, whose own response, if it writes one as it stops, the waiting command
+    /// prints; without a Backend, the waiting command prints it.
     pub fn respond(&self, id: u64, response: serde_json::Value) -> Result<(), PluginError> {
-        self.cards.event(id, PluginEvent::Response(response), true)
+        self.cards.respond(id, response, &self.yap)
     }
 
-    /// Card `id` was closed without a response.
+    /// Card `id` was closed without a response: its Backend stops, and the waiting command hears so.
     pub fn close(&self, id: u64) -> Result<(), PluginError> {
-        self.cards.event(id, PluginEvent::Closed, true)
+        self.cards.close(id)
     }
 
     /// Whether a command waits on Card `id`.
@@ -104,7 +232,8 @@ impl Plugins {
         self.cards.is_waiting(id)
     }
 
-    /// Forgets Card `id` without telling its command, which has gone. Gives the window it was in.
+    /// Forgets Card `id` without telling its command, which has gone, stopping its Backend. Gives the
+    /// window it was in.
     pub fn forget(&self, id: u64) -> Option<WindowId> {
         self.cards.forget(id)
     }

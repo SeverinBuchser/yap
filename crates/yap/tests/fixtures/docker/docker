@@ -1,0 +1,16 @@
+#!/bin/sh
+# A fake docker for the tests. `ps` prints the recorded list in `ps.jsonl` beside it, or, when a file
+# `down` is there, fails as Docker does when it isn't running. Any other command is written to
+# `calls`, and then the list becomes `after.jsonl`, if there is one.
+here=$(dirname "$0")
+if [ "$1" = ps ]; then
+  if [ -f "$here/down" ]; then
+    echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2
+    exit 1
+  fi
+  cat "$here/ps.jsonl"
+  exit 0
+fi
+echo "$*" >> "$here/calls"
+[ -f "$here/after.jsonl" ] && mv "$here/after.jsonl" "$here/ps.jsonl"
+exit 0

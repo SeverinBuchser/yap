@@ -1,15 +1,15 @@
 // A Search: a Card holding a search field over a Workspace's files and the other Cards it can open
-// (the History, Find, a new Terminal). What you pick replaces it, in the same place. ⌘P's search shows
-// the same results.
+// (the History, Find, a new Terminal, and the Plugins' Cards). What you pick replaces it, in the same
+// place. ⌘P's search shows the same results.
 
 import { h, base, dir } from "./dom.js";
-import { workspaceFiles } from "./backend.js";
+import { workspaceFiles, pluginList } from "./backend.js";
 import { icon, kindOf } from "./render.js";
 import { L, closeCard, nodeOfCard } from "./layout.js";
 import { hooks } from "./viewer.js";
 import { W, badgesOf, badgeEls, historyPlaces, refreshWorkspace } from "./workspace.js";
 import { picker } from "./picker.js";
-import { HISTORY, TERMINAL, search, iconOf } from "./icons.js";
+import { HISTORY, TERMINAL, PLUGIN, search, iconOf } from "./icons.js";
 
 /** What a search offers besides files: `{ view, name, icon, words, meta }`. */
 const VIEWS = [
@@ -17,6 +17,13 @@ const VIEWS = [
   { view: "find", name: "Find", icon: search(), words: "find text grep", meta: "text in the Workspace's files" },
   { view: "terminal", name: "Terminal", icon: TERMINAL, words: "terminal shell zsh console session", meta: "a new shell, in this folder" },
 ];
+
+/** What a search offers for each Plugin that can be opened (`pluginList()`): `{ plugin, name, icon,
+ *  meta }`. Asked for again each time a search opens, so a Plugin installed meanwhile is there. */
+export const pluginItems = (plugins) => plugins.map((p) => ({ plugin: p.name, name: p.name, icon: PLUGIN, meta: p.builtin ? "a Plugin built into yap" : "a Plugin" }));
+
+/** The Plugins that can be opened, as `pluginItems` makes them; none when they can't be listed. */
+export const listPlugins = () => pluginList().then(pluginItems, (e) => { console.error("yap: can't list the Plugins:", e); return []; });
 
 /** The most results a search lists. */
 const MAX_RESULTS = 200;
@@ -82,31 +89,38 @@ function matching(files, query) {
 
 /**
  * The results of searching `files` (`[{ root, path, change }]`, or null while listing) in `scope`
- * for `query`: the views first, then the files. `sel` is the one picked by the arrow keys;
- * `go(item, event)` opens one. Returns `{ all, res }`: every result in order, and their element.
+ * for `query`: the views first, then the Plugins (`pluginItems`), then the files. `sel` is the one
+ * picked by the arrow keys; `go(item, event)` opens one. Returns `{ all, res }`: every result in
+ * order, and their element.
  */
-export function searchResults({ files, query, sel, go, scope = EVERYWHERE, error = null }) {
+export function searchResults({ files, query, sel, go, scope = EVERYWHERE, error = null, plugins = [] }) {
   const q = query.toLowerCase();
   // A view matches when one of its words starts with what was typed.
   const views = VIEWS.filter((v) => (v.offered?.() ?? true) && (!q || v.words.split(" ").some((w) => w.startsWith(q))));
+  // A Plugin matches when its name holds every word typed.
+  const words = q.split(/\s+/).filter(Boolean);
+  const pluginsFound = plugins.filter((p) => words.every((w) => p.name.toLowerCase().includes(w)));
   const { named, changed, rest, worktrees } = matching((files || []).filter((f) => !scope.roots || scope.roots.includes(f.root)), query);
-  const all = [...views, ...named, ...changed, ...rest, ...worktrees].slice(0, MAX_RESULTS);
+  const all = [...views, ...pluginsFound, ...named, ...changed, ...rest, ...worktrees].slice(0, MAX_RESULTS);
   const at = new Map(all.map((item, i) => [item, i]));
   const row = (item) => {
     const i = at.get(item);
     if (i === undefined) return "";
     const on = i === sel ? " on" : "";
-    if (item.view) return h("div", { class: "it" + on, onmousedown: (e) => { e.preventDefault(); go(item, e); } }, iconOf(item.icon), item.name, h("span", { class: "p" }, item.meta));
+    if (item.view || item.plugin) return h("div", { class: "it" + on, onmousedown: (e) => { e.preventDefault(); go(item, e); } }, iconOf(item.icon), item.name, h("span", { class: "p" }, item.meta));
     return h("div", { class: "it" + on, onmousedown: (e) => { e.preventDefault(); go(item, e); } },
       icon(kindOf(item.path)), h("span", { class: "nm" }, base(item.path)), badgeEls(item.root), item.change ? h("span", { class: `stat st-${item.change[0].toUpperCase()}` }, item.change === "added" ? "new" : "changed") : "",
       h("span", { class: "p" }, dir(item.path)));
   };
   const section = (title, list) => (list.length ? [h("div", { class: "sec" }, title), list.slice(0, MAX_RESULTS).map(row)] : "");
   const res = h("div", { class: "res" },
-    section("Views", views), section("There", named), section("Changed since the last commit", changed), section("Files", rest), section("Worktrees", worktrees),
+    section("Views", views), section("Plugins", pluginsFound), section("There", named), section("Changed since the last commit", changed), section("Files", rest), section("Worktrees", worktrees),
     error ? h("div", { class: "none" }, error) : !files ? h("div", { class: "none" }, "Listing files…") : all.length ? "" : h("div", { class: "none" }, "Nothing matches"));
   return { all, res };
 }
+
+/** What opening `item`, a result of `searchResults`, asks for: `{ view }`, `{ plugin }` or `{ file }`. */
+export const picked = (item) => (item.view ? { view: item.view } : item.plugin ? { plugin: item.plugin } : { file: { root: item.root, path: item.path } });
 
 /** The magnifier in front of a search field. */
 export const searchIcon = (size) => h("span", { class: "sico", html: search(size) });
@@ -121,8 +135,9 @@ export class Search {
     this.sel = 0;
     this.scope = EVERYWHERE;
     this.files = null;
+    this.plugins = [];
     this.error = null;
-    this.input = h("input", { placeholder: "Search files, the History, a Terminal…" });
+    this.input = h("input", { placeholder: "Search files, the History, a Terminal, Plugins…" });
     this.input.addEventListener("input", () => { this.q = this.input.value; this.sel = 0; this.paint(); });
     this.input.addEventListener("keydown", (e) => this.key(e));
     this.where = scopePicker(this, () => { this.sel = 0; this.paint(); }, () => this.input.focus());
@@ -134,6 +149,7 @@ export class Search {
       h("div", { class: `searchview z-${zone}` }, h("label", { class: "qrow" }, searchIcon(17), this.input, this.where), this.results));
     this.paint();
     Promise.all([workspaceFiles(), refreshWorkspace()]).then(([files]) => (this.files = files), (e) => (this.error = String(e))).then(() => { this.where.paint(); this.paint(); });
+    listPlugins().then((plugins) => { this.plugins = plugins; this.paint(); });
     // Once it's on screen, if whoever added it hasn't focused it already.
     if (focus) requestAnimationFrame(() => this.input.focus());
   }
@@ -150,7 +166,7 @@ export class Search {
   focus() { this.input.focus(); }
 
   paint() {
-    const { all, res } = searchResults({ files: this.files, query: this.q, sel: this.sel, scope: this.scope, error: this.error, go: (item) => this.pick(item) });
+    const { all, res } = searchResults({ files: this.files, plugins: this.plugins, query: this.q, sel: this.sel, scope: this.scope, error: this.error, go: (item) => this.pick(item) });
     this.all = all;
     this.results.replaceWith(res);
     this.results = res;
@@ -175,6 +191,6 @@ export class Search {
 
   /** Puts what was picked in this Card's place. */
   pick(item) {
-    hooks.replaceWith(nodeOfCard(this), item.view ? { view: item.view } : { file: { root: item.root, path: item.path } });
+    hooks.replaceWith(nodeOfCard(this), picked(item));
   }
 }

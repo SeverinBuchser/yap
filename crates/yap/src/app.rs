@@ -12,8 +12,8 @@ use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 
 use yap_core::server::Server;
 use yap_core::{
-    Appearance, Frame, Node, OpenError, Opened, Plugins, SettingsScope, ShellIntegration, Store, Theme, Waits,
-    WindowId, Windows, create_settings, data_folder, settings_file, step_zoom,
+    Appearance, Builtins, Frame, Node, OpenError, Opened, Plugins, SettingsScope, ShellIntegration, Store, Theme,
+    Waits, WindowId, Windows, create_settings, data_folder, settings_file, step_zoom,
 };
 
 use crate::files;
@@ -47,7 +47,7 @@ pub(crate) fn launch_folder(last: bool) -> Option<PathBuf> {
 pub(crate) fn run(folder: Option<PathBuf>) {
     let env = |key: &str| std::env::var(key).ok();
     let data = data_folder(cfg!(debug_assertions), env).unwrap_or_else(|| std::env::temp_dir().join("yap"));
-    let plugins = Arc::new(Plugins::in_data_folder(&data));
+    let plugins = Arc::new(Plugins::in_data_folder(&data).with_builtins(Builtins::for_build(cfg!(debug_assertions))));
     let store = Store::new(data.clone());
     let settings = settings_file(cfg!(debug_assertions), |key| std::env::var(key).ok());
     if let Some(folder) = settings.as_deref().and_then(yap_core::themes_folder) {
@@ -78,7 +78,9 @@ pub(crate) fn run(folder: Option<PathBuf>) {
             move |app| {
                 let launch = Launch { integration: integration(), claude_plugin: claude_plugin(app.handle(), &data) };
                 app.manage(Arc::new(Registry::new(store, launch)));
-                let remote = Arc::new(Remote::new(app.handle().clone(), Arc::clone(&windows), sessions, plugins));
+                let remote =
+                    Arc::new(Remote::new(app.handle().clone(), Arc::clone(&windows), sessions, Arc::clone(&plugins)));
+                plugins.set_host(Arc::clone(&remote) as Arc<dyn yap_core::PluginHost>);
                 app.manage(Arc::clone(&remote));
                 // Linux has no menu bar: yap's bar sits below the system's title bar, and the update
                 // is offered in the window's notice.
@@ -120,6 +122,9 @@ pub(crate) fn run(folder: Option<PathBuf>) {
             remote::plugin_send,
             remote::plugin_respond,
             remote::plugin_close,
+            remote::plugin_ready,
+            remote::plugin_list,
+            remote::open_plugin_card,
             remote::notify,
             windows::open_workspace_dialog,
             window_workspace,
@@ -309,6 +314,8 @@ fn save_and_close(app: &AppHandle, id: WindowId) {
 /// Saves every window's state for the last time: yap is quitting, and every window comes back.
 pub(crate) fn save_and_close_all(app: &AppHandle) {
     app.state::<Arc<Windows>>().quit();
+    // Before yap's process ends, or the Backends would outlive it (ADR 0013).
+    app.state::<Arc<Plugins>>().quit();
     for window in app.state::<Arc<Registry>>().all() {
         save_and_close(app, window.id);
     }

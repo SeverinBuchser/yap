@@ -506,6 +506,11 @@ body.dragging, body.dragging * { cursor: grabbing !important; -webkit-user-selec
 
 /* A Plugin's Card (js/plugincard.js): its page is a frame in #plugins, kept over the Card's hole by CSS anchors. */
 #plugins { position: fixed; inset: 0; z-index: 1; pointer-events: none; }
+/* Shown in place of the page while it opens, and when it can't show: the end of a failed Backend's stderr. */
+.plugincard:has(.pluginnote) .hole { display: none; }
+.pluginnote { flex: 1; min-height: 0; overflow: auto; padding: 16px; color: var(--yap-text-faint); font: 13px var(--ui); }
+.pluginnote.failed { color: var(--yap-text); }
+.pluginnote pre { margin: 0 0 12px; white-space: pre-wrap; font: 12px var(--mono); color: var(--yap-error); }
 .pluginframe { position: fixed; border: 0; background: transparent; pointer-events: auto; border-radius: 0 0 var(--r) var(--r); }
 /* While Cards are dragged or resized, the pointer stays with the page: a frame would take it. */
 body.dragging .pluginframe, body.resizing-x .pluginframe, body.resizing-y .pluginframe { pointer-events: none; }

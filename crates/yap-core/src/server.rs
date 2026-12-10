@@ -14,7 +14,7 @@ use tiny_http::{Method, Request, Response};
 
 use crate::outside::check_outside;
 use crate::place::PlaceError;
-use crate::plugin::{PluginError, PluginEvent, Plugins};
+use crate::plugin::{PluginError, PluginEvent, Plugins, SendTo};
 use crate::reply::Waits;
 use crate::session::ReplyWait;
 use crate::update::Version;
@@ -68,6 +68,8 @@ pub struct PluginCard {
     pub page: String,
     /// What the Plugin's `open` is called with: the JSON the command gave, or `null`.
     pub input: serde_json::Value,
+    /// Whether the Card is saved with the Layout and comes back with it (`Plugin::comes_back`).
+    pub comes_back: bool,
 }
 
 /// What the app does for the endpoint. Called on the request's own thread.
@@ -173,6 +175,7 @@ fn handle(mut request: Request, port: u16, app: &dyn App, waits: &Waits) {
                 "/terminal" => parse(&raw).map_or_else(|e| e, |r| terminal(r, app)),
                 "/updated" => parse(&raw).map_or_else(|e| e, |r| updated(r, app)),
                 "/plugin/message" => parse(&raw).map_or_else(|e| e, |r| plugin_message(r, app)),
+                "/plugin/send" => parse(&raw).map_or_else(|e| e, |r| plugin_send(r, app)),
                 "/plugin/open" => match parse(&raw).and_then(|r| plugin_open(r, app)) {
                     Ok(Opened::Now(answer)) | Err(answer) => answer,
                     Ok(Opened::Waiting(waiting)) => {
@@ -227,6 +230,16 @@ struct PluginMessageRequest {
     /// The Plugin's Card, as `plugin open --wait` told the command.
     id: u64,
     message: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+struct PluginSendRequest {
+    /// A Plugin's name, or a Card's id.
+    to: String,
+    message: serde_json::Value,
+    /// The Terminal the CLI runs in (`YAP_TERMINAL`).
+    #[serde(default)]
+    terminal: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -455,14 +468,18 @@ struct Waiting {
 fn plugin_open(request: PluginOpenRequest, app: &dyn App) -> Result<Opened, Answer> {
     let plugin = app.plugins().load(&request.name).map_err(|e| (409, e.to_string()))?;
     let routed = route(app, request.wait.terminal, None)?;
-    let (id, events) = app.plugins().open_card(routed.id, request.wait.wait);
+    let (id, events) = app.plugins().open_card(routed.id, request.wait.wait, &plugin, request.input.clone());
     // Blocked while it waits: the Agent itself reports working while its command runs.
     let blocked = events.as_ref().and_then(|_| {
         let message = request.wait.message.filter(|m| !m.is_empty());
         let message = message.unwrap_or_else(|| format!("The {} Card waits for you", plugin.name));
         request.wait.terminal.and_then(|t| app.waiting(t, &message))
     });
-    app.open_plugin(routed.id, PluginCard { id, name: plugin.name.clone(), page: plugin.page(), input: request.input });
+    let comes_back = plugin.comes_back();
+    app.open_plugin(
+        routed.id,
+        PluginCard { id, name: plugin.name.clone(), page: plugin.page(), input: request.input, comes_back },
+    );
     Ok(match events {
         Some(events) => Opened::Waiting(Waiting { id, events, _blocked: blocked }),
         None => Opened::Now((200, String::new())),
@@ -506,14 +523,45 @@ fn stream(mut out: Box<dyn Write + Send>, waiting: Waiting, app: &dyn App) {
     app.close_plugin(id);
 }
 
-/// `yap plugin open … --messages`: a message from the command, to the Plugin's `receive`.
+/// `yap plugin open … --messages`: a message from the command, to the Card's Backend, or without one
+/// to its Frontend's `receive`.
 fn plugin_message(request: PluginMessageRequest, app: &dyn App) -> Answer {
-    match app.plugins().is_waiting(request.id) {
-        true => {
-            app.plugin_message(request.id, request.message);
+    if !app.plugins().is_waiting(request.id) {
+        return (409, PluginError::NotWaiting.to_string());
+    }
+    deliver(app, request.id, request.message)
+}
+
+/// `yap plugin send`: a message to every Card of a Plugin in the window the command acts on, or to
+/// one Card (ADR 0013). It only delivers: nothing waits for an answer.
+fn plugin_send(request: PluginSendRequest, app: &dyn App) -> Answer {
+    let to = SendTo::parse(&request.to);
+    let window = match route(app, request.terminal, None) {
+        Ok(routed) => routed.id,
+        Err(answer) => return answer,
+    };
+    let ids = match app.plugins().cards_for(window, &to) {
+        Ok(ids) => ids,
+        Err(e) => return (409, e.to_string()),
+    };
+    for id in ids {
+        let answer = deliver(app, id, request.message.clone());
+        if answer.0 != 200 {
+            return answer;
+        }
+    }
+    (200, String::new())
+}
+
+/// Hands the command line's `message` to Card `id`: its Backend takes it, or its Frontend.
+fn deliver(app: &dyn App, id: u64, message: serde_json::Value) -> Answer {
+    match app.plugins().command_message(id, message) {
+        Ok(Some(message)) => {
+            app.plugin_message(id, message);
             (200, String::new())
         }
-        false => (409, PluginError::NotWaiting.to_string()),
+        Ok(None) => (200, String::new()),
+        Err(e) => (409, e.to_string()),
     }
 }
 

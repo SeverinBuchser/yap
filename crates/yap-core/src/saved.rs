@@ -95,6 +95,12 @@ pub enum Card {
     Find,
     /// The Settings Card.
     Settings,
+    /// A Card of a Plugin with a Backend (ADR 0013), which comes back opened with the same input.
+    Plugin {
+        name: String,
+        #[serde(default)]
+        input: serde_json::Value,
+    },
 }
 
 /// A file, as the page names it: the root of its Place, and its path in it.

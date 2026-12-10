@@ -118,7 +118,7 @@ fn start_with(terminal: Option<Arc<Running>>) -> Endpoint {
     let window = windows.open(folder.path()).unwrap().id;
     let home = Some(data.path().to_path_buf());
     let plugins = Plugins::new(data.path().join("plugins"));
-    plugins.install(&echo_plugin()).unwrap();
+    plugins.install(&echo_plugin(), |_| true).unwrap();
     let app =
         Arc::new(FakeApp { windows, shown: Mutex::default(), terminals: Mutex::default(), terminal, home, plugins });
     let waits = Arc::new(Waits::new());
@@ -869,4 +869,56 @@ fn an_opened_card_with_no_id_is_an_error_not_card_zero() {
     app.join().unwrap();
     assert!(matches!(result, Err(ClientError::Refused(_))), "{result:?}");
     assert!(heard.is_empty());
+}
+
+// ---------- Backends and `yap plugin send` (#31) ----------
+
+#[test]
+fn yap_plugin_send_hands_a_message_to_every_card_of_the_plugin_in_the_window() {
+    let endpoint = start();
+    endpoint.post("/plugin/open", serde_json::json!({ "name": "echo" })).unwrap();
+    endpoint.post("/plugin/open", serde_json::json!({ "name": "echo" })).unwrap();
+    wait_until(|| endpoint.app.shown.lock().unwrap().plugin_cards.len() == 2, "two Cards weren't shown");
+
+    let printed = endpoint.post("/plugin/send", serde_json::json!({ "to": "echo", "message": "refresh" })).unwrap();
+
+    assert_eq!(printed, "");
+    let ids: Vec<u64> = endpoint.app.shown.lock().unwrap().plugin_cards.iter().map(|(_, c)| c.id).collect();
+    let sent = endpoint.app.shown.lock().unwrap().plugin_messages.clone();
+    assert_eq!(sent, ids.iter().map(|id| (*id, serde_json::json!("refresh"))).collect::<Vec<_>>());
+}
+
+#[test]
+fn yap_plugin_send_to_one_card_names_its_id() {
+    let endpoint = start();
+    endpoint.post("/plugin/open", serde_json::json!({ "name": "echo" })).unwrap();
+    let (_, card) = endpoint.plugin_card();
+
+    endpoint.post("/plugin/send", serde_json::json!({ "to": card.id.to_string(), "message": { "n": 1 } })).unwrap();
+
+    assert_eq!(endpoint.app.shown.lock().unwrap().plugin_messages, vec![(card.id, serde_json::json!({ "n": 1 }))]);
+}
+
+#[test]
+fn yap_plugin_send_with_no_card_open_is_refused_saying_so() {
+    let endpoint = start();
+
+    let result = endpoint.post("/plugin/send", serde_json::json!({ "to": "echo", "message": 1 }));
+
+    assert!(matches!(&result, Err(ClientError::Refused(m)) if m.contains("no Card of the Plugin echo")), "{result:?}");
+}
+
+#[test]
+fn a_card_of_a_plugin_with_a_backend_comes_back_with_the_layout_and_one_without_doesnt() {
+    let endpoint = start();
+    let relay = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/relay");
+    endpoint.app.plugins.install(&relay, |_| true).unwrap();
+
+    endpoint.post("/plugin/open", serde_json::json!({ "name": "relay" })).unwrap();
+    endpoint.post("/plugin/open", serde_json::json!({ "name": "echo" })).unwrap();
+
+    wait_until(|| endpoint.app.shown.lock().unwrap().plugin_cards.len() == 2, "two Cards weren't shown");
+    let cards = endpoint.app.shown.lock().unwrap().plugin_cards.clone();
+    let comes_back: Vec<_> = cards.iter().map(|(_, c)| (c.name.as_str(), c.comes_back)).collect();
+    assert_eq!(comes_back, [("relay", true), ("echo", false)]);
 }

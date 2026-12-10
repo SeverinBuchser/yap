@@ -1,10 +1,10 @@
-// ⌘P: search the Workspace's files, and the History and Terminals, from the title bar's search
+// ⌘P: search the Workspace's files, the History, Terminals and Plugins, from the title bar's search
 // button. What you pick becomes a new tab on the Card used last; a file already open in a Viewer
 // is shown where it is.
 
 import { h } from "./dom.js";
 import { workspaceFiles } from "./backend.js";
-import { EVERYWHERE, scopePicker, searchResults, searchIcon } from "./search.js";
+import { EVERYWHERE, scopePicker, searchResults, searchIcon, listPlugins, picked } from "./search.js";
 import { refreshWorkspace } from "./workspace.js";
 import { closePicker } from "./picker.js";
 
@@ -14,16 +14,17 @@ let P = null;
 /** Whether the search is open. */
 export const paletteOpen = () => P !== null;
 
-/** Opens the search over the Workspace. `openPicked(what)` opens what was picked: `{ file }` or
- *  `{ view }`, the view being "history", "find" or "terminal". */
+/** Opens the search over the Workspace. `openPicked(what)` opens what was picked: `{ file }`,
+ *  `{ view }`, the view being "history", "find" or "terminal", or `{ plugin }`, a Plugin's name. */
 export async function openPalette(openPicked) {
   closePalette();
-  const input = h("input", { placeholder: "Open a file, the History, a Terminal…" });
-  const p = (P = { files: null, sel: 0, all: [], error: null, scope: EVERYWHERE, input, res: h("div", { class: "res" }) });
+  const input = h("input", { placeholder: "Open a file, the History, a Terminal, a Plugin…" });
+  const p = (P = { files: null, plugins: [], sel: 0, all: [], error: null, scope: EVERYWHERE, input, res: h("div", { class: "res" }) });
   p.go = (item) => {
     closePalette();
-    openPicked(item.view ? { view: item.view } : { file: { root: item.root, path: item.path } });
+    openPicked(picked(item));
   };
+  listPlugins().then((plugins) => { p.plugins = plugins; paint(p); });
   const where = scopePicker(p, () => { p.sel = 0; paint(p); }, () => input.focus());
   input.addEventListener("input", () => { p.sel = 0; paint(p); });
   input.addEventListener("keydown", (e) => {
@@ -67,7 +68,7 @@ export function closePalette() {
 
 function paint(p) {
   if (p !== P) return;
-  const { all, res } = searchResults({ files: p.files, query: p.input.value, sel: p.sel, scope: p.scope, go: p.go, error: p.error });
+  const { all, res } = searchResults({ files: p.files, plugins: p.plugins, query: p.input.value, sel: p.sel, scope: p.scope, go: p.go, error: p.error });
   p.all = all;
   p.res.replaceWith(res);
   p.res = res;

@@ -12,7 +12,7 @@ use tauri::ipc::Channel;
 
 use yap_core::server::{App, PluginCard, Show, Wait};
 use yap_core::update::Version;
-use yap_core::{Plugins, Reference, Reply, ReplyWait, Waits, WindowId, Windows};
+use yap_core::{PluginHost, Plugins, Reference, Reply, ReplyWait, Waits, WindowId, Windows};
 
 use crate::terminals::Sessions;
 use crate::update::UpdateInfo;
@@ -37,20 +37,21 @@ pub(crate) enum Request {
         run: Option<String>,
     },
     /// A Plugin's Card, with the page to load into its sandboxed iframe and what its `open` gets.
-    Plugin {
-        id: u64,
-        name: String,
-        page: String,
-        input: serde_json::Value,
-    },
-    /// What the command that opened the Plugin's Card `id` sent it.
+    Plugin(PluginCardInfo),
+    /// A message for the Frontend of the Plugin's Card `id`: from the command that opened it, or
+    /// from its Backend.
     PluginMessage {
         id: u64,
         message: serde_json::Value,
     },
-    /// Close the Plugin's Card `id`: the command that opened it has gone.
+    /// Close the Plugin's Card `id`: the command that opened it has gone, or its Backend ended it.
     PluginClose {
         id: u64,
+    },
+    /// The Backend of the Plugin's Card `id` failed: the Card shows `why` until you close it.
+    PluginFailed {
+        id: u64,
+        why: String,
     },
     /// Something you should know, shown until you dismiss it.
     Notice {
@@ -67,6 +68,25 @@ pub(crate) enum Request {
     ConfirmRestart {
         text: String,
     },
+}
+
+/// A Plugin's Card, as the page makes it.
+#[derive(Clone, Serialize)]
+pub(crate) struct PluginCardInfo {
+    id: u64,
+    name: String,
+    /// The page to load into its sandboxed iframe.
+    page: String,
+    /// What its `open` gets.
+    input: serde_json::Value,
+    /// Whether it's saved with the Layout, and comes back with it.
+    comes_back: bool,
+}
+
+impl From<PluginCard> for PluginCardInfo {
+    fn from(card: PluginCard) -> Self {
+        Self { id: card.id, name: card.name, page: card.page, input: card.input, comes_back: card.comes_back }
+    }
 }
 
 /// An Agent waiting on a Card, as the page shows it in the reply bar.
@@ -210,7 +230,7 @@ impl App for Remote {
     }
 
     fn open_plugin(&self, window: WindowId, card: PluginCard) {
-        self.send(window, Request::Plugin { id: card.id, name: card.name, page: card.page, input: card.input });
+        self.send(window, Request::Plugin(card.into()));
     }
 
     fn plugin_message(&self, id: u64, message: serde_json::Value) {
@@ -233,6 +253,20 @@ impl App for Remote {
 
     fn update_installed(&self, version: Version) {
         crate::update::installed(&self.app, version);
+    }
+}
+
+impl PluginHost for Remote {
+    fn to_frontend(&self, window: WindowId, id: u64, message: serde_json::Value) {
+        self.send(window, Request::PluginMessage { id, message });
+    }
+
+    fn end_card(&self, window: WindowId, id: u64) {
+        self.send(window, Request::PluginClose { id });
+    }
+
+    fn backend_failed(&self, window: WindowId, id: u64, why: String) {
+        self.send(window, Request::PluginFailed { id, why });
     }
 }
 
@@ -295,4 +329,40 @@ pub(crate) fn plugin_respond(plugins: State<'_, Arc<Plugins>>, id: u64, response
 pub(crate) fn plugin_close(plugins: State<'_, Arc<Plugins>>, id: u64) {
     // Already ended is fine: the Card closes either way.
     let _ = plugins.close(id);
+}
+
+/// The Frontend of the Plugin's Card `id` has loaded: its Backend, if it has one, starts.
+#[tauri::command]
+pub(crate) fn plugin_ready(plugins: State<'_, Arc<Plugins>>, id: u64) {
+    plugins.card_ready(id);
+}
+
+/// A Plugin the Search and ⌘P offer (#30).
+#[derive(Serialize)]
+pub(crate) struct PluginInfo {
+    name: String,
+    builtin: bool,
+}
+
+/// The Plugins that can be opened, for the Search and ⌘P: those that can't are left out, and
+/// `yap plugin list` says why.
+#[tauri::command]
+pub(crate) fn plugin_list(plugins: State<'_, Arc<Plugins>>) -> Vec<PluginInfo> {
+    let listed = plugins.list().into_iter().filter(|p| p.problem.is_none());
+    listed.map(|p| PluginInfo { name: p.name, builtin: p.builtin }).collect()
+}
+
+/// Opens a Card of Plugin `name` in this window, as the Search and ⌘P do (#30), or as a saved Layout
+/// brings it back (#31), with `input` (`null` from the Search). No command waits on it.
+#[tauri::command]
+pub(crate) fn open_plugin_card(
+    window: Win,
+    plugins: State<'_, Arc<Plugins>>,
+    name: String,
+    input: serde_json::Value,
+) -> Result<PluginCardInfo, String> {
+    let plugin = plugins.load(&name).map_err(|e| e.to_string())?;
+    let (id, _) = plugins.open_card(window.id, false, &plugin, input.clone());
+    let comes_back = plugin.comes_back();
+    Ok(PluginCard { id, name: plugin.name.clone(), page: plugin.page(), input, comes_back }.into())
 }

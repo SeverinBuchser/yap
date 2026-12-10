@@ -222,3 +222,16 @@ fn without_xdg_state_home_linux_keeps_its_data_in_local_state() {
     };
     assert_eq!(folder, Some(PathBuf::from(expected)));
 }
+
+#[test]
+fn a_plugins_card_comes_back_with_the_input_it_was_opened_with() {
+    let folder = Folder::new();
+    let (store, saver) = saver(&folder);
+    let card = Card::Plugin { name: "docker".into(), input: serde_json::json!({ "all": true }) };
+    let layout = Node::Row { kids: vec![leaf(terminal(None, None, None)), leaf(card)], sizes: vec![1.0, 1.0] };
+
+    saver.set_layout(layout.clone()).unwrap();
+    saver.save(Path::new(WORKSPACE), no_session).unwrap();
+
+    assert_eq!(load(&store).layout, Some(layout));
+}

@@ -564,9 +564,12 @@ fn plugins_are_installed_listed_updated_and_uninstalled() {
 
     assert_eq!(stdout(&installed), "installed the Plugin echo\n");
     assert_eq!(stdout(&again), "updated the Plugin echo\n");
-    assert_eq!(stdout(&listed), "echo\n");
+    assert_eq!(stdout(&listed), "docker  (built in; Backend: yap backend docker)\necho\n");
     assert_eq!(stdout(&removed), "uninstalled the Plugin echo\n");
-    assert_eq!((stdout(&none).as_str(), unknown.status.code()), ("", Some(1)));
+    assert_eq!(
+        (stdout(&none).as_str(), unknown.status.code()),
+        ("docker  (built in; Backend: yap backend docker)\n", Some(1))
+    );
     assert!(stderr(&unknown).contains("no Plugin echo is installed"), "{}", stderr(&unknown));
 }
 
@@ -582,7 +585,7 @@ fn a_plugin_for_another_interface_is_refused_saying_so() {
 
     assert_eq!(output.status.code(), Some(1));
     assert!(stderr(&output).contains("interface 99"), "{}", stderr(&output));
-    assert_eq!(stdout(&running.plugin_command(&["plugin", "list"]).output().unwrap()), "");
+    assert!(!stdout(&running.plugin_command(&["plugin", "list"]).output().unwrap()).contains("newer"));
 }
 
 #[test]
@@ -716,4 +719,273 @@ fn wait_for(condition: impl Fn() -> bool, failure: &str) {
         assert!(start.elapsed() < TIMEOUT, "{failure}");
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+// ---------- Backends, Built-in Plugins and `yap plugin send` (#31, #32) ----------
+
+/// The Plugin in the core's `tests/fixtures/relay`, whose Backend is `./backend.sh`.
+fn relay_plugin() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../yap-core/tests/fixtures/relay")
+}
+
+impl Running {
+    /// Runs `yap plugin install <relay>` with `args` after it, answering `answer` on stdin.
+    fn install_relay(&self, args: &[&str], answer: &str) -> Output {
+        let relay = relay_plugin();
+        let mut all = vec!["plugin", "install", relay.to_str().unwrap()];
+        all.extend_from_slice(args);
+        let mut child = self.plugin_command(&all).stdin(Stdio::piped()).spawn().unwrap();
+        use std::io::Write;
+        child.stdin.take().unwrap().write_all(answer.as_bytes()).unwrap();
+        child.wait_with_output().unwrap()
+    }
+}
+
+#[test]
+fn installing_a_plugin_with_a_backend_asks_first_naming_the_command() {
+    let running = start();
+
+    let output = running.install_relay(&[], "y\n");
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("It runs: ./backend.sh") && stderr(&output).contains("[y/N]"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(stdout(&output), "installed the Plugin relay\n");
+}
+
+#[test]
+fn saying_no_or_nothing_installs_no_backend() {
+    let running = start();
+
+    for answer in ["n\n", ""] {
+        let output = running.install_relay(&[], answer);
+        assert_eq!(output.status.code(), Some(1), "{answer:?}");
+        assert!(stderr(&output).contains("--yes"), "{}", stderr(&output));
+    }
+    assert!(!stdout(&running.plugin_command(&["plugin", "list"]).output().unwrap()).contains("relay"));
+}
+
+#[test]
+fn yes_installs_a_backend_without_asking() {
+    let running = start();
+
+    let output = running.install_relay(&["--yes"], "");
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(!stderr(&output).contains("[y/N]"), "{}", stderr(&output));
+}
+
+#[test]
+fn the_list_marks_built_in_plugins_and_backends() {
+    let running = start();
+    running.install_relay(&["--yes"], "");
+    running.install_echo();
+
+    let listed = stdout(&running.plugin_command(&["plugin", "list"]).output().unwrap());
+
+    assert_eq!(listed, "docker  (built in; Backend: yap backend docker)\necho\nrelay  (Backend: ./backend.sh)\n");
+}
+
+#[test]
+fn a_built_in_plugin_cant_be_uninstalled() {
+    let running = start();
+
+    let output = running.plugin_command(&["plugin", "uninstall", "docker"]).output().unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("Built-in Plugin"), "{}", stderr(&output));
+}
+
+#[test]
+fn plugin_send_hands_the_message_to_the_plugins_cards_and_a_word_as_a_string() {
+    let running = start();
+    running.install_echo();
+    running.plugin_command(&["plugin", "open", "echo"]).output().unwrap();
+    let card = running.plugin_card();
+
+    let json = running.plugin_command(&["plugin", "send", "echo", r#"{"n":1}"#]).output().unwrap();
+    let word = running.plugin_command(&["plugin", "send", &card.id.to_string(), "refresh"]).output().unwrap();
+
+    assert_eq!((json.status.code(), stdout(&json)), (Some(0), String::new()), "{}", stderr(&json));
+    assert_eq!(word.status.code(), Some(0), "{}", stderr(&word));
+    assert_eq!(
+        *running.app.plugin_messages.lock().unwrap(),
+        [(card.id, serde_json::json!({ "n": 1 })), (card.id, serde_json::json!("refresh"))]
+    );
+}
+
+#[test]
+fn plugin_send_with_no_card_open_fails_saying_so() {
+    let running = start();
+
+    let output = running.plugin_command(&["plugin", "send", "echo", "1"]).output().unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("no Card of the Plugin echo"), "{}", stderr(&output));
+}
+
+// ---------- `yap backend docker` (#32) ----------
+
+/// `yap backend docker` running against the fake `docker` in `tests/fixtures/docker`, copied to a
+/// folder of its own, and the lines it writes.
+struct DockerBackend {
+    child: std::process::Child,
+    lines: std::sync::mpsc::Receiver<serde_json::Value>,
+    docker: Repo,
+}
+
+impl DockerBackend {
+    /// Starts it with `PATH` holding only the fake `docker`, or, without `docker`, no `docker` at all.
+    fn start(docker: bool) -> Self {
+        let folder = Repo::new();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/docker");
+        for file in ["docker", "ps.jsonl"] {
+            std::fs::copy(fixtures.join(file), folder.0.join(file)).unwrap();
+        }
+        let path = if docker { format!("{}:/usr/bin:/bin", folder.0.display()) } else { "/usr/bin:/bin".to_owned() };
+        let mut child = Command::new(YAP)
+            .args(["backend", "docker"])
+            .env("PATH", path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (sink, lines) = std::sync::mpsc::channel();
+        let stdout = child.stdout.take().unwrap();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+                let _ = sink.send(serde_json::from_str(&line).unwrap());
+            }
+        });
+        let mut backend = Self { child, lines, docker: folder };
+        backend.write(serde_json::json!({ "from": "input", "message": null }));
+        backend
+    }
+
+    fn write(&mut self, line: serde_json::Value) {
+        use std::io::Write;
+        writeln!(self.child.stdin.as_mut().unwrap(), "{line}").unwrap();
+    }
+
+    /// The next message it sends the Card.
+    fn next(&self) -> serde_json::Value {
+        let line = self.lines.recv_timeout(TIMEOUT).expect("the Backend sent the Card nothing");
+        assert_eq!(line["to"], "card", "{line}");
+        line["message"].clone()
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.docker.0.join(name)
+    }
+}
+
+impl Drop for DockerBackend {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+    }
+}
+
+#[test]
+fn the_docker_backend_sends_the_card_every_container() {
+    let backend = DockerBackend::start(true);
+
+    let list = backend.next();
+
+    let names: Vec<&str> = list.as_array().unwrap().iter().map(|c| c["Names"].as_str().unwrap()).collect();
+    assert_eq!(names, ["shop-db-1", "shop-web-1", "cache"]);
+    assert_eq!(list[0]["Labels"], "com.docker.compose.project=shop,com.docker.compose.service=db");
+}
+
+#[test]
+fn the_docker_backend_runs_what_the_card_asks_and_sends_the_changed_list_at_once() {
+    let mut backend = DockerBackend::start(true);
+    backend.next();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/docker/after-start.jsonl"),
+        backend.file("after.jsonl"),
+    )
+    .unwrap();
+
+    backend.write(serde_json::json!({ "from": "card", "message": { "start": ["9b1c0e5a2f33"] } }));
+
+    let started = Instant::now();
+    let list = backend.next();
+    assert!(started.elapsed() < Duration::from_millis(1500), "it waited for the next round");
+    assert_eq!(list[2]["State"], "running");
+    assert_eq!(std::fs::read_to_string(backend.file("calls")).unwrap(), "start 9b1c0e5a2f33\n");
+}
+
+#[test]
+fn the_docker_backend_runs_nothing_for_a_container_that_could_pass_for_an_option() {
+    let mut backend = DockerBackend::start(true);
+    backend.next();
+
+    backend.write(serde_json::json!({ "from": "card", "message": { "stop": ["--help"] } }));
+    backend.write(serde_json::json!({ "from": "card", "message": { "stop": ["cache"] } }));
+
+    let calls = backend.file("calls");
+    let start = Instant::now();
+    while !calls.exists() {
+        assert!(start.elapsed() < TIMEOUT, "docker stop never ran");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(std::fs::read_to_string(calls).unwrap(), "stop cache\n");
+}
+
+#[test]
+fn the_docker_backend_says_in_the_card_when_docker_isnt_installed() {
+    let backend = DockerBackend::start(false);
+
+    let message = backend.next();
+
+    assert!(message["error"].as_str().unwrap().contains("isn't installed"), "{message}");
+}
+
+#[test]
+fn the_docker_backend_says_in_the_card_when_docker_isnt_running() {
+    let backend = DockerBackend::start(true);
+
+    std::fs::write(backend.file("down"), "").unwrap();
+
+    // The first list may have come before Docker went down; the next round says so.
+    let message = loop {
+        let message = backend.next();
+        if message.get("error").is_some() {
+            break message;
+        }
+    };
+
+    assert!(message["error"].as_str().unwrap().contains("Is the docker daemon running?"), "{message}");
+}
+
+#[test]
+fn the_docker_backend_exits_when_its_card_closes() {
+    let mut backend = DockerBackend::start(true);
+    backend.next();
+
+    backend.write(serde_json::json!({ "from": "closed" }));
+
+    let status = backend.child.wait().unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn the_docker_backend_sends_nothing_when_only_the_times_docker_shows_moved_on() {
+    let backend = DockerBackend::start(true);
+    backend.next();
+    let list = std::fs::read_to_string(backend.file("ps.jsonl")).unwrap();
+
+    std::fs::write(
+        backend.file("ps.jsonl"),
+        list.replace("Up 2 hours", "Up 3 hours").replace("9 days ago", "10 days ago"),
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    std::fs::write(backend.file("ps.jsonl"), list.replace(r#""State":"exited""#, r#""State":"dead""#)).unwrap();
+
+    assert_eq!(backend.next()[2]["State"], "dead", "it sent the list again only for the times");
 }

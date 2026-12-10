@@ -12,7 +12,9 @@ use anyhow::Context;
 
 use yap_core::client::{self, ClientError, PluginEnd, PluginSignal};
 use yap_core::update::{Releases, Updater};
-use yap_core::{CLOSED, OpenWorkspace, Plugins, Workspace, data_folder, is_workspace_file, server};
+use yap_core::{
+    Builtins, CLOSED, OpenWorkspace, PluginError, Plugins, Workspace, data_folder, is_workspace_file, server,
+};
 
 /// The skill `agent-help` prints: the one yap's Claude Code plugin gives Claude inside yap (ADR 0006).
 const AGENT_HELP: &str = include_str!("../../../claude-plugin/skills/yap/SKILL.md");
@@ -35,13 +37,18 @@ const USAGE: &str = "usage: yap                      start yap in this folder
                                 show the History, narrowed to a file, with a commit selected
        yap terminal [--run <command>]
                                 open a Terminal in the Workspace root, running the command
-       yap plugin install <folder>
-                                copy a Plugin into yap's own folder, or update it
+       yap plugin install <folder> [--yes]
+                                copy a Plugin into yap's own folder, or update it; asks
+                                before installing a Backend, unless --yes
        yap plugin uninstall <name>
                                 remove a Plugin
-       yap plugin list          show the Plugins that are installed
+       yap plugin list          show the Plugins yap can open: built in, or installed
        yap plugin open <name> [<file>] [--wait [--message <text>] [--messages]]
                                 open the Plugin's Card, with the JSON in the file as its input
+       yap plugin send <name or Card id> <message>
+                                send every Card of that Plugin in the window, or one Card, a
+                                message: JSON, else a string
+       yap backend <name>       run a Built-in Plugin's Backend (yap runs it, beside its Card)
        yap update               install the newest release of yap in place of this one
        yap agent-help           print the guide for Agents (the yap skill)
        yap help                 print this
@@ -64,6 +71,7 @@ enum Request {
     History { path: Option<PathBuf>, commit: Option<String>, wait: Option<String> },
     Terminal { run: Option<String> },
     PluginOpen { name: String, file: Option<PathBuf>, wait: Option<String>, messages: bool },
+    PluginSend { to: String, message: serde_json::Value },
 }
 
 /// Runs the CLI with `args` (without the program name) and returns the exit code.
@@ -87,6 +95,19 @@ pub(crate) fn run(args: &[String]) -> i32 {
         },
         [command, ..] if command == "update" => {
             eprintln!("yap: update takes no arguments\n{USAGE}");
+            2
+        }
+        [command, name] if command == "backend" => match yap_core::run_builtin_backend(name) {
+            Ok(()) => 0,
+            Err(e) => fail(&e.to_string()),
+        },
+        [command, sub, to, message] if command == "plugin" && sub == "send" => {
+            // A message that isn't JSON is sent as a string: `yap plugin send docker refresh`.
+            let message = serde_json::from_str(message).unwrap_or_else(|_| serde_json::Value::from(message.as_str()));
+            send(Request::PluginSend { to: to.clone(), message })
+        }
+        [command, sub, ..] if command == "plugin" && sub == "send" => {
+            eprintln!("yap: plugin send takes a Plugin's name or a Card's id, and a message\n{USAGE}");
             2
         }
         [command, sub, rest @ ..]
@@ -149,7 +170,7 @@ fn parse(args: &[String]) -> Result<Request, String> {
             only(&[("--commit", commit.is_some()), ("--run", run.is_some()), ("--force", force)])?;
             let mut words = words.into_iter();
             if words.next().as_deref() != Some(Path::new("open")) {
-                return Err("plugin takes install, uninstall, list or open".to_owned());
+                return Err("plugin takes install, uninstall, list, open or send".to_owned());
             }
             let name =
                 words.next().and_then(|n| n.to_str().map(str::to_owned)).ok_or("plugin open takes a Plugin's name")?;
@@ -214,6 +235,9 @@ fn send(request: Request) -> i32 {
         Request::PluginOpen { name, file, wait, messages } => {
             return open_plugin(&mut stream, port, &here, &name, file.as_deref(), wait, messages);
         }
+        Request::PluginSend { to, message } => {
+            ("/plugin/send", in_terminal(serde_json::json!({ "to": to, "message": message })))
+        }
         Request::Workspace { path } => {
             ("/workspace", serde_json::json!({ "path": text(&server::absolute(&path, &here)) }))
         }
@@ -248,10 +272,10 @@ fn send(request: Request) -> i32 {
     }
 }
 
-/// The Plugins installed in yap's own folder.
-fn plugins() -> Result<Plugins, String> {
+/// The Plugins yap can open: the Built-in Plugins, and those installed in yap's own folder.
+pub(crate) fn plugins() -> Result<Plugins, String> {
     let folder = data_folder(cfg!(debug_assertions), |key| std::env::var(key).ok()).ok_or("HOME isn't set")?;
-    Ok(Plugins::in_data_folder(&folder))
+    Ok(Plugins::in_data_folder(&folder).with_builtins(Builtins::for_build(cfg!(debug_assertions))))
 }
 
 /// Why `yap plugin install|uninstall|list` failed.
@@ -266,8 +290,18 @@ enum ManageError {
 fn manage_plugins(command: &str, args: &[String]) -> Result<(), ManageError> {
     let plugins = plugins().map_err(ManageError::Failed)?;
     match (command, args) {
-        ("install", [folder]) => {
-            let installed = plugins.install(Path::new(folder)).map_err(|e| ManageError::Failed(e.to_string()))?;
+        ("install", _) => {
+            let yes = args.iter().any(|a| a == "--yes");
+            let [folder] = args.iter().filter(|a| *a != "--yes").collect::<Vec<_>>()[..] else {
+                return Err(ManageError::Usage("plugin install takes one folder, and --yes".to_owned()));
+            };
+            let installed =
+                plugins.install(Path::new(folder), |backend| yes || trust(folder, backend)).map_err(|e| match e {
+                    PluginError::Declined(_) => {
+                        ManageError::Failed(format!("{e}; yap plugin install --yes installs without asking"))
+                    }
+                    e => ManageError::Failed(e.to_string()),
+                })?;
             let verb = if installed.updated { "updated" } else { "installed" };
             println!("{verb} the Plugin {}", installed.name);
             Ok(())
@@ -279,17 +313,38 @@ fn manage_plugins(command: &str, args: &[String]) -> Result<(), ManageError> {
         }
         ("list", []) => {
             for plugin in plugins.list() {
-                match plugin.problem {
-                    Some(problem) => println!("{}  can't be opened: {problem}", plugin.name),
-                    None => println!("{}", plugin.name),
+                let mut marks = Vec::new();
+                if plugin.builtin {
+                    marks.push("built in".to_owned());
+                }
+                if let Some(backend) = &plugin.backend {
+                    marks.push(format!("Backend: {backend}"));
+                }
+                if let Some(problem) = &plugin.problem {
+                    marks.push(format!("can't be opened: {problem}"));
+                }
+                match marks.is_empty() {
+                    true => println!("{}", plugin.name),
+                    false => println!("{}  ({})", plugin.name, marks.join("; ")),
                 }
             }
             Ok(())
         }
-        ("install", _) => Err(ManageError::Usage("plugin install takes one folder".to_owned())),
         ("uninstall", _) => Err(ManageError::Usage("plugin uninstall takes one name".to_owned())),
         _ => Err(ManageError::Usage("plugin list takes no arguments".to_owned())),
     }
+}
+
+/// Asks on the terminal whether to install the Plugin in `folder`, whose Backend runs `backend`: it
+/// runs with your rights (ADR 0013). Anything but yes is no, and so is no answer at all.
+fn trust(folder: &str, backend: &[String]) -> bool {
+    eprintln!("The Plugin in {folder} has a Backend: a program yap runs beside each of its Cards, with your rights.");
+    eprintln!("It runs: {}", backend.join(" "));
+    eprint!("Install it? [y/N] ");
+    let mut answer = String::new();
+    // Best effort: an answer that can't be read is no answer.
+    let _ = std::io::stdin().read_line(&mut answer);
+    matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
 }
 
 /// The JSON in `file`, which is what a Plugin's `open` gets.
@@ -454,6 +509,7 @@ fn start_for(request: &Request, here: &Path) -> Result<Start, String> {
             }
             return Ok(Start::Windows);
         }
+        Request::PluginSend { .. } => return Err("yap isn't running, so no Plugin's Card is open".to_owned()),
         Request::Terminal { .. } => {}
     }
     Ok(Start::Workspace(here.to_path_buf()))

@@ -2,6 +2,8 @@
 //! and `plugin.js` inside, with a policy that lets nothing out of it, and the script that makes the
 //! interface.
 
+use std::path::{Path, PathBuf};
+
 use sha2::{Digest, Sha256};
 
 /// yap's script in every Plugin's page: the interface the Plugin calls, the messages from yap, and
@@ -9,18 +11,52 @@ use sha2::{Digest, Sha256};
 /// can't stop.
 const BRIDGE: &str = include_str!("bridge.js");
 
-/// A Plugin, read from its folder.
+/// A Plugin: its Frontend, and its Backend if it has one (ADR 0013).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plugin {
     /// Its name, which is its folder's.
     pub name: String,
     index_html: String,
     plugin_js: String,
+    /// The program its Backend runs, and its arguments.
+    backend: Option<Vec<String>>,
+    /// The folder it was read from, which its Backend runs in: none for a Built-in Plugin yap carries.
+    folder: Option<PathBuf>,
+    builtin: bool,
 }
 
 impl Plugin {
-    pub(super) fn new(name: String, index_html: String, plugin_js: String) -> Self {
-        Self { name, index_html, plugin_js }
+    pub(super) fn new(name: String, index_html: String, plugin_js: String, backend: Option<Vec<String>>) -> Self {
+        Self { name, index_html, plugin_js, backend, folder: None, builtin: false }
+    }
+
+    pub(super) fn in_folder(self, folder: PathBuf) -> Self {
+        Self { folder: Some(folder), ..self }
+    }
+
+    pub(super) fn built_in(self) -> Self {
+        Self { builtin: true, ..self }
+    }
+
+    /// The program its Backend runs and its arguments, when it has a Backend.
+    pub fn backend(&self) -> Option<&[String]> {
+        self.backend.as_deref()
+    }
+
+    /// The folder its Backend runs in, when it has one on disk.
+    pub(super) fn folder(&self) -> Option<&Path> {
+        self.folder.as_deref()
+    }
+
+    /// Whether it ships with yap.
+    pub fn is_builtin(&self) -> bool {
+        self.builtin
+    }
+
+    /// Whether its Cards are saved with the Layout and come back with it: those of a Plugin with a
+    /// Backend do, which needs no command behind its Card (ADR 0013).
+    pub fn comes_back(&self) -> bool {
+        self.backend.is_some()
     }
 
     pub(super) fn index_html(&self) -> &str {

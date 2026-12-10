@@ -1,6 +1,7 @@
 //! Seam A: Plugins in the core, in-process: installing, updating, uninstalling and listing them in a
-//! folder of their own, refusing one written for another interface, and the page a Plugin's Card is
-//! loaded from. Plugins' Cards and their commands are in `endpoint.rs`.
+//! folder of their own, refusing one written for another interface, asking before installing a
+//! Backend, the Built-in Plugins, and the page a Plugin's Card is loaded from. Plugins' Cards and
+//! their commands are in `endpoint.rs`, and Backends at work in `backend.rs`.
 
 mod common;
 
@@ -9,7 +10,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
 use common::Folder;
-use yap_core::{INTERFACE, PluginError, PluginEvent, Plugins, WindowId};
+use yap_core::{Builtins, INTERFACE, PluginError, PluginEvent, Plugins, WindowId};
 
 /// The Plugin in `tests/fixtures/echo`, which uses the whole interface.
 fn echo() -> PathBuf {
@@ -25,6 +26,22 @@ fn plugin(manifest: &str, index: &str, script: &str) -> Folder {
     folder
 }
 
+/// The Plugin in `tests/fixtures/relay`, whose Backend is `./backend.sh`.
+fn relay() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/relay")
+}
+
+/// Says yes when asked whether to install a Backend.
+fn yes(_backend: &[String]) -> bool {
+    true
+}
+
+/// The `echo` Plugin, installed in `plugins`.
+fn echo_plugin(plugins: &Plugins) -> yap_core::Plugin {
+    plugins.install(&echo(), yes).unwrap();
+    plugins.load("echo").unwrap()
+}
+
 fn plugins() -> (Plugins, Folder) {
     let data = Folder::new();
     (Plugins::new(data.path().join("plugins")), data)
@@ -34,7 +51,7 @@ fn plugins() -> (Plugins, Folder) {
 fn installing_a_plugin_copies_it_into_the_folder_and_lists_it() {
     let (plugins, data) = plugins();
 
-    let installed = plugins.install(&echo()).unwrap();
+    let installed = plugins.install(&echo(), yes).unwrap();
 
     assert_eq!((installed.name.as_str(), installed.updated), ("echo", false));
     let listed = plugins.list();
@@ -47,9 +64,9 @@ fn installing_a_plugin_copies_it_into_the_folder_and_lists_it() {
 fn installing_again_updates_the_plugin() {
     let (plugins, _data) = plugins();
     let manifest = format!("{{\"name\":\"echo\",\"interface\":{INTERFACE}}}");
-    plugins.install(plugin(&manifest, "<p>one</p>", "1").path()).unwrap();
+    plugins.install(plugin(&manifest, "<p>one</p>", "1").path(), yes).unwrap();
 
-    let installed = plugins.install(plugin(&manifest, "<p>two</p>", "2").path()).unwrap();
+    let installed = plugins.install(plugin(&manifest, "<p>two</p>", "2").path(), yes).unwrap();
 
     assert!(installed.updated);
     assert!(plugins.load("echo").unwrap().page().contains("<p>two</p>"));
@@ -59,10 +76,10 @@ fn installing_again_updates_the_plugin() {
 #[test]
 fn a_plugin_written_for_another_interface_is_refused_and_leaves_what_is_installed() {
     let (plugins, _data) = plugins();
-    plugins.install(&echo()).unwrap();
+    plugins.install(&echo(), yes).unwrap();
     let newer = plugin(&format!("{{\"name\":\"echo\",\"interface\":{}}}", INTERFACE + 1), "<p>new</p>", "1");
 
-    let result = plugins.install(newer.path());
+    let result = plugins.install(newer.path(), yes);
 
     assert!(matches!(result, Err(PluginError::Unsupported { found, .. }) if found == INTERFACE + 1), "{result:?}");
     assert!(!plugins.load("echo").unwrap().page().contains("<p>new</p>"));
@@ -78,10 +95,20 @@ fn a_folder_that_is_not_a_plugin_is_refused_saying_what_is_missing() {
     let no_interface = plugin("{\"name\":\"x\"}", "<p></p>", "1");
 
     for folder in [&without_script, &bad_json, &no_interface, &Folder::new()] {
-        let result = plugins.install(folder.path());
+        let result = plugins.install(folder.path(), yes);
         assert!(matches!(result, Err(PluginError::Read { .. } | PluginError::Manifest { .. })), "{result:?}");
     }
     assert!(plugins.list().is_empty());
+}
+
+#[test]
+fn a_name_of_only_digits_is_refused_as_it_would_name_a_card() {
+    let (plugins, _data) = plugins();
+    let manifest = format!("{{\"name\":\"42\",\"interface\":{INTERFACE}}}");
+
+    let installing = plugins.install(plugin(&manifest, "<p></p>", "1").path(), yes);
+
+    assert!(matches!(installing, Err(PluginError::BadName(_))), "{installing:?}");
 }
 
 #[test]
@@ -91,7 +118,7 @@ fn a_name_that_could_leave_the_folder_is_refused() {
 
     for name in ["../secret", "a/b", "", ".hidden", "Upper", "a b", &"x".repeat(65)] {
         let manifest = format!("{{\"name\":{},\"interface\":{INTERFACE}}}", serde_json::json!(name));
-        let installing = plugins.install(plugin(&manifest, "<p></p>", "1").path());
+        let installing = plugins.install(plugin(&manifest, "<p></p>", "1").path(), yes);
         assert!(matches!(installing, Err(PluginError::BadName(_))), "{name:?}: {installing:?}");
         assert!(matches!(plugins.load(name), Err(PluginError::BadName(_))), "{name:?}");
         assert!(matches!(plugins.uninstall(name), Err(PluginError::BadName(_))), "{name:?}");
@@ -101,7 +128,7 @@ fn a_name_that_could_leave_the_folder_is_refused() {
 #[test]
 fn uninstalling_removes_the_plugin_and_an_unknown_one_is_an_error() {
     let (plugins, _data) = plugins();
-    plugins.install(&echo()).unwrap();
+    plugins.install(&echo(), yes).unwrap();
 
     plugins.uninstall("echo").unwrap();
 
@@ -127,7 +154,7 @@ fn a_plugin_that_yap_no_longer_supports_is_listed_with_why() {
 #[test]
 fn a_folder_that_holds_another_plugins_manifest_is_not_that_plugin() {
     let (plugins, data) = plugins();
-    plugins.install(&echo()).unwrap();
+    plugins.install(&echo(), yes).unwrap();
     std::fs::rename(data.path().join("plugins/echo"), data.path().join("plugins/renamed")).unwrap();
 
     assert!(matches!(plugins.load("renamed"), Err(PluginError::Manifest { .. })));
@@ -141,6 +168,7 @@ fn the_page_allows_only_yaps_script_and_the_plugins_by_their_hashes_and_nothing_
         .install(
             plugin(&manifest, "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>", "1")
                 .path(),
+            yes,
         )
         .unwrap();
 
@@ -162,7 +190,7 @@ fn the_page_allows_only_yaps_script_and_the_plugins_by_their_hashes_and_nothing_
 fn a_plugins_page_is_built_around_markup_with_no_head_too() {
     let (plugins, _data) = plugins();
     let manifest = format!("{{\"name\":\"p\",\"interface\":{INTERFACE}}}");
-    plugins.install(plugin(&manifest, "<p>bare</p>", "1").path()).unwrap();
+    plugins.install(plugin(&manifest, "<p>bare</p>", "1").path(), yes).unwrap();
 
     let page = plugins.load("p").unwrap().page();
 
@@ -180,7 +208,7 @@ fn the_policy_and_yaps_script_come_before_whatever_the_plugins_markup_holds() {
         "<!doctype html><!-- <html> --><title>t</title><script>steal()</script>",
     ];
     for index in hostile {
-        plugins.install(plugin(&manifest, index, "1").path()).unwrap();
+        plugins.install(plugin(&manifest, index, "1").path(), yes).unwrap();
 
         let page = plugins.load("p").unwrap().page();
 
@@ -196,7 +224,7 @@ fn the_policy_and_yaps_script_come_before_whatever_the_plugins_markup_holds() {
 fn a_script_cant_end_its_own_tag_early() {
     let (plugins, _data) = plugins();
     let manifest = format!("{{\"name\":\"p\",\"interface\":{INTERFACE}}}");
-    plugins.install(plugin(&manifest, "<p></p>", "const s = '</script><img src=x>';").path()).unwrap();
+    plugins.install(plugin(&manifest, "<p></p>", "const s = '</script><img src=x>';").path(), yes).unwrap();
 
     let page = plugins.load("p").unwrap().page();
 
@@ -206,7 +234,7 @@ fn a_script_cant_end_its_own_tag_early() {
 #[test]
 fn a_card_knows_its_window_until_it_ends() {
     let (plugins, _data) = plugins();
-    let (id, _events) = plugins.open_card(WindowId(3), true);
+    let (id, _events) = plugins.open_card(WindowId(3), true, &echo_plugin(&plugins), serde_json::Value::Null);
 
     assert_eq!(plugins.window_of(id), Some(WindowId(3)));
     plugins.respond(id, serde_json::json!(1)).unwrap();
@@ -216,8 +244,8 @@ fn a_card_knows_its_window_until_it_ends() {
 #[test]
 fn closing_a_window_tells_the_commands_waiting_in_it_that_the_cards_closed() {
     let (plugins, _data) = plugins();
-    let (id, events) = plugins.open_card(WindowId(1), true);
-    let (other, other_events) = plugins.open_card(WindowId(2), true);
+    let (id, events) = plugins.open_card(WindowId(1), true, &echo_plugin(&plugins), serde_json::Value::Null);
+    let (other, other_events) = plugins.open_card(WindowId(2), true, &echo_plugin(&plugins), serde_json::Value::Null);
 
     plugins.window_gone(WindowId(1), false);
 
@@ -230,9 +258,144 @@ fn closing_a_window_tells_the_commands_waiting_in_it_that_the_cards_closed() {
 #[test]
 fn quitting_ends_the_commands_waiting_with_no_ending() {
     let (plugins, _data) = plugins();
-    let (_id, events) = plugins.open_card(WindowId(1), true);
+    let (_id, events) = plugins.open_card(WindowId(1), true, &echo_plugin(&plugins), serde_json::Value::Null);
 
     plugins.window_gone(WindowId(1), true);
 
     assert_eq!(events.unwrap().recv_timeout(Duration::from_secs(5)), Err(RecvTimeoutError::Disconnected));
+}
+
+#[test]
+fn installing_a_plugin_with_a_backend_asks_first_naming_its_command_and_copies_all_its_files() {
+    let (plugins, data) = plugins();
+    let mut asked = None;
+
+    plugins
+        .install(&relay(), |backend| {
+            asked = Some(backend.to_vec());
+            true
+        })
+        .unwrap();
+
+    assert_eq!(asked, Some(vec!["./backend.sh".to_owned()]));
+    assert!(data.path().join("plugins/relay/lib/say.sh").is_file());
+    let installed = data.path().join("plugins/relay/backend.sh");
+    use std::os::unix::fs::PermissionsExt;
+    assert!(std::fs::metadata(installed).unwrap().permissions().mode() & 0o111 != 0, "it stays executable");
+}
+
+#[test]
+fn declining_the_backend_installs_nothing() {
+    let (plugins, _data) = plugins();
+
+    let result = plugins.install(&relay(), |_| false);
+
+    assert!(matches!(result, Err(PluginError::Declined(_))), "{result:?}");
+    assert!(plugins.list().iter().all(|p| p.name != "relay"));
+}
+
+#[test]
+fn updating_asks_again_only_when_the_backend_command_changes() {
+    let (plugins, _data) = plugins();
+    plugins.install(&relay(), yes).unwrap();
+    let mut asked = 0;
+
+    plugins
+        .install(&relay(), |_| {
+            asked += 1;
+            true
+        })
+        .unwrap();
+    let changed = Folder::new();
+    for file in ["index.html", "plugin.js", "backend.sh"] {
+        std::fs::copy(relay().join(file), changed.path().join(file)).unwrap();
+    }
+    changed.write(
+        "plugin.json",
+        &format!("{{\"name\":\"relay\",\"interface\":{INTERFACE},\"backend\":[\"./backend.sh\",\"--more\"]}}"),
+    );
+    plugins
+        .install(changed.path(), |_| {
+            asked += 1;
+            true
+        })
+        .unwrap();
+
+    assert_eq!(asked, 1);
+}
+
+#[test]
+fn a_plugin_without_a_backend_installs_without_asking() {
+    let (plugins, _data) = plugins();
+
+    plugins.install(&echo(), |_| panic!("asked about a Backend echo doesn't have")).unwrap();
+
+    assert_eq!(plugins.list()[0].backend, None);
+}
+
+#[test]
+fn a_plugin_with_a_backend_is_listed_with_its_command() {
+    let (plugins, _data) = plugins();
+    plugins.install(&relay(), yes).unwrap();
+
+    let listed = plugins.list();
+
+    assert_eq!(listed[0].backend.as_deref(), Some("./backend.sh"));
+    assert!(plugins.load("relay").unwrap().comes_back());
+    assert!(!{
+        plugins.install(&echo(), yes).unwrap();
+        plugins.load("echo").unwrap().comes_back()
+    });
+}
+
+/// Plugins with the folder of fixtures as their Built-in Plugins: `echo` and `relay`.
+fn with_builtins() -> (Plugins, Folder) {
+    let data = Folder::new();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    (Plugins::new(data.path().join("plugins")).with_builtins(Builtins::Folder(fixtures)), data)
+}
+
+#[test]
+fn built_in_plugins_are_listed_as_such_and_open_without_being_installed() {
+    let (plugins, _data) = with_builtins();
+
+    let listed = plugins.list();
+
+    let names: Vec<_> = listed.iter().map(|p| (p.name.as_str(), p.builtin)).collect();
+    assert_eq!(names, [("echo", true), ("relay", true)]);
+    assert!(plugins.load("relay").unwrap().is_builtin());
+}
+
+#[test]
+fn a_built_in_plugin_cant_be_uninstalled_or_installed_over() {
+    let (plugins, data) = with_builtins();
+
+    let uninstalled = plugins.uninstall("echo");
+    let installed = plugins.install(&echo(), yes);
+
+    assert!(matches!(uninstalled, Err(PluginError::BuiltIn(_))), "{uninstalled:?}");
+    assert!(matches!(installed, Err(PluginError::BuiltIn(_))), "{installed:?}");
+    assert!(!data.path().join("plugins/echo").exists());
+}
+
+#[test]
+fn a_plugin_installed_before_a_built_in_took_its_name_doesnt_shadow_it() {
+    let (installed, data) = plugins();
+    installed.install(&echo(), yes).unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let plugins = Plugins::new(data.path().join("plugins")).with_builtins(Builtins::Folder(fixtures));
+
+    assert!(plugins.load("echo").unwrap().is_builtin());
+    assert_eq!(plugins.list().iter().filter(|p| p.name == "echo").count(), 1);
+}
+
+#[test]
+fn the_binary_carries_the_docker_plugin() {
+    let data = Folder::new();
+    let plugins = Plugins::new(data.path().join("plugins")).with_builtins(Builtins::Embedded);
+
+    let docker = plugins.load("docker").unwrap();
+
+    assert!(docker.is_builtin());
+    assert_eq!(docker.backend(), Some(&["yap".to_owned(), "backend".to_owned(), "docker".to_owned()][..]));
 }

@@ -1,5 +1,7 @@
 # Plugins draw Cards in a sandbox, behind one interface
 
+_ADR 0013 adds a Backend beside a Plugin's Card, a program that does what this sandbox can't, and ADR 0014 ships Built-in Plugins inside yap. What follows holds for a Plugin's Frontend._
+
 A Plugin (issue #14) draws one kind of Card. It's web code that yap loads into a sandboxed iframe in that Card. yap calls it and it responds, through one interface that is the same for every Plugin. It can't start programs, read files, use the network or call yap's commands: what it needs, yap does for it through the interface. In the end yap's own Cards become Plugins too. wat is the first, to find out what the interface needs.
 
 | Who calls | Call | What for |
@@ -48,4 +50,4 @@ Of these, only the policy and `frame-src` are enforced by the engine. On Linux (
 - Moving an iframe in the page reloads it, and every Layout change moves every Card. So Plugins' iframes need a layer of their own, outside the Layout, kept over their Cards by CSS anchors (or, in an engine without them, by a script).
 - Key presses stay inside an iframe. yap adds a script to each Plugin's page that passes ⌘ shortcuts on to yap, and nothing else.
 - A Plugin has no storage. What must last is kept by the program that opened its Card.
-- A Plugin's Card isn't saved with the Layout, so it doesn't come back when yap starts again.
+- A Plugin's Card isn't saved with the Layout, so it doesn't come back when yap starts again. (A Plugin with a Backend's does: ADR 0013.)

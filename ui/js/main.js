@@ -127,9 +127,10 @@ function showSettings() {
   card.focus();
 }
 
-/** Opens what was picked in ⌘P's search: `{ file }` or `{ view }`. */
+/** Opens what was picked in ⌘P's search: `{ file }`, `{ view }` or `{ plugin }`, a Plugin's name. */
 function openPicked(what) {
   if (what.file) showFile(what.file);
+  else if (what.plugin) addTab(PluginCard.open(what.plugin));
   else if (what.view === "history") openHistory(historyPlaces()[0].root);
   else if (what.view === "find") showFind();
   else { const card = newTerminal(); addTab(card); startTerminal(card); }
@@ -145,6 +146,7 @@ hooks.headButtons = (card) => [
 ];
 hooks.replaceWith = (node, what) => {
   if (what.file) { replaceCard(node, new Viewer(what.file)); return; }
+  if (what.plugin) { replaceCard(node, PluginCard.open(what.plugin)); return; }
   if (what.view === "history") { replaceCard(node, new History(historyPlaces()[0].root)); return; }
   if (what.view === "find") {
     if (findCard()) closeCard(node);
@@ -265,7 +267,7 @@ function openSearch() {
   openPalette(openPicked);
 }
 document.querySelector("#titlebar .barsearch").innerHTML = search(15);
-document.querySelector("#titlebar .barsearch").title = `Search files, the History, a Terminal (${keys("⌘P")})`;
+document.querySelector("#titlebar .barsearch").title = `Search files, the History, a Terminal, Plugins (${keys("⌘P")})`;
 document.querySelector("#titlebar .barsearch").addEventListener("click", openSearch);
 
 // ---------- what the CLI asks for ----------
@@ -280,9 +282,10 @@ async function showRemote(request) {
     if (card && nodeOfCard(card)) { card.ended = true; closeCard(nodeOfCard(card)); }
     return;
   }
+  if (request.kind === "plugin_failed") { pluginCard(request.id)?.fail(request.why); return; }
   // A Plugin's Card is made before anything is awaited: its command may send it a message at once,
   // and a message for a Card that isn't there yet would be lost.
-  if (request.kind === "plugin") { addTab(new PluginCard(request)); return; }
+  if (request.kind === "plugin") { addTab(PluginCard.fromRemote(request)); return; }
   // The Place may have joined just now: its Badge is shown right away.
   await refreshWorkspace().catch((e) => console.error("yap:", e));
   let card = null;
@@ -322,6 +325,7 @@ function restoreCard(saved) {
   if (saved.kind === "find") return new FindCard();
   if (saved.kind === "settings") return new SettingsCard();
   if (saved.kind === "search") return new Search("center", { focus: false });
+  if (saved.kind === "plugin") return PluginCard.open(saved.name, saved.input);
   return newTerminal({ dir: saved.dir, conversation: saved.conversation });
 }
 const ONE_TERMINAL = { type: "leaf", card: { kind: "terminal" }, used: 0 };
