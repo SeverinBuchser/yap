@@ -28,11 +28,22 @@ const WORKSPACE_FLAG: &str = "--workspace";
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
-        [] => app::run(None, false),
-        [flag] if flag == LAST_FLAG => app::run(None, true),
-        [flag, path] if flag == WORKSPACE_FLAG => app::run(Some(PathBuf::from(path)), false),
+        [] => start(None, false),
+        [flag] if flag == LAST_FLAG => start(None, true),
+        [flag, path] if flag == WORKSPACE_FLAG => start(Some(PathBuf::from(path)), false),
         // Older macOS adds a process serial number when Finder starts an app.
-        [psn] if psn.starts_with("-psn_") => app::run(None, false),
+        [psn] if psn.starts_with("-psn_") => start(None, false),
         _ => std::process::exit(cli::run(&args)),
     }
+}
+
+/// Starts the app, unless one runs already: then that one is asked for the same (a second yap would
+/// restore the same windows and only fail to take the port). With no `path`, the folder yap was
+/// started from is opened, unless `last` says a launcher started it.
+fn start(path: Option<PathBuf>, last: bool) {
+    let folder = path.or_else(|| app::launch_folder(last));
+    if let Some(code) = cli::hand_over(folder.as_deref()) {
+        std::process::exit(code);
+    }
+    app::run(folder);
 }

@@ -27,21 +27,24 @@ use crate::windows::{self, Registry, Win};
 /// How often yap saves what changed in each window.
 const SAVE_INTERVAL: Duration = Duration::from_millis(500);
 
-/// What starts the app: a folder or Workspace file from the CLI (just that Workspace, #20), or the
-/// Dock, Finder or a launcher (every window that was open, else the one closed last, else home).
-pub(crate) enum Start {
+/// What starts the app: a folder or Workspace file (just that Workspace, #20), or the Dock, Finder or
+/// a launcher (every window that was open, else the one closed last, else home).
+enum Start {
     Workspace(PathBuf),
-    /// Started in this folder by a command with no path.
-    Folder(PathBuf),
     /// As the Dock does: the windows open when yap quit.
     Windows,
 }
 
-/// Starts the app and blocks until it quits. `path` is what a command opened it with; without one
-/// it opens the folder yap was started from, or, when Finder or the Dock started it (in `/`), or
-/// `last`, a desktop launcher, asked for it, every window that was open (#20). Everything comes back
+/// The folder a start with no path opens: the one yap was started from, unless Finder or the Dock
+/// started it (in `/`), or `last`, a desktop launcher, asked for the Workspaces open last (#20).
+pub(crate) fn launch_folder(last: bool) -> Option<PathBuf> {
+    std::env::current_dir().ok().filter(|dir| dir.parent().is_some() && !last)
+}
+
+/// Starts the app and blocks until it quits. `folder` is what a command opened it with (see
+/// `launch_folder`); without one every window that was open comes back (#20). Everything comes back
 /// as it was saved (#11).
-pub(crate) fn run(path: Option<PathBuf>, last: bool) {
+pub(crate) fn run(folder: Option<PathBuf>) {
     let env = |key: &str| std::env::var(key).ok();
     let data = data_folder(cfg!(debug_assertions), env).unwrap_or_else(|| std::env::temp_dir().join("yap"));
     let plugins = Arc::new(Plugins::in_data_folder(&data));
@@ -53,13 +56,7 @@ pub(crate) fn run(path: Option<PathBuf>, last: bool) {
         let _ = std::fs::create_dir_all(folder);
     }
     let windows = Arc::new(Windows::new(settings, store.clone()));
-    let start = match path {
-        Some(path) => Start::Workspace(path),
-        None => match std::env::current_dir().ok().filter(|dir| dir.parent().is_some() && !last) {
-            Some(dir) => Start::Folder(dir),
-            None => Start::Windows,
-        },
-    };
+    let start = folder.map_or(Start::Windows, Start::Workspace);
     let opened = match first_windows(&windows, start) {
         Ok(opened) if !opened.is_empty() => opened,
         Ok(_) => {
@@ -199,7 +196,7 @@ pub(crate) fn run(path: Option<PathBuf>, last: bool) {
 /// The windows yap starts with, for `start`.
 fn first_windows(windows: &Windows, start: Start) -> Result<Vec<Opened>, OpenError> {
     match start {
-        Start::Workspace(path) | Start::Folder(path) => windows.open(&path).map(|opened| vec![opened]),
+        Start::Workspace(path) => windows.open(&path).map(|opened| vec![opened]),
         Start::Windows => Ok(windows.restore(std::env::var_os("HOME").map(PathBuf::from).as_deref())),
     }
 }
@@ -209,9 +206,9 @@ fn first_windows(windows: &Windows, start: Start) -> Result<Vec<Opened>, OpenErr
 #[cfg(target_os = "macos")]
 fn reopen(app: &AppHandle, has_visible_windows: bool) {
     let windows = app.state::<Arc<Windows>>();
-    if let Some(front) = windows.ids().first() {
+    if let Some(front) = windows.front() {
         if !has_visible_windows {
-            windows::focus(app, *front);
+            windows::focus(app, front);
         }
         return;
     }

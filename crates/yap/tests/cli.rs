@@ -21,6 +21,8 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 struct FakeApp {
     windows: Windows,
     shown: Mutex<Vec<(Show, Option<Wait>)>>,
+    /// The windows the app brought to the front.
+    focused: Mutex<Vec<WindowId>>,
     /// The Terminals the commands said they run in.
     terminals: Mutex<Vec<u32>>,
     /// Where it keeps what the windows remember, and, as yap's data folder, its Plugins.
@@ -52,7 +54,9 @@ impl App for FakeApp {
         self.shown.lock().unwrap().push((card, wait));
     }
 
-    fn focus(&self, _window: WindowId) {}
+    fn focus(&self, window: WindowId) {
+        self.focused.lock().unwrap().push(window);
+    }
 
     fn plugins(&self) -> &Plugins {
         &self.plugins
@@ -138,6 +142,7 @@ fn start() -> Running {
     let app = Arc::new(FakeApp {
         windows,
         shown: Mutex::default(),
+        focused: Mutex::default(),
         terminals: Mutex::default(),
         plugins: Plugins::in_data_folder(&folder),
         plugin_cards: Mutex::default(),
@@ -207,6 +212,55 @@ impl Running {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
+}
+
+/// The exit code of `command`, which would start the whole app if it didn't hand over to the one that
+/// runs: killed and failed when it takes longer than `TIMEOUT`.
+fn exit_code(mut command: Command) -> Option<i32> {
+    let mut child = command.spawn().unwrap();
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status.code();
+        }
+        if start.elapsed() > TIMEOUT {
+            child.kill().unwrap();
+            panic!("yap didn't exit: it started a second app");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn yap_without_arguments_while_the_app_runs_opens_its_folder_there_and_exits() {
+    let running = start();
+    let elsewhere = Repo::new();
+
+    let code = exit_code(yap(running.port, &elsewhere.0, &[]));
+
+    assert_eq!(code, Some(0));
+    assert_eq!(running.app.windows.ids().len(), 2);
+}
+
+#[test]
+fn yap_without_arguments_in_a_folder_the_app_has_open_brings_that_window_forward() {
+    let running = start();
+
+    let code = exit_code(yap(running.port, &running.repo.0, &[]));
+
+    assert_eq!(code, Some(0));
+    let front = running.app.windows.front().unwrap();
+    assert_eq!((running.app.windows.ids().len(), running.app.focused.lock().unwrap().clone()), (1, vec![front]));
+}
+
+#[test]
+fn a_launchers_last_flag_while_the_app_runs_brings_its_window_forward_and_exits() {
+    let running = start();
+
+    let code = exit_code(yap(running.port, &running.repo.0, &["--last"]));
+
+    assert_eq!(code, Some(0));
+    assert_eq!(running.app.focused.lock().unwrap().len(), 1);
 }
 
 #[test]

@@ -166,6 +166,7 @@ fn handle(mut request: Request, port: u16, app: &dyn App, waits: &Waits) {
             Err(refusal) => refusal,
             Ok(raw) => match url.as_str() {
                 "/workspace" => parse(&raw).map_or_else(|e| e, |r| workspace(r, app)),
+                "/reopen" => reopen(app),
                 "/save" => parse(&raw).map_or_else(|e| e, |r| save(r, app)),
                 "/open" => parse(&raw).map_or_else(|e| e, |r| open(r, app, waits)),
                 "/history" => parse(&raw).map_or_else(|e| e, |r| history(r, app, waits)),
@@ -291,6 +292,22 @@ fn workspace(request: WorkspaceRequest, app: &dyn App) -> Answer {
         Err(e) => return (409, e.to_string()),
     }
     (200, String::new())
+}
+
+/// `yap` with no folder to open (a launcher's `--last`, or Finder), when yap runs already: its window
+/// used last comes to the front, or with none open the Workspace whose window closed last opens.
+fn reopen(app: &dyn App) -> Answer {
+    if let Some(front) = app.windows().front() {
+        app.focus(front);
+        return (200, String::new());
+    }
+    match app.windows().reopen(app.home().as_deref()) {
+        Some(opened) => {
+            app.open_window(opened.id);
+            (200, String::new())
+        }
+        None => (409, "can't tell which folder to open: HOME isn't set".to_owned()),
+    }
 }
 
 /// `yap save`: the Workspace of the window the command acts on, as a Workspace file.

@@ -329,3 +329,39 @@ fn a_window_without_a_workspace_cant_be_saved_as_one() {
 
     assert!(result.is_err());
 }
+
+#[test]
+fn two_opens_of_one_workspace_at_once_make_one_window() {
+    let (home, app) = (Folder::new(), workspace());
+    let windows = windows(&home);
+    let barrier = std::sync::Barrier::new(2);
+
+    let opened: Vec<_> = std::thread::scope(|scope| {
+        let both = [(); 2].map(|()| {
+            scope.spawn(|| {
+                barrier.wait();
+                windows.open(app.path()).unwrap()
+            })
+        });
+        both.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+
+    assert_eq!(windows.ids().len(), 1);
+    assert_eq!(opened[0].id, opened[1].id);
+    assert_eq!(opened.iter().filter(|o| o.created).count(), 1);
+}
+
+#[test]
+fn the_front_window_is_the_one_used_last() {
+    let (home, (a, b)) = (Folder::new(), (workspace(), workspace()));
+    let windows = windows(&home);
+    assert_eq!(windows.front(), None);
+    let in_a = windows.open(a.path()).unwrap().id;
+    let in_b = windows.open(b.path()).unwrap().id;
+    assert_eq!(windows.front(), Some(in_b));
+
+    windows.used(in_a);
+
+    assert_eq!(windows.front(), Some(in_a));
+}
+

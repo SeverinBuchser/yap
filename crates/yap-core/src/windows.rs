@@ -51,6 +51,8 @@ pub struct Windows {
     settings_file: Option<PathBuf>,
     store: Store,
     state: Mutex<State>,
+    /// Held while a Workspace opens (see `open`).
+    opening: Mutex<()>,
 }
 
 #[derive(Default)]
@@ -66,12 +68,15 @@ impl Windows {
     /// No window yet. Workspaces open with `settings_file` for your Settings, and what's remembered
     /// of the windows is kept in `store`.
     pub fn new(settings_file: Option<PathBuf>, store: Store) -> Self {
-        Self { settings_file, store, state: Mutex::default() }
+        Self { settings_file, store, state: Mutex::default(), opening: Mutex::default() }
     }
 
     /// The window that has `path` (a folder or a Workspace file) open, brought to the front, else a
     /// new one.
     pub fn open(&self, path: &Path) -> Result<Opened, OpenError> {
+        // One open at a time, so two opens of one Workspace can't each find it closed and make a
+        // window apiece. `state` stays free while a Workspace is read.
+        let _opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
         let windows: Vec<_> = self.state().windows.clone();
         for (id, open) in windows {
             if open.is(path)? {
@@ -127,6 +132,11 @@ impl Windows {
     /// Window `id`'s Workspace.
     pub fn get(&self, id: WindowId) -> Option<Arc<OpenWorkspace>> {
         self.state().windows.iter().find(|(w, _)| *w == id).map(|(_, open)| Arc::clone(open))
+    }
+
+    /// The window used last, if any is open.
+    pub fn front(&self) -> Option<WindowId> {
+        self.state().windows.first().map(|(id, _)| *id)
     }
 
     /// The windows that are open, the most recently used first.

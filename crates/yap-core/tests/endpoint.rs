@@ -331,6 +331,29 @@ fn opening_the_workspace_again_brings_its_window_forward() {
 }
 
 #[test]
+fn starting_yap_with_no_folder_while_it_runs_brings_its_window_forward() {
+    let endpoint = start();
+
+    endpoint.post("/reopen", serde_json::json!({})).unwrap();
+
+    let shown = endpoint.app.shown.lock().unwrap();
+    assert_eq!((shown.focused.clone(), shown.made.len()), (vec![endpoint.window], 0));
+}
+
+#[test]
+fn starting_yap_with_no_folder_and_no_window_open_reopens_the_workspace_closed_last() {
+    let endpoint = start();
+    endpoint.app.windows.closed(endpoint.window);
+
+    endpoint.post("/reopen", serde_json::json!({})).unwrap();
+
+    let shown = endpoint.app.shown.lock().unwrap();
+    assert_eq!(shown.made.len(), 1);
+    let reopened = endpoint.app.windows.get(shown.made[0]).unwrap();
+    assert_eq!(reopened.identity(), endpoint.folder.path());
+}
+
+#[test]
 fn opening_another_workspace_opens_a_new_window_and_opening_it_again_brings_it_forward() {
     let endpoint = start();
     let other = Folder::repo(&[("lib/mod.rs", "fn other() {}\n")]);

@@ -383,6 +383,23 @@ pub(crate) fn port() -> u16 {
     std::env::var("YAP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(server::PORT)
 }
 
+/// Asks the app that runs already to do what starting yap would: open `folder` as the Workspace,
+/// which brings forward its window if it has one, or with none (a launcher, Finder) bring its
+/// window forward, or reopen the Workspace closed last. `None` when no app listens, and this one is
+/// to start; else the exit code.
+pub(crate) fn hand_over(folder: Option<&Path>) -> Option<i32> {
+    let port = port();
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    let (route, body) = match folder {
+        Some(folder) => ("/workspace", serde_json::json!({ "path": folder.to_string_lossy() })),
+        None => ("/reopen", serde_json::json!({})),
+    };
+    Some(match client::post(&mut stream, port, route, &body.to_string()) {
+        Ok(_) => 0,
+        Err(e) => fail(&e.to_string()),
+    })
+}
+
 /// Connects to the running app, or starts it for `request`, run in `here`, and waits for it to
 /// listen.
 fn connect(port: u16, request: &Request, here: &Path) -> Result<TcpStream, String> {

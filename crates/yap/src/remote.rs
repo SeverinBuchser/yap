@@ -122,8 +122,8 @@ impl Remote {
 
     /// Tells you `text` in the window used last, or on stderr when none is open.
     pub(crate) fn notice_front(&self, text: String) {
-        match self.windows.ids().first() {
-            Some(id) => self.notice(*id, text),
+        match self.windows.front() {
+            Some(id) => self.notice(id, text),
             None => eprintln!("yap: {text}"),
         }
     }
@@ -142,7 +142,7 @@ impl Remote {
 
     /// Asks you, in the window used last, whether to restart although `text` would stop.
     pub(crate) fn confirm_restart(&self, text: String) {
-        let Some(id) = self.windows.ids().first().copied() else { return };
+        let Some(id) = self.windows.front() else { return };
         self.focus(id);
         self.send(id, Request::ConfirmRestart { text });
     }
