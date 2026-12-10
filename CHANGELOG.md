@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.4.0](https://github.com/SeverinBuchser/yap/compare/v0.3.0...v0.4.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* `yap history` is gone. Use `yap plugin open history --input '{"path":…,"commit":…}'`, with --wait for a Reply as before.
+
+### Features
+
+* Plugins add Actions to other Cards ([110d84c](https://github.com/SeverinBuchser/yap/commit/110d84cf3222f9cf785bcc462d226f0c8780965b))
+* the History is a Built-in Plugin ([dee27e2](https://github.com/SeverinBuchser/yap/commit/dee27e2d7b20553d3afb2a0969d17e065e03e904))
+* the prompt bar picks where Prompts go, a Terminal or a new one ([25f3229](https://github.com/SeverinBuchser/yap/commit/25f3229d970012667f146af4bad98315ff7e7e23))
+
+
+### Bug Fixes
+
+* the search lists Plugins among the views, and says what they do ([5ede78a](https://github.com/SeverinBuchser/yap/commit/5ede78aefc73152de5bf4dfb494b7f1c9a5a9b19))
+* the split fan's outlines morph from one choice to the next ([#36](https://github.com/SeverinBuchser/yap/issues/36)) ([1eba8fa](https://github.com/SeverinBuchser/yap/commit/1eba8fa33ffa3a9274629ec51075995b175b9a24))
+
 ## [0.3.0](https://github.com/SeverinBuchser/yap/compare/v0.2.0...v0.3.0) (2026-12-10)
 
 
