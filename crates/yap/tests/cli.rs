@@ -919,6 +919,17 @@ impl DockerBackend {
         }
     }
 
+    /// The next Terminal it opens, past the lists it still sends the Card: it goes on asking the other
+    /// containers for their shells, so a list can come before the Terminal.
+    fn terminal(&self) -> serde_json::Value {
+        loop {
+            let line = self.lines.recv_timeout(TIMEOUT).expect("the Backend opened no Terminal");
+            if line["to"] != "card" {
+                return line;
+            }
+        }
+    }
+
     /// The next message it sends the Card.
     fn next(&self) -> serde_json::Value {
         let line = self.lines.recv_timeout(TIMEOUT).expect("the Backend sent the Card nothing");
@@ -1011,7 +1022,7 @@ fn the_docker_backend_opens_a_terminal_with_the_richest_shell_in_the_container_t
 
     backend.write(serde_json::json!({ "from": "card", "message": { "shell": "shop-db-1" } }));
 
-    let line = backend.lines.recv_timeout(TIMEOUT).expect("the Backend opened no Terminal");
+    let line = backend.terminal();
     assert_eq!(line, serde_json::json!({ "to": "terminal", "message": "docker exec -it shop-db-1 zsh" }));
 }
 
@@ -1034,8 +1045,8 @@ fn the_docker_backend_opens_no_terminal_for_a_container_that_could_say_more_than
     backend.write(serde_json::json!({ "from": "card", "message": { "shell": "--help" } }));
     backend.write(serde_json::json!({ "from": "card", "message": { "shell": "shop-db-1" } }));
 
-    let line = backend.lines.recv_timeout(TIMEOUT).expect("the Backend opened no Terminal");
-    assert_eq!(line["message"], "docker exec -it shop-db-1 sh", "{line}");
+    let line = backend.terminal();
+    assert_eq!(line, serde_json::json!({ "to": "terminal", "message": "docker exec -it shop-db-1 sh" }));
 }
 
 #[test]
