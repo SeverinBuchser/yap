@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.0](https://github.com/SeverinBuchser/yap/compare/v0.1.0...v0.2.0) (2026-12-10)
+
+
+### Features
+
+* ⌘W closes the Card with Focus, and Focus moves to its place ([#33](https://github.com/SeverinBuchser/yap/issues/33)) ([6538785](https://github.com/SeverinBuchser/yap/commit/6538785ae42ad8666b379eae9b4da7970a36e39d))
+* a File menu opens files and saves and grows the Workspace ([#26](https://github.com/SeverinBuchser/yap/issues/26)) ([7a1cd2a](https://github.com/SeverinBuchser/yap/commit/7a1cd2ae02f09306db403c63f5e2e65c83b9483e))
+* drop Cards on pictures, with outlines of the result ([#29](https://github.com/SeverinBuchser/yap/issues/29)) ([75cc475](https://github.com/SeverinBuchser/yap/commit/75cc475f4522ee4fdd9938dc0d0e0d9513c65fe4))
+* Plugins bring Backends, ship built in, and open from the Search ([#30](https://github.com/SeverinBuchser/yap/issues/30), [#31](https://github.com/SeverinBuchser/yap/issues/31), [#32](https://github.com/SeverinBuchser/yap/issues/32)) ([fcf55c9](https://github.com/SeverinBuchser/yap/commit/fcf55c9edefd3095aca8b739f0a53d32ddbda030))
+
 ## 0.1.0 (2026-12-10)
 
 
