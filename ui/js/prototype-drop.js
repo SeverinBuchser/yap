@@ -166,3 +166,44 @@ export function protoDragEnd() {
   markers?.remove();
   markers = null;
 }
+
+// ---------- the drop, animated ----------
+// Every Card glides from where it was to where the drop put it (FLIP: measure, change, invert,
+// play). The dropped Card glides from its old place (or from the pointer, if it was a hidden tab)
+// and flashes the highlight colour as it lands.
+
+const FLIP_MS = 320, SPRING = "cubic-bezier(.2,.9,.25,1.08)";
+
+/** Where every Card is on screen now. */
+export function protoSnapshot() {
+  const at = new Map();
+  for (const l of leaves(L.root)) at.set(l.card.el, l.card.el.getBoundingClientRect());
+  return at;
+}
+/** Plays the move from `before` to now; `moved` is the dropped Card's node, `up` the mouseup. */
+export function protoFlip(before, moved, up) {
+  for (const l of leaves(L.root)) {
+    const el = l.card.el, to = el.getBoundingClientRect();
+    if (!to.width || !to.height) continue; // a hidden tab
+    let from = before.get(el);
+    const isMoved = l === moved;
+    if (!from || !from.width || !from.height) {
+      if (!isMoved) continue;
+      from = { left: up.clientX - 60, top: up.clientY - 40, width: 120, height: 80 };
+    }
+    const dx = from.left - to.left, dy = from.top - to.top, sx = from.width / to.width, sy = from.height / to.height;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01) continue;
+    el.style.transformOrigin = "0 0";
+    if (isMoved) el.style.zIndex = "50";
+    const anim = el.animate([
+      { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
+      { transform: "none" },
+    ], { duration: FLIP_MS, easing: SPRING });
+    anim.onfinish = anim.oncancel = () => { el.style.transformOrigin = ""; el.style.zIndex = ""; };
+  }
+  moved.card.el.animate([
+    { boxShadow: "0 0 0 2px var(--yap-highlight), 0 0 24px color-mix(in srgb, var(--yap-highlight) 50%, transparent)" },
+    { boxShadow: "0 0 0 2px var(--yap-highlight), 0 0 24px color-mix(in srgb, var(--yap-highlight) 50%, transparent)", offset: 0.6 },
+    { boxShadow: "0 0 0 0 transparent" },
+  ], { duration: FLIP_MS + 500, easing: "ease-out" });
+}

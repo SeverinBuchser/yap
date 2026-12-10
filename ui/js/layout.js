@@ -9,7 +9,7 @@
 // dot, a mark while an Agent waits on it), and `saved()` what's saved of it, or null when it doesn't come back.
 
 import { h } from "./dom.js";
-import { protoDropAt, protoDragEnd } from "./prototype-drop.js"; // PROTOTYPE (#29)
+import { protoDropAt, protoDragEnd, protoSnapshot, protoFlip } from "./prototype-drop.js"; // PROTOTYPE (#29)
 
 /** The gap between Cards, in px, as in style.css (`--gap`). */
 export const GAP = 8;
@@ -412,7 +412,7 @@ export function startDrag(e, what, label, onDragged) {
       zone.firstChild.textContent = drop.label; // PROTOTYPE (#29)
     };
     addEventListener("mousemove", move);
-    addEventListener("mouseup", () => {
+    addEventListener("mouseup", (up) => {
       removeEventListener("mousemove", move);
       ghost.remove();
       zone.remove();
@@ -423,11 +423,13 @@ export function startDrag(e, what, label, onDragged) {
       let { target } = drop;
       if (what.node) {
         const m = what.node, keep = target.type !== "leaf" ? leaves(target).find((l) => l !== m) : null;
+        const before = protoSnapshot(); // PROTOTYPE (#29)
         remove(m);
         if (!find(target.id)) target = keep || L.root;
         place(m, target, drop.zone);
         L.mru = [m.id, ...L.mru.filter((x) => x !== m.id)];
         render();
+        protoFlip(before, m, up); // PROTOTYPE (#29)
       } else {
         addCard(L.newViewer(what.file), { beside: target, zone: drop.zone });
       }
