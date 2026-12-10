@@ -1051,6 +1051,26 @@ fn the_docker_backend_exits_when_its_card_closes() {
 }
 
 #[test]
+fn the_docker_backend_sends_nothing_when_docker_only_lists_networks_in_another_order() {
+    let backend = DockerBackend::start(true);
+    backend.next();
+    let list = std::fs::read_to_string(backend.file("ps.jsonl")).unwrap();
+    std::fs::write(
+        backend.file("ps.jsonl"),
+        list.replace(r#""Networks":"shop_default""#, r#""Networks":"shop_default,proxy""#),
+    )
+    .unwrap();
+    backend.next();
+
+    let list = std::fs::read_to_string(backend.file("ps.jsonl")).unwrap();
+    std::fs::write(backend.file("ps.jsonl"), list.replace("shop_default,proxy", "proxy,shop_default")).unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    std::fs::write(backend.file("ps.jsonl"), list.replace(r#""State":"exited""#, r#""State":"dead""#)).unwrap();
+
+    assert_eq!(backend.next()[2]["State"], "dead", "it sent the list again only for the networks' order");
+}
+
+#[test]
 fn the_docker_backend_sends_nothing_when_only_the_times_docker_shows_moved_on() {
     let backend = DockerBackend::start(true);
     backend.next();

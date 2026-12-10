@@ -188,8 +188,13 @@ fn richest_shell(id: &str) -> Option<&'static str> {
     })
 }
 
+/// The lists Docker gives as one comma-separated string in an order that can change from one
+/// `docker ps` to the next.
+const UNORDERED: [&str; 3] = ["Networks", "Mounts", "Labels"];
+
 /// The containers without the times Docker shows, which move on by themselves ("Up 2 hours", "9
-/// days ago"): what has to change for the Card to hear of it. The state, health and exit code stay.
+/// days ago"), and with the `UNORDERED` lists sorted: what has to change for the Card to hear of
+/// it. The state, health and exit code stay.
 fn steady(containers: &serde_json::Value) -> serde_json::Value {
     let mut steady = containers.clone();
     for container in steady.as_array_mut().into_iter().flatten().filter_map(serde_json::Value::as_object_mut) {
@@ -201,6 +206,13 @@ fn steady(containers: &serde_json::Value) -> serde_json::Value {
                 status.split('(').skip(1).filter_map(|rest| rest.split_once(')')).map(|(mark, _)| format!(" ({mark})"));
             let status = std::iter::once(first.to_owned()).chain(marks).collect::<String>();
             container.insert("Status".to_owned(), status.into());
+        }
+        for key in UNORDERED {
+            if let Some(list) = container.get(key).and_then(serde_json::Value::as_str) {
+                let mut items: Vec<&str> = list.split(',').collect();
+                items.sort_unstable();
+                container.insert(key.to_owned(), items.join(",").into());
+            }
         }
     }
     steady
