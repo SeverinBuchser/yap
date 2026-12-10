@@ -116,11 +116,13 @@ function dropB(x, y, moving) {
 }
 
 // ---------- C: markers ----------
-const M = 30, MGAP = 6;
+const M = 40, MH = 32, MGAP = 6;
 let markers = null;
-const GLYPH = { center: "⧉", left: "◧", right: "◨", top: "⬒", bottom: "⬓" };
+/** The split button's pictures (splitmenu.js), with left and top added: the Card, and a pink one
+ *  arriving on that side or as a tab. Hovering a marker plays it. */
+const picture = (zone) => h("span", { class: `pic z-${zone}` }, h("i", { class: "old" }), h("i", { class: "new" }), h("i", { class: "tabs" }, h("b"), h("b")));
 function markerEl(zone, left, top, whole) {
-  return h("div", { class: "p29-marker" + (whole ? " whole" : ""), "data-zone": zone, style: `left:${left}px;top:${top}px;width:${M}px;height:${M}px` }, GLYPH[zone]);
+  return h("div", { class: "p29-marker" + (whole ? " whole" : ""), "data-zone": zone, style: `left:${left}px;top:${top}px;width:${M}px;height:${MH}px` }, picture(zone));
 }
 function paintMarkers(card) {
   if (!markers) { markers = h("div", { class: "p29-markers" }); document.body.append(markers); }
@@ -129,12 +131,13 @@ function paintMarkers(card) {
     markers.dataset.key = key;
     const kids = [];
     const st = document.getElementById("tree").getBoundingClientRect();
-    const mx = st.left + st.width / 2 - M / 2, my = st.top + st.height / 2 - M / 2;
+    const mx = st.left + st.width / 2 - M / 2, my = st.top + st.height / 2 - MH / 2;
     kids.push(markerEl("left", st.left + 4, my, true), markerEl("right", st.right - M - 4, my, true),
-      markerEl("top", mx, st.top + 4, true), markerEl("bottom", mx, st.bottom - M - 4, true));
+      markerEl("top", mx, st.top + 4, true), markerEl("bottom", mx, st.bottom - MH - 4, true));
     if (card) {
-      const r = card.el.getBoundingClientRect(), cx = r.left + r.width / 2 - M / 2, cy = r.top + r.height / 2 - M / 2, d = M + MGAP;
-      kids.push(markerEl("center", cx, cy), markerEl("left", cx - d, cy), markerEl("right", cx + d, cy), markerEl("top", cx, cy - d), markerEl("bottom", cx, cy + d));
+      const r = card.el.getBoundingClientRect(), cx = r.left + r.width / 2 - M / 2, cy = r.top + r.height / 2 - MH / 2;
+      const dx = M + MGAP, dy = MH + MGAP;
+      kids.push(markerEl("center", cx, cy), markerEl("left", cx - dx, cy), markerEl("right", cx + dx, cy), markerEl("top", cx, cy - dy), markerEl("bottom", cx, cy + dy));
     }
     markers.replaceChildren(...kids);
   }
