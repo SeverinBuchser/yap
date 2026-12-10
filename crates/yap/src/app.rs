@@ -79,7 +79,7 @@ pub(crate) fn run(path: Option<PathBuf>, last: bool) {
             let (windows, sessions, waits) = (Arc::clone(&windows), Arc::clone(&sessions), Arc::clone(&waits));
             let plugins = Arc::clone(&plugins);
             move |app| {
-                let launch = Launch { integration: integration(), claude_plugin: claude_plugin(app.handle()) };
+                let launch = Launch { integration: integration(), claude_plugin: claude_plugin(app.handle(), &data) };
                 app.manage(Arc::new(Registry::new(store, launch)));
                 let remote = Arc::new(Remote::new(app.handle().clone(), Arc::clone(&windows), sessions, plugins));
                 app.manage(Arc::clone(&remote));
@@ -355,14 +355,15 @@ const CLAUDE_PLUGIN_FILES: [(&str, &str); 2] = [
 
 /// The folder of yap's Claude Code plugin (ADR 0006): the repository's copy in a dev build, so
 /// changes to the skill show at once, else the one bundled with the app on macOS, and on Linux the
-/// one the binary carries, written to yap's own temp folder.
-fn claude_plugin(app: &AppHandle) -> Option<PathBuf> {
+/// one the binary carries, written to `data`, yap's own folder: the temp folder is shared, where
+/// another user could plant a plugin for Claude to load.
+fn claude_plugin(app: &AppHandle, data: &Path) -> Option<PathBuf> {
     let dir = if cfg!(debug_assertions) {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../claude-plugin")
     } else if cfg!(target_os = "macos") {
         app.path().resource_dir().ok()?.join("claude-plugin")
     } else {
-        let dir = std::env::temp_dir().join(format!("yap-{}", yap_core::VERSION)).join("claude-plugin");
+        let dir = data.join(format!("claude-plugin-{}", yap_core::VERSION));
         // Best effort: without it, Claude in yap only lacks the yap skill.
         write_claude_plugin(&dir)
             .inspect_err(|e| eprintln!("yap: can't write yap's Claude Code plugin to {}: {e}", dir.display()))
