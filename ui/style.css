@@ -76,7 +76,9 @@ body.resizing-y { cursor: row-resize; user-select: none; }
 /* The padding sits outside .terminal, so the fit addon measures only the grid's room. */
 .termcard > .frame { flex: 1; min-height: 0; padding: 8px 4px 8px 10px; }
 .termcard .terminal { height: 100%; }
-.xterm .xterm-viewport { scrollbar-color: var(--yap-border) transparent; }
+/* xterm.js 6 paints the Theme's background on its scrollable element only: the viewport behind it
+   keeps xterm.css's black, which showed as a bar under the last row. */
+.xterm .xterm-viewport { scrollbar-color: var(--yap-border) transparent; background-color: var(--yap-terminal-background); }
 .grow { flex: 1; min-height: 0; min-width: 0; }
 .none { height: 100%; display: grid; place-items: center; color: var(--yap-text-muted); padding: 20px; text-align: center; }
 
