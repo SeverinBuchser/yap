@@ -73,7 +73,7 @@
     },
     /** Names the Card's tab. */
     setTitle: (text) => toHost({ type: "title", text: String(text) }),
-    /** Puts `items` in the Card's top bar, drawn by yap as its own Cards' are; see docs/plugins.md. */
+    /** Puts `items` in the Card's top bar, drawn by yap as its own Cards' are; see docs/plugins/frontend.md. */
     setHead: (items) => toHost({ type: "head", items: json(items) }),
     /** Sends the command that opened the Card a message. */
     send: (message) => toHost({ type: "send", message: json(message) }),
@@ -84,7 +84,7 @@
     /** Opens `{ root, path }`, a file of the Workspace, in a new Viewer. yap checks it's one. */
     openFile: (file) => toHost({ type: "openFile", root: String(file?.root ?? ""), path: String(file?.path ?? "") }),
     /** Adds a Reference to the next Prompt or Reply, in a Card with a prompt bar: `{ chip, say,
-     *  reply, file }`, see docs/plugins.md. */
+     *  reply, file }`, see docs/plugins/frontend.md. */
     reference: (reference) => toHost({ type: "reference", reference: json(reference) }),
     /** `text` as HTML, its tokens wrapped in `<span class="t-…">` for the language `path`'s
      *  extension names, in the Theme's colours; escaped text for a language yap doesn't know. */

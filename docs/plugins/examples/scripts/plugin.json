@@ -1,0 +1,5 @@
+{
+  "name": "scripts",
+  "interface": 1,
+  "backend": ["node", "backend.mjs"]
+}

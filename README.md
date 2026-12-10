@@ -150,17 +150,25 @@ Your [Settings](docs/settings.md) (the font, its size, the zoom, the default Age
 A Plugin draws one kind of Card. Its Frontend is web code that yap runs in a sandbox, installed in yap's own folder. It may bring a Backend: a program yap runs beside each of its Cards, with your rights, so installing one asks first. A Card of a Plugin with a Backend comes back with the Layout.
 
 ```sh
-yap plugin install ./echo       # copy a Plugin in (or update it); --yes installs a Backend without asking
+yap plugin install ./pick       # copy a Plugin in (or update it); --yes installs a Backend without asking
 yap plugin list                 # the Plugins yap can open, built in or installed, with each Backend's command
-yap plugin open echo in.json --wait   # open its Card, and print its response as JSON
-yap plugin open echo in.json --wait --messages   # also pass each JSON line of stdin to the Plugin, and print what it sends
+yap plugin open pick question.json --wait   # open its Card, and print its response as JSON
+yap plugin open pick question.json --wait --messages   # also pass each JSON line of stdin to the Plugin, and print what it sends
 yap plugin send docker refresh  # send every Card of a Plugin in the window (or one Card, by its id) a message
-yap plugin uninstall echo
+yap plugin uninstall pick
 ```
 
 yap ships **Built-in Plugins**, which need no install and can't be uninstalled. The first is **docker**: Docker's containers, grouped by Compose project, with start, stop and restart, a shell in a running container in a new Terminal, and a button to copy each name and ID.
 
-[The guide to Plugins](docs/plugins.md) has the files a Plugin is made of, the interface it gets, how a Backend talks to its Card, and what a Plugin can't do.
+#### Writing a Plugin
+
+A Plugin is three files: `plugin.json`, `index.html` and `plugin.js`. Write your first one with [the guide to Plugins](docs/plugins.md), then look things up in the references:
+
+- [`plugin.json`](docs/plugins/manifest.md): the name, the interface, the Backend, the prompt bar and Actions.
+- [The Frontend](docs/plugins/frontend.md): the `yap` object a Plugin's page calls, its top bar, References, colours and keys. [`yap.d.ts`](docs/plugins/yap.d.ts) declares it for your editor.
+- [The Backend](docs/plugins/backend.md): the JSON lines a Backend reads and writes, and its life.
+- [Commands](docs/plugins/commands.md): `yap plugin install`, `open`, `send` and the rest, and what they print.
+- [Examples](docs/plugins/examples/): `pick` asks you a question, and `scripts` runs the Workspace's npm scripts through a Backend.
 
 ### Shortcuts
 
