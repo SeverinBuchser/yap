@@ -240,7 +240,7 @@ crates/yap-core/shell        the shell integration scripts for zsh, bash and fis
 crates/yap-core/src/plugin   Plugins: installing them, their Cards, Backends, and the Built-in Plugins' Backends
 crates/yap                   the Tauri app and the `yap` CLI, one binary
 plugins/                     the Built-in Plugins, embedded in the binary (a dev build reads them from here)
-claude-plugin/               the Claude Code plugin with the yap skill, bundled with the app (carried in the binary on Linux)
+claude-plugin/               the Claude Code plugin with the yap skill and status line, bundled with the app (carried in the binary on Linux)
 install.sh                   installs a release
 packaging/                   packages a build as a release asset (with the Linux launcher entry and icons), and tests install.sh
 scripts/vendor-xterm.sh      copies xterm.js into ui/vendor

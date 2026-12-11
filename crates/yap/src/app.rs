@@ -344,9 +344,12 @@ fn integration() -> Option<ShellIntegration> {
 
 /// The files of yap's Claude Code plugin, as the repository has them, for the build to carry: a Linux
 /// release is one binary, with no bundle to put them in.
-const CLAUDE_PLUGIN_FILES: [(&str, &str); 2] = [
+const CLAUDE_PLUGIN_FILES: [(&str, &str); 5] = [
     (".claude-plugin/plugin.json", include_str!("../../../claude-plugin/.claude-plugin/plugin.json")),
     ("skills/yap/SKILL.md", include_str!("../../../claude-plugin/skills/yap/SKILL.md")),
+    ("hooks/hooks.json", include_str!("../../../claude-plugin/hooks/hooks.json")),
+    ("hooks/register.tsx", include_str!("../../../claude-plugin/hooks/register.tsx")),
+    ("types/index.d.ts", include_str!("../../../claude-plugin/types/index.d.ts")),
 ];
 
 /// The folder of yap's Claude Code plugin (ADR 0006): the repository's copy in a dev build, so

@@ -1,3 +1,5 @@
 /target
 node_modules/
 crates/yap/gen/
+# Written by Claude Code when it loads the plugin, for editors
+claude-plugin/.claude-plugin/types/

@@ -96,7 +96,7 @@ _Avoid_: Preferences window, settings page
 
 **Plugin**:
 What draws one kind of Card and responds to whoever opened it: a Frontend, and maybe a Backend. It is a Built-in Plugin or one you installed. A command opens its Card with `yap plugin open`, giving it an input, and with `--wait` waits for its response (`docs/plugins.md`).
-_Avoid_: extension, add-on, the Claude Code plugin (that's `claude-plugin/`, which gives Claude Code in yap its skill)
+_Avoid_: extension, add-on, the Claude Code plugin (that's `claude-plugin/`, which gives Claude Code in yap its skill and status line)
 
 **Frontend**:
 The part of a Plugin that draws its Card: web code that yap runs in a sandbox, which can do only what yap's plugin interface allows.
