@@ -39,12 +39,15 @@ export const stateDot = (state, title = state) => (state ? h("span", { class: `d
 export function createTerminal(hooks, headExtras, { dir = null, conversation = null, run = null, prompt = null } = {}) {
   const title = h("span", { class: "title", title: "What runs in this Terminal" }, "shell");
   const dot = h("span", { class: "dotslot" });
+  // Its number, as its `YAP_TERMINAL` and the reply bar give it, shown once its Session started;
+  // a narrow Card drops the word "terminal".
+  const number = h("span", { class: "termid", hidden: true });
   const cancel = (e) => { e.stopPropagation(); cancelQueue(card.id).catch((err) => console.error("yap:", err)); };
   const queuedTitle = "Prompts waiting for this Terminal: click to cancel them";
   const queued = h("button", { class: "queued", hidden: true, title: queuedTitle, onclick: cancel });
   const screen = h("div", { class: "terminal" });
   const close = h("button", { class: "chip", title: "Close: ends what runs in it", onclick: () => hooks.close(card) }, "✕");
-  const head = h("div", { class: "toolbar head" }, h("span", { class: "grip" }, "⠿"), iconOf(TERMINAL), dot, title, queued, h("div", { class: "spacer" }));
+  const head = h("div", { class: "toolbar head" }, h("span", { class: "grip" }, "⠿"), iconOf(TERMINAL), dot, title, number, queued, h("div", { class: "spacer" }));
   const el = h("div", { class: "card termcard" }, head, h("div", { class: "frame" }, screen));
 
   const term = new Terminal({
@@ -156,6 +159,9 @@ export function createTerminal(hooks, headExtras, { dir = null, conversation = n
       // Closed before its Session was there.
       if (disposed) { invoke("close_session", { id }).catch(() => {}); return; }
       card.id = id;
+      number.replaceChildren(h("span", { class: "long" }, "terminal "), `#${id}`);
+      number.title = `Terminal ${id}: its YAP_TERMINAL`;
+      number.hidden = false;
       const rename = () => sessionRunning(id).then((running) => {
         card.running = running;
         if (!running || running.name === title.textContent) return;

@@ -71,6 +71,7 @@ body.resizing-y { cursor: row-resize; user-select: none; }
 .crumbs { font: 12px var(--mono); color: var(--yap-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 1; }
 .crumbs b { color: var(--yap-text); font-weight: normal; }
 .termcard .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.termcard .termid { flex: none; font: 11px var(--mono); color: var(--yap-text-muted); font-variant-numeric: tabular-nums; }
 .gico { display: inline-grid; place-items: center; flex: none; color: var(--yap-accent); }
 .tab .gico, .tab .sico { color: inherit; }
 /* The padding sits outside .terminal, so the fit addon measures only the grid's room. */
@@ -201,7 +202,7 @@ body.resizing-y { cursor: row-resize; user-select: none; }
   .crumbs .d, .toolbar .stat { display: none; }
   .seg button { padding: 3px 7px; }
   .md table { font-size: 12px; }
-  .head .note { display: none; }
+  .head .note, .termid .long { display: none; }
 }
 @container viewer (max-width: 480px) {
   .toolbar { gap: 6px; padding: 6px 8px; }
