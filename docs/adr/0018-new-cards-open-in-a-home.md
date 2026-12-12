@@ -22,7 +22,7 @@ What stays: a Card you place yourself (the split button, a drop, the prompt bar'
 - **Keep finding a free side**: the Card lands somewhere new each time, and the Layout deepens with every Card.
 - **Always beside the Opener**: as unpredictable as a free side once there are a few Splits, and a Split per Card.
 - **A Home per kind of Card** (Viewers with Viewers, Plugin Cards with Plugin Cards): more places to keep track of, for little gain. Only Terminals get their own, since a Terminal is where you work, not what you read.
-- **A Home you pin, and a mark showing it**: a button, a fan choice, a ⌘P command, a ghost tab, a ribbon, a dog-ear, a map of the Layout in the title bar were all tried (#41, branch `prototype/41-pin-home`). Each put a control and a mark on screen for something that should just follow what you use. Where Cards go is yap's call, not one more setting to keep in mind.
+- **A Home you pin, and a mark showing it**: a button, a fan choice, a ⌘P command, a ghost tab, a ribbon, a dog-ear, a map of the Layout in the title bar were all tried in a prototype (#41). Each put a control and a mark on screen for something that should just follow what you use. Where Cards go is yap's call, not one more setting to keep in mind.
 - **Terminals split beside the Terminal used last**, to watch two Sessions at once: a Split you can make yourself with the split button; doing it for every Terminal a command opens deepens the Layout.
 - **Enter or ⌘S to keep a Loose Viewer**: ⌘K Enter is VS Code's "Keep Editor", which is where the Loose Viewer comes from, and ⌘S reads as saving, which a Viewer can't do.
 - **No Loose Viewer, close Viewers by hand**: the Home's tab strip fills with files glanced at once.
