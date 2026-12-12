@@ -67,3 +67,12 @@ An editing mode for the Viewer, so a file opens in yap itself and not in another
 
 - The first use is your settings file: the Settings Card's "Edit settings.json" link would open it in yap rather than in your system's text editor, which on Linux is often the wrong app for a `.json` file.
 - Open questions: edit any file, or only the ones yap owns? Which keys and features does it need before it stops being a toy: undo, search and replace, syntax highlighting it already has?
+
+## Shortcut overview
+
+A list of yap's keyboard shortcuts, so you can find one without reading the docs.
+
+- Every shortcut, in the keys of your platform: ⌘P on macOS, Ctrl+Shift+P on Linux.
+- The window's shortcuts (⌘P, ⇧⌘F, ⌘W, ⌘D…) and each kind of Card's own keys, such as a Viewer's Esc, Tab and ← →, grouped by where they work.
+- Written from the same table the key handling reads, so the list can't drift from what the keys do.
+- Open questions: a Card of its own, or an overlay over the window, as `?` or ⌘/ opens in other apps? Does ⌘P show each command's shortcut beside it too (see Commands)? Can you change a shortcut from it later?
