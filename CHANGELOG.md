@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.0](https://github.com/SeverinBuchser/yap/compare/v0.5.1...v0.6.0) (2026-12-12)
+
+
+### Features
+
+* a request that opens a Card names its Opener, and whether a command waits on it ([#41](https://github.com/SeverinBuchser/yap/issues/41)) ([d0fcdf9](https://github.com/SeverinBuchser/yap/commit/d0fcdf990ea1653a5a45eed4e2e140fe571ce71e))
+* a Terminal's Card shows its number in its header ([cdf6520](https://github.com/SeverinBuchser/yap/commit/cdf6520a18f4538be1a83ec0e8eeae0aeaabc207))
+* Claude in yap shows its Terminal and the Replies it waits on in its status line ([7dbaf6d](https://github.com/SeverinBuchser/yap/commit/7dbaf6d556984696fb2d9f89c386cb7f509dfbed))
+* new Cards open in a Home, never over their Opener, and a file opened to look is the Loose Viewer ([#41](https://github.com/SeverinBuchser/yap/issues/41)) ([1be7fe0](https://github.com/SeverinBuchser/yap/commit/1be7fe0c344b7010ae99f18ca281787987d49f70))
+* the window's title is the Workspace's name, as in VS Code ([078e9e6](https://github.com/SeverinBuchser/yap/commit/078e9e639131881ae10a2383fb6e58331b59f260))
+
 ## [0.5.1](https://github.com/SeverinBuchser/yap/compare/v0.5.0...v0.5.1) (2026-12-10)
 
 
