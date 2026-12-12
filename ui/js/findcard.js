@@ -4,8 +4,8 @@
 import { h, base, dir } from "./dom.js";
 import { findText } from "./backend.js";
 import { icon, kindOf } from "./render.js";
-import { closeCard, focusedViewer, nodeOfCard, refresh, touch } from "./layout.js";
-import { hooks, openFile } from "./viewer.js";
+import { closeCard, nodeOfCard, refresh } from "./layout.js";
+import { hooks, lookAt } from "./viewer.js";
 import { badgeEls, refreshWorkspace } from "./workspace.js";
 import { EVERYWHERE, scopePicker, searchIcon } from "./search.js";
 import { onOptions, optionButton, options } from "./find.js";
@@ -113,10 +113,10 @@ export class FindCard {
     this.rows[this.sel]?.el.scrollIntoView({ block: "nearest" });
   }
 
-  /** Opens `row`'s match: in the Viewer used last, else in a new one beside this Card. */
+  /** Opens `row`'s match only to look at it: where a Viewer shows its file, else in the Loose
+   *  Viewer, never over this Card (ADR 0018). */
   pick({ file, match }) {
-    if (!focusedViewer()) touch(nodeOfCard(this).id);
-    openFile({ root: file.root, path: file.path }).card.reveal(match);
+    lookAt({ root: file.root, path: file.path }, { opener: nodeOfCard(this) }).card.reveal(match);
   }
 
   paintStatus() {

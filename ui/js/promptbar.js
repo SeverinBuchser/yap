@@ -104,12 +104,16 @@ async function send(bar) {
     no_integration: `${sent.name} has no shell integration: nothing sent`,
   }[sent.kind];
   toast(said || sent.kind);
-  if (["sent", "started", "queued"].includes(sent.kind)) clear(bar);
+  if (!["sent", "started", "queued"].includes(sent.kind)) return;
+  // A Prompt sent from the Loose Viewer keeps it (ADR 0018).
+  bar.card.keep?.();
+  clear(bar);
 }
 
 /** Opens a new Terminal on side `zone` of the bar's Card, starting the Agent with the Prompt. */
 async function sendToNew(bar, zone) {
   if (!hasPrompt(bar)) return;
+  bar.card.keep?.();
   barHooks.newTerminal(bar.card, zone, await promptText(bar, { fresh: true }));
   toast(`Starting ${W.agent} in a new Terminal`);
   // The new Terminal is the one used last: it's the Target from now on.
@@ -409,6 +413,8 @@ export function wireReferences() {
     if (!pending) return;
     const { viewer, ...reference } = pending;
     pending = null;
+    // A Reference added from the Loose Viewer keeps it (ADR 0018).
+    viewer.keep();
     addReference(reference);
     if (focus) focusBar(viewer);
   };

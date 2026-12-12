@@ -4,7 +4,8 @@
 // can go: five on the Card under the pointer (its four sides, and the middle for a tab), and four
 // dashed ones at the window's edges, which put it beside everything. Only a drop on a picture
 // counts. While the pointer is on one, outlines show where every Card will be after the drop, the
-// dropped one in pink. The split button's fan shows the same outlines for its choices.
+// dropped one in pink. The split button's fan shows the same outlines for its choices, and a Card
+// that opens without taking Focus flashes one on the place it landed in (ADR 0018).
 
 import { h } from "./dom.js";
 import { L, find, parentOf, leaves, nodeOfCard, besideTarget, preview, shownStack } from "./layout.js";
@@ -17,6 +18,8 @@ const PIC_GAP = 6;
 const EDGE_INSET = 4;
 /** How long outlines take to fade out, as in style.css (`.outlines`). */
 const FADE_MS = 160;
+/** How long a landing outline stays before it fades: long enough to catch the eye. */
+const FLASH_MS = 900;
 
 /** A little picture of a drop on side `zone`: the Card, and a pink one arriving on that side or as
  *  a tab. The split button's fan shows the same ones. */
@@ -149,3 +152,16 @@ export function fanPreview(card, zone, fresh = { kind: "search", label: "Search"
 }
 /** The fan's outlines go. */
 export const fanPreviewEnd = () => showOutlines(null);
+
+// ---------- where a Card landed ----------
+/** Flashes the pink outline on `rect`, named `label`: where a Card that didn't take Focus landed
+ *  (ADR 0018). It sits apart from the drop previews, so a drag at the same time keeps its own. */
+export function flashPlace(rect, label) {
+  const layer = h("div", { class: "outlines landed" },
+    h("div", { class: "outline moved", style: `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px` }, h("span", {}, label)));
+  document.body.append(layer);
+  setTimeout(() => {
+    layer.classList.add("leaving");
+    setTimeout(() => layer.remove(), FADE_MS);
+  }, FLASH_MS);
+}

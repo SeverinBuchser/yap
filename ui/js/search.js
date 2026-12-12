@@ -138,6 +138,7 @@ export class Search {
   /** A Search over the Workspace. `zone` is the side it was added on ("right", "bottom" or
    *  "center"), which decides how it slides in. It takes the focus unless `focus` is false. */
   constructor(zone = "center", { focus = true } = {}) {
+    this.zone = zone;
     this.q = "";
     this.sel = 0;
     this.scope = EVERYWHERE;
@@ -194,6 +195,12 @@ export class Search {
       e.stopPropagation();
       closeCard(nodeOfCard(this));
     }
+  }
+
+  /** Whether a split button put it on a side of a Card: a file picked in it is where you wanted it,
+   *  so its Viewer isn't loose (ADR 0018). */
+  onASide() {
+    return this.zone === "right" || this.zone === "bottom";
   }
 
   /** Puts what was picked in this Card's place. */

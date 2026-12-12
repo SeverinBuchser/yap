@@ -4,12 +4,16 @@
 //
 // A node is { id, type: "leaf", card } or { id, type: "row" | "col" | "stack", kids, sizes }.
 // A card is a Terminal, a Viewer, a Search, the Find Card, the Settings Card or a Plugin's (the History's among them):
-// { kind, el, closable(), label(), iconEl(), title(), saved(), badges?(), dispose?() }, kind being "terminal",
-// "viewer", "search", "find", "settings" or "plugin"; `badges()` gives what its tab shows after the name (an Agent's
-// dot, a mark while an Agent waits on it), and `saved()` what's saved of it, or null when it doesn't come back.
+// { kind, el, closable(), label(), iconEl(), title(), saved(), badges?(), waited?(), loose?, keep?(), dispose?() },
+// kind being "terminal", "viewer", "search", "find", "settings" or "plugin"; `badges()` gives what its tab shows after
+// the name (an Agent's dot, a mark while an Agent waits on it), `saved()` what's saved of it, or null when it doesn't
+// come back, `waited()` whether something waits on it (`--wait`), and `loose` whether it's the Loose Viewer, which
+// `keep()` keeps.
+//
+// A Card opened without a place picked goes to its Home and never covers its Opener (ADR 0018): `openCard`.
 
 import { h } from "./dom.js";
-import { dropAt, dragEnd } from "./drop.js";
+import { dropAt, dragEnd, flashPlace } from "./drop.js";
 
 /** The gap between Cards, in px, as in style.css (`--gap`). */
 export const GAP = 8;
@@ -22,9 +26,11 @@ let nextId = 0;
 const leaf = (card) => ({ id: "c" + ++nextId, type: "leaf", card });
 const split = (type, kids, sizes) => ({ id: "n" + ++nextId, type, kids, sizes: sizes || kids.map(() => 1) });
 
-/** The Layout, and the Cards from most to least recently used. `lastCard()` makes the Card that
+/** The Layout; the Cards from most to least recently used (`mru`, Focus first); and from most to
+ *  least recently brought forward (`front`), which says what each Stack shows: a Card a command
+ *  opens is shown in its Stack without taking Focus (ADR 0018). `lastCard()` makes the Card that
  *  takes the place of the last one when it closes. */
-export const L = { root: null, mru: [], termMin: { w: 520, h: 280 }, onChange: () => {}, newViewer: null, lastCard: null };
+export const L = { root: null, mru: [], front: [], termMin: { w: 520, h: 280 }, onChange: () => {}, newViewer: null, lastCard: null };
 
 /** Starts the Layout as `saved` (see `save`) had it, `make(card)` making each Card from what was
  *  saved of it. */
@@ -39,6 +45,7 @@ export function start(saved, make) {
   };
   L.root = normalize(build(saved));
   L.mru = [...used.keys()].sort((a, b) => used.get(a) - used.get(b));
+  L.front = [...L.mru];
 }
 
 /** The Layout as it's saved: `{ type: "leaf", card, used }`, `used` counting the Cards used more
@@ -83,10 +90,17 @@ export const nodeOfCard = (card) => leaves(L.root).find((l) => l.card === card);
 export const focused = () => find(L.mru[0]);
 /** The Card of `kind` used last, if any. */
 export const lastUsed = (kind) => L.mru.map((id) => find(id)).find((n) => n && n.card.kind === kind);
-/** The Viewer used last, if any. */
-export const focusedViewer = () => lastUsed("viewer");
-/** What a Stack shows: the Card inside it you used last. */
-const activeOf = (n) => { const ids = leaves(n).map((l) => l.id); return L.mru.find((id) => ids.includes(id)) || ids[0]; };
+/** What a Stack shows: the Card inside it brought forward last, by using it or opening it there. */
+const activeOf = (n) => { const ids = leaves(n).map((l) => l.id); return L.front.find((id) => ids.includes(id)) || ids[0]; };
+/** Marks the Card of `id` used: it has Focus, and its Stack shows it. */
+function use(id) {
+  L.mru = [id, ...L.mru.filter((x) => x !== id)];
+  forward(id);
+}
+/** Brings the Card of `id` forward in its Stack, leaving Focus where it is. */
+function forward(id) {
+  L.front = [id, ...L.front.filter((x) => x !== id)];
+}
 
 // Tidy up after a change: a Split with one Card is just that Card, and a Stack in a Stack joins it.
 // A row in a row stays a level of its own, so every Split you make folds on its own.
@@ -130,30 +144,98 @@ export const besideTarget = (n) => { const p = parentOf(n.id); return p && p.typ
 
 /** Marks the Card of `id` used, and shows it if it's in a Stack. */
 export function touch(id) {
-  if (L.mru[0] === id) return;
-  L.mru = [id, ...L.mru.filter((x) => x !== id)];
+  if (L.mru[0] === id && L.front[0] === id) return;
+  use(id);
   refresh();
 }
 
-/** Adds `card` as a new Card: on side `zone` of `beside` (a node), or, without one, beside the
- *  Viewer used last on the first side where it fits without folding anything, else in its
- *  Stack. */
-export function addCard(card, { beside = null, zone = null } = {}) {
+/** Shows the Card of node `n` in its Stack without giving it Focus, and outlines the place it's in
+ *  (ADR 0018): a command showed it, and what you type keeps going where it went. */
+export function showCard(n) {
+  forward(n.id);
+  refresh();
+  flash(n);
+}
+
+/** Adds `card` as a new Card on side `zone` of `beside` (a node), where you put it: the split
+ *  button, a drop, the prompt bar's new Terminal. It takes Focus. */
+export function addCard(card, { beside, zone }) {
   const n = leaf(card);
   attach(n);
-  if (beside) place(n, besideTarget(beside), zone);
-  else {
-    const anchor = focusedViewer() || find(L.mru[0]) || L.root;
-    const target = besideTarget(anchor);
-    const r = anchor.card.el.getBoundingClientRect(), tall = r.height > r.width;
-    const sides = tall ? ["bottom", "right", "top", "left"] : ["right", "bottom", "left", "top"];
-    place(n, target, sides.find((z) => wouldFit(null, target, z, card.kind)) || "center");
-  }
-  L.mru = [n.id, ...L.mru];
-  card.el.classList.add("born");
-  card.el.addEventListener("animationend", () => card.el.classList.remove("born"), { once: true });
+  place(n, besideTarget(beside), zone);
+  use(n.id);
+  born(card);
   render();
   return n;
+}
+
+/** Opens `card` as a new Card where you didn't pick a place (ADR 0018): a tab at its Home, else, with
+ *  no Home, beside `opener` (the node it was opened from), else beside the Card with Focus, on that
+ *  place's long side. With `focus` it takes Focus, as a Card you open yourself does; else it's shown
+ *  in its Stack and its place is outlined, as for a command that doesn't wait. */
+export function openCard(card, { opener = null, focus = true } = {}) {
+  const n = leaf(card);
+  attach(n);
+  const home = homeOf(card.kind === "terminal", opener);
+  if (home) place(n, home, "center");
+  else {
+    const anchor = opener ?? focused();
+    const target = anchor ? placeOf(anchor) : L.root;
+    place(n, target, longSide(target));
+  }
+  if (focus) use(n.id);
+  else {
+    // Used just after the Card with Focus: the next Card finds its Home with it.
+    L.mru = [...L.mru.slice(0, 1), n.id, ...L.mru.slice(1)];
+    forward(n.id);
+  }
+  born(card);
+  render();
+  if (focus) { if (!card.focus) document.activeElement?.blur(); }
+  else flash(n);
+  return n;
+}
+
+/** Plays the animation of a Card that just opened. */
+function born(card) {
+  card.el.classList.add("born");
+  card.el.addEventListener("animationend", () => card.el.classList.remove("born"), { once: true });
+}
+
+/** The place you see node `n` in: the Stack it shows in, folded or made, else `n` alone. */
+const placeOf = (n) => shownStack(n) ?? besideTarget(n);
+
+/** A new Card's Home (ADR 0018): the place of the Card used last that's a Terminal when `terminal`,
+ *  else that isn't one, as a tab: its own Stack, or the Card alone, which becomes one, never a Split
+ *  folded around it. A place holding `opener`, or a Card something waits on, as you see it, is
+ *  skipped: the new Card would cover it. None when no place is left. */
+function homeOf(terminal, opener) {
+  const covered = new Set();
+  for (const l of leaves(L.root)) {
+    if (l !== opener && !l.card.waited?.()) continue;
+    for (const c of leaves(placeOf(l))) covered.add(c.id);
+  }
+  for (const id of L.mru) {
+    const n = find(id);
+    if (n && (n.card.kind === "terminal") === terminal && !covered.has(id)) return besideTarget(n);
+  }
+  return null;
+}
+
+/** The long side of node `n` as it's drawn: right when it's wider than tall, else below (#29). */
+function longSide(n) {
+  const r = elementOf(n)?.getBoundingClientRect();
+  return r && r.height > r.width ? "bottom" : "right";
+}
+
+/** The element node `n` is drawn as: its Card's, or its Split's or Stack's. */
+const elementOf = (n) => (n.type === "leaf" ? n.card.el : document.querySelector(`#stage .${n.id}`));
+
+/** Outlines the place node `n` landed in, as the drop previews draw it (#29), so a Card that didn't
+ *  take Focus is found in a folded place or far along a tab strip. */
+function flash(n) {
+  const r = elementOf(placeOf(n))?.getBoundingClientRect();
+  if (r?.width) flashPlace(r, n.card.label());
 }
 
 /** Puts `card` in the place of node `n`'s Card, which goes away: a Search turning into what was
@@ -162,7 +244,7 @@ export function replaceCard(n, card) {
   n.card.dispose?.();
   n.card = card;
   attach(n);
-  L.mru = [n.id, ...L.mru.filter((x) => x !== n.id)];
+  use(n.id);
   card.el.classList.add("filled");
   card.el.addEventListener("animationend", () => card.el.classList.remove("filled"), { once: true });
   render();
@@ -197,7 +279,7 @@ function successor(n) {
 
 /** Gives node `n`'s Card Focus, and the keyboard with it: a Terminal gets the cursor. */
 export function giveFocus(n) {
-  L.mru = [n.id, ...L.mru.filter((x) => x !== n.id)];
+  use(n.id);
   refresh();
   if (n.card.focus) n.card.focus();
   // A Card without a field of its own hears keys through the page, as the Card used last.
@@ -218,6 +300,7 @@ export function closeCard(n) {
   const next = L.mru[0] === n.id ? successor(n) : null;
   remove(n);
   L.mru = L.mru.filter((x) => x !== n.id);
+  L.front = L.front.filter((x) => x !== n.id);
   n.card.dispose?.();
   n.card.el.remove();
   render();
@@ -291,14 +374,6 @@ function foldedAt(n, w, h) {
   const need = splitNeed(n);
   return w < need.w - 0.5 || h < need.h - 0.5;
 }
-/** The Splits folded when the Layout `n` has `w` × `h`. */
-function foldsAt(n, w, h, out = new Set()) {
-  if (n.type === "leaf") return out;
-  if (foldedAt(n, w, h)) { out.add(n.id); return out; }
-  const row = n.type === "row", size = shares(n, w, h);
-  n.kids.forEach((k, i) => foldsAt(k, row ? size[i] : w, row ? h : size[i], out));
-  return out;
-}
 /** Every place the Layout `n` shows when laid out in the box `x`, `y`, `w`, `h`: a Card, or a
  *  Stack showing the Card in it used last. Each is `{ id, members, label, rect, tabs }`: the Card
  *  shown, every Card in that place, the shown Card's label, where it is, and how many tabs (0 for
@@ -325,7 +400,7 @@ function placesAt(n, x, y, w, h, out = []) {
  *  on side `zone` of `target`, `m` and `t` being their copies, and puts the real Layout back. The
  *  copy's Cards are `{ kind, label }`: the real ones hold DOM elements. */
 function tryPlacing(moving, target, zone, fresh, fn) {
-  const real = L.root, mru = L.mru;
+  const real = L.root, mru = L.mru, front = L.front;
   const copy = (n) => (n.type === "leaf" ? { ...n, card: { kind: n.card.kind, label: n.card.label?.() } } : { ...n, kids: n.kids.map(copy), sizes: [...n.sizes] });
   L.root = copy(real);
   try {
@@ -338,10 +413,12 @@ function tryPlacing(moving, target, zone, fresh, fn) {
     }
     place(m, t, zone);
     L.mru = [m.id, ...mru.filter((x) => x !== m.id)];
+    L.front = [m.id, ...front.filter((x) => x !== m.id)];
     return fn(m, real);
   } finally {
     L.root = real;
     L.mru = mru;
+    L.front = front;
   }
 }
 /** Where every place of the window would be, laid out at its size now, if `moving` (a node, or a
@@ -353,20 +430,6 @@ export function preview(moving, target, zone, fresh = { kind: "viewer", label: "
   return tryPlacing(moving, target, zone, fresh, (m) =>
     placesAt(L.root, tr.left, tr.top, tr.width, tr.height).map((o) => ({ ...o, moved: o.members.includes(m.id) })));
 }
-/** Whether putting `moving` (a node, or a new Card of `kind` when null) on side `zone` of `target`
- *  keeps it out of a folded Split, without squeezing another Split into folding, at the window's
- *  size now. Tried on a copy of the Layout. */
-export function wouldFit(moving, target, zone, kind = "viewer") {
-  const room = treeRoom();
-  return tryPlacing(moving, target, zone, { kind }, (m, real) => {
-    const folded = foldsAt(L.root, room.w, room.h);
-    for (let p = parentOf(m.id); p; p = parentOf(p.id)) if (folded.has(p.id)) return false;
-    const before = foldsAt(real, room.w, room.h);
-    return [...folded].every((id) => before.has(id) || find(id)?.type === "stack");
-  });
-}
-const treeRoom = () => { const r = document.getElementById("tree").getBoundingClientRect(); return { w: r.width, h: r.height }; };
-
 // ---------- drawing ----------
 /** Draws the Layout, keeping every Card's element (and so the terminal) as it is. */
 export function render() {
@@ -398,9 +461,10 @@ function nodeEl(n) {
 }
 function fillTabs(tabs, n) {
   const active = activeOf(n);
-  tabs.replaceChildren(...leaves(n).map((l) => h("div", { class: "tab" + (l.id === active ? " on" : ""), "data-l": l.id, title: l.card.title(),
+  tabs.replaceChildren(...leaves(n).map((l) => h("div", { class: "tab" + (l.id === active ? " on" : "") + (l.card.loose ? " loose" : ""), "data-l": l.id, title: l.card.title(),
     // Picking a tab gives its Card the keyboard too, or keys would go on to the Card it hid.
     onclick: () => giveFocus(l),
+    ondblclick: () => l.card.keep?.(),
     // A tab drags its Card, as the Card's top bar does; a click without moving still shows it.
     onmousedown: (e) => { if (e.button === 0 && !e.target.closest("button")) { e.preventDefault(); startDrag(e, { node: l }, l.card.label()); } } },
     l.card.iconEl(), h("span", { class: "nm" }, l.card.label()), l.card.badges?.() ?? "",
@@ -462,6 +526,8 @@ export function startDrag(e, what, label, onDragged) {
       if (!dragging && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
       if (!dragging) {
         dragging = true;
+        // Dragging the Loose Viewer somewhere keeps it.
+        what.node?.card.keep?.();
         onDragged?.();
         getSelection()?.removeAllRanges();
         document.body.append(ghost);
@@ -485,7 +551,7 @@ export function startDrag(e, what, label, onDragged) {
         remove(m);
         if (!find(target.id)) target = keep || L.root;
         place(m, target, drop.zone);
-        L.mru = [m.id, ...L.mru.filter((x) => x !== m.id)];
+        use(m.id);
         render();
       } else {
         addCard(L.newViewer(what.file), { beside: target, zone: drop.zone });

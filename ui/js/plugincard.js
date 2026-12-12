@@ -10,7 +10,7 @@
 
 import { h, toast } from "./dom.js";
 import { closeCard, nodeOfCard, refresh, touch, leaves, L } from "./layout.js";
-import { hooks, openFile } from "./viewer.js";
+import { hooks, lookAt } from "./viewer.js";
 import { iconOf, viewSwitch, PLUGIN, HISTORY } from "./icons.js";
 import { picker } from "./picker.js";
 import { pluginAction, pluginSend, pluginRespond, pluginClose, pluginReady, pluginWorkspace, openPluginCard, resolveFile } from "./backend.js";
@@ -83,8 +83,19 @@ export class PluginCard {
     Promise.resolve(opened).then((info) => this.load(info), (e) => this.fail(`Can't open the Plugin ${name}: ${e}`));
   }
 
-  /** The Card the CLI asked for: `{ id, name, page, input, comes_back }`. */
-  static fromRemote(request) { return new PluginCard(request.name, request.input, request); }
+  /** The Card the CLI asked for: `{ id, name, page, input, comes_back, waited }`, `waited` saying
+   *  whether its command waits on it. */
+  static fromRemote(request) {
+    const card = new PluginCard(request.name, request.input, request);
+    card.commandWaits = !!request.waited;
+    return card;
+  }
+
+  /** Whether a command waits on it, or an Agent for your Reply in its bar: no new Card covers it
+   *  (ADR 0018). */
+  waited() {
+    return (this.commandWaits && !this.ended) || !!this.waits?.length;
+  }
 
   /** A Card of Plugin `name` this window opens itself, from the Search or a saved Layout. */
   static open(name, input = null) { return new PluginCard(name, input, openPluginCard(name, input)); }
@@ -253,13 +264,14 @@ export class PluginCard {
     }
   }
 
-  /** `yap.openFile({ root, path })`: a file of the Workspace, in a new Viewer. The core says
-   *  whether it is one: a file outside the Workspace, or a root that isn't a Place, opens nothing. */
+  /** `yap.openFile({ root, path })`: a file of the Workspace, opened only to look at it, from this
+   *  Card (ADR 0018). The core says whether it is one: a file outside the Workspace, or a root that
+   *  isn't a Place, opens nothing. */
   async openFile({ root, path }) {
     if (typeof root !== "string" || typeof path !== "string" || !W.places.some((p) => p.root === root)) return;
     try {
       const file = await resolveFile(root, path);
-      if (file.root) openFile(file, { newCard: true });
+      if (file.root && nodeOfCard(this)) lookAt(file, { opener: nodeOfCard(this) });
     } catch (e) {
       toast(String(e));
     }

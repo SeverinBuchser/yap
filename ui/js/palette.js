@@ -1,6 +1,6 @@
 // ⌘P: search the Workspace's files, the History, Terminals and Plugins, from the title bar's search
-// button. What you pick becomes a new tab on the Card used last; a file already open in a Viewer
-// is shown where it is.
+// button. What you pick opens at its Home, a file in the Loose Viewer (ADR 0018); a file already open
+// in a Viewer is shown where it is.
 
 import { h } from "./dom.js";
 import { workspaceFiles } from "./backend.js";

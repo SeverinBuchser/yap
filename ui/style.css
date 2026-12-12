@@ -48,6 +48,8 @@ body.resizing-y { cursor: row-resize; user-select: none; }
 .node > .tabs { display: none; flex: none; height: 28px; margin-bottom: 8px; gap: 4px; overflow-x: auto; scrollbar-width: none; }
 .tab { display: inline-flex; align-items: center; gap: 6px; flex: none; max-width: 240px; padding: 0 6px 0 12px; border-radius: 999px; background: color-mix(in srgb, var(--yap-wash) 3.9%, transparent); border: 1px solid color-mix(in srgb, var(--yap-wash) 7.8%, transparent); color: var(--yap-text-dim); font-size: 12px; cursor: pointer; white-space: nowrap; }
 .tab .nm { overflow: hidden; text-overflow: ellipsis; }
+/* The Loose Viewer (ADR 0018): its name in italics, on its tab and in its top bar, until you keep it. */
+.tab.loose .nm, .viewer.loose .crumbs { font-style: italic; }
 .tab:hover { color: var(--yap-text); }
 .tab.on { background: var(--yap-highlight); border-color: var(--yap-highlight); color: var(--yap-on-accent); font-weight: 600; }
 .tab.on .p { color: var(--yap-on-accent); }

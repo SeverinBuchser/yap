@@ -91,7 +91,7 @@ Closes the Card as its ✕ does, with no response. A waiting command prints `Clo
 
 ### `yap.openFile({ root, path })`
 
-Opens a file of the Workspace in a new Viewer. `root` is the root of one of the Workspace's Places, as a Backend hears in its [`workspace` line](backend.md#the-workspace-line). `path` is the file's path inside that Place. A root that isn't a Place, or a file outside it, opens nothing. Nothing of the file comes back to the Plugin.
+Opens a file of the Workspace to look at it: where a Viewer shows it already, else in the Loose Viewer, which the next file opened this way replaces until you keep it. It never covers the Plugin's Card ([ADR 0018](../adr/0018-new-cards-open-in-a-home.md)). `root` is the root of one of the Workspace's Places, as a Backend hears in its [`workspace` line](backend.md#the-workspace-line). `path` is the file's path inside that Place. A root that isn't a Place, or a file outside it, opens nothing. Nothing of the file comes back to the Plugin.
 
 ### `yap.reference({ chip, say, reply, file })`
 

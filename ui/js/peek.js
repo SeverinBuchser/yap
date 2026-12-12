@@ -4,11 +4,14 @@
 import { h, base } from "./dom.js";
 import { readFile } from "./backend.js";
 import { kindOf, icon, modesFor, defaultMode, visualView, codeView, diffView } from "./render.js";
-import { openFile } from "./viewer.js";
+import { lookAt } from "./viewer.js";
+import { nodeOfCard } from "./layout.js";
 import { badgeEls, fileName } from "./workspace.js";
 import { viewSwitch } from "./icons.js";
 
-const P = { el: null, file: null, pinned: false, timer: 0, hide: 0, urls: [] };
+/** The Peek: its element, its file, whether it's pinned, and the Terminal it peeks from, the
+ *  Opener of the Viewer it opens as (ADR 0018). */
+const P = { el: null, file: null, from: null, pinned: false, timer: 0, hide: 0, urls: [] };
 /** How long the mouse rests on a path before the Peek shows, so passing over paths doesn't flash
  *  previews. */
 const SHOW_DELAY = 350;
@@ -17,12 +20,12 @@ const HIDE_DELAY = 300;
 
 export const peekShown = () => !!P.el;
 
-/** Shows the Peek of `file` near the mouse after a moment. */
-export function peekSoon(file, event) {
+/** Shows the Peek of `file` near the mouse after a moment, from Terminal `terminal`. */
+export function peekSoon(file, event, terminal = null) {
   clearTimeout(P.hide);
   clearTimeout(P.timer);
   const at = { x: event.clientX, y: event.clientY };
-  P.timer = setTimeout(() => showPeek(file, at, false), SHOW_DELAY);
+  P.timer = setTimeout(() => showPeek(file, at, false, terminal), SHOW_DELAY);
 }
 
 /** Hides the Peek soon, unless it's pinned or the mouse moves onto it. */
@@ -35,19 +38,19 @@ export function hidePeek() {
   clearTimeout(P.timer);
   P.el?.remove();
   P.urls.forEach((u) => URL.revokeObjectURL(u));
-  Object.assign(P, { el: null, file: null, pinned: false, urls: [] });
+  Object.assign(P, { el: null, file: null, from: null, pinned: false, urls: [] });
 }
 
-/** Opens the Peek's file as a Viewer, growing from the Peek. */
+/** Opens the Peek's file only to look at it, growing from the Peek. */
 export function expandPeek() {
   if (!P.el) return;
-  const rect = P.el.getBoundingClientRect(), file = P.file;
+  const rect = P.el.getBoundingClientRect(), file = P.file, terminal = P.from;
   hidePeek();
-  openFile(file, { from: rect, newCard: true });
+  lookAt(file, { from: rect, opener: terminal && nodeOfCard(terminal) });
 }
 
-/** Shows the Peek of `file` at `at` (`{ x, y }`), pinned or not. */
-export async function showPeek(file, at, pin) {
+/** Shows the Peek of `file` at `at` (`{ x, y }`), pinned or not, from Terminal `terminal`. */
+export async function showPeek(file, at, pin, terminal = null) {
   if (P.el && P.file.root === file.root && P.file.path === file.path) {
     if (pin) { P.pinned = true; P.el.classList.add("pinned"); P.el.querySelector(".pin").textContent = "pinned · Esc closes"; }
     return;
@@ -62,7 +65,7 @@ export async function showPeek(file, at, pin) {
     h("div", { class: "foot" }, h("span", { class: "pin" }, pin ? "pinned · Esc closes" : "click the path to pin"), h("div", { class: "spacer" }), h("span", { class: "kbd" }, "Space"), h("span", { class: "pin" }, "open as a Card")));
   card.addEventListener("mouseenter", () => clearTimeout(P.hide));
   card.addEventListener("mouseleave", () => { if (!P.pinned) P.hide = setTimeout(hidePeek, HIDE_DELAY); });
-  Object.assign(P, { el: card, file, pinned: pin });
+  Object.assign(P, { el: card, file, from: terminal, pinned: pin });
   document.body.append(card);
   let data;
   try {

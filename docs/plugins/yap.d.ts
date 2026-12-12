@@ -125,7 +125,7 @@ declare namespace Yap {
     respond(response: Json): void;
     /** Closes the Card without a response: a waiting command prints `Closed: …`. */
     close(): void;
-    /** Opens a file of the Workspace in a new Viewer. */
+    /** Opens a file of the Workspace to look at it, in the Loose Viewer unless a Viewer shows it already. */
     openFile(file: File): void;
     /** Adds a Reference to the prompt bar. Does nothing without one. */
     reference(reference: Reference): void;

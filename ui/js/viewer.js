@@ -1,10 +1,11 @@
 // A Viewer: a Card showing one file of the Workspace, in its modes (rendered, source, Change), with
-// its own history, a prompt bar, and a reload whenever the file changes on disk.
+// its own history, a prompt bar, and a reload whenever the file changes on disk. A Viewer opened only
+// to look at a file is the Loose Viewer until you keep it (ADR 0018).
 
 import { h, esc, base, dir, toast } from "./dom.js";
 import { readFile, resolveFile, watchFile } from "./backend.js";
 import { kindOf, icon, modesFor, defaultMode, visualView, codeView, diffView, changeStats, linkTarget, imageUrl } from "./render.js";
-import { addCard, closeCard, focusedViewer, nodeOfCard, touch, refresh } from "./layout.js";
+import { L, addCard, openCard, closeCard, leaves, nodeOfCard, touch, refresh } from "./layout.js";
 import { viewSwitch } from "./icons.js";
 import { newCardClick } from "./keys.js";
 import { W, badgeText, badgeEls, isOutside, fileName } from "./workspace.js";
@@ -26,8 +27,10 @@ const RELOAD_DELAY = 120;
 export class Viewer {
   kind = "viewer";
 
-  /** A Viewer of `file` (`{ root, path }`), with a history of `files` it's one of when given. */
-  constructor(file, files = [file]) {
+  /** A Viewer of `file` (`{ root, path }`), with a history of `files` it's one of when given; the
+   *  Loose Viewer when `loose`. */
+  constructor(file, files = [file], { loose = false } = {}) {
+    this.loose = loose;
     this.hist = files;
     this.hi = files.indexOf(file);
     /** Whether the file's Place is in the Workspace. */
@@ -36,7 +39,8 @@ export class Viewer {
     this.head = h("div", { class: "toolbar head" });
     this.body = h("div", { class: "grow body" });
     this.composer = promptBar(this);
-    this.el = h("div", { class: "card viewer" }, this.head, this.body, this.composer);
+    this.el = h("div", { class: "card viewer" + (loose ? " loose" : "") }, this.head, this.body, this.composer);
+    this.head.addEventListener("dblclick", (e) => { if (!e.target.closest("button, .seg")) this.keep(); });
     this.body.addEventListener("mouseup", (e) => setTimeout(() => offerReference(e, this), 0));
     this.body.addEventListener("click", (e) => this.followLink(e));
     this.load();
@@ -50,9 +54,22 @@ export class Viewer {
   }
 
   /** The Viewer that was saved as `saved`. */
-  static restore({ files, at, mode }) {
+  static restore({ files, at, mode, loose = false }) {
     if (mode) chosenMode.set(fileKey(files[at]), mode);
-    return new Viewer(files[at], files);
+    return new Viewer(files[at], files, { loose });
+  }
+
+  /** Keeps it, if it's the Loose Viewer: the next file opened only to look leaves it be. */
+  keep() {
+    if (!this.loose) return;
+    this.loose = false;
+    this.el.classList.remove("loose");
+    refresh();
+  }
+
+  /** Whether an Agent waits on it for your Reply. */
+  waited() {
+    return this.waits.length > 0;
   }
 
   /** Whether there's text to find in it. A page is sandboxed, so it's found in its source. */
@@ -65,7 +82,7 @@ export class Viewer {
 
   /** What's saved of it. */
   saved() {
-    return { kind: "viewer", files: this.hist.map(({ root, path }) => ({ root, path })), at: this.hi, mode: chosenMode.get(fileKey(this.file)) ?? null };
+    return { kind: "viewer", files: this.hist.map(({ root, path }) => ({ root, path })), at: this.hi, mode: chosenMode.get(fileKey(this.file)) ?? null, loose: this.loose };
   }
 
   /** Reads the file again if its Place joined or left the Workspace. */
@@ -227,8 +244,9 @@ export class Viewer {
       h("button", { class: "chip", title: "Close (Esc)", onclick: () => closeCard(nodeOfCard(this)) }, "✕"));
   }
 
-  /** Links in rendered Markdown: a file of the Workspace opens here (⌘ for a new Viewer), anything
-   *  else isn't followed, so the window never navigates away. */
+  /** Links in rendered Markdown: a file of the Workspace opens here, which keeps the Loose Viewer
+   *  (⌘ for a new Viewer at the Home), anything else isn't followed, so the window never navigates
+   *  away. */
   followLink(e) {
     const a = e.target.closest("a[data-href]");
     if (!a) return;
@@ -238,8 +256,8 @@ export class Viewer {
       const id = target.anchor.toLowerCase();
       [...this.body.querySelectorAll("h1, h2, h3, h4, h5, h6")].find((x) => x.textContent.toLowerCase().replace(/[^\w]+/g, "-").replace(/^-|-$/g, "") === id)?.scrollIntoView();
     } else if (target.path) {
-      const newCard = newCardClick(e), into = newCard ? null : nodeOfCard(this);
-      resolveFile(this.file.root, linkPath(this.file, target.path)).then((file) => openFile(file, { into, newCard }), (err) => toast(String(err)));
+      const n = nodeOfCard(this), how = newCardClick(e) ? { opener: n } : { into: n };
+      resolveFile(this.file.root, linkPath(this.file, target.path)).then((file) => openFile(file, how), (err) => toast(String(err)));
     } else toast("Links to the web don't open from yap yet");
   }
 
@@ -251,20 +269,42 @@ export class Viewer {
   }
 }
 
-/** Opens `file` (`{ root, path }`): in the Viewer of node `into`, else in the Viewer used last,
- *  else in a new Viewer. `newCard` always makes a new one, `beside` and `zone` put it on a side of
- *  that node, and `from` (a rect) makes it grow from there. Returns the Viewer's node. */
-export function openFile(file, { into = null, newCard = false, beside = null, zone = null, from = null } = {}) {
+/** Opens `file` (`{ root, path }`) in a Viewer that isn't loose: in the Viewer of node `into`, which
+ *  that keeps; on side `zone` of node `beside`; else in a new Viewer at the Home, opened from node
+ *  `opener` (ADR 0018), taking Focus with `focus`. Returns the Viewer's node. */
+export function openFile(file, { into = null, beside = null, zone = null, opener = null, focus = true } = {}) {
   if (beside) return addCard(new Viewer(file), { beside, zone });
-  const n = newCard ? null : into || focusedViewer();
-  if (n) {
-    n.card.open(file);
-    touch(n.id);
-    return n;
+  if (into) {
+    into.card.open(file);
+    into.card.keep();
+    touch(into.id);
+    return into;
   }
-  const added = addCard(new Viewer(file));
-  if (from) growFrom(added.card.el, from);
-  return added;
+  return openCard(new Viewer(file), { opener, focus });
+}
+
+/** The Loose Viewer, if the window has one: its node. */
+export const looseViewer = () => leaves(L.root).find((l) => l.card.loose);
+
+/** The Viewer showing `file`, if one does: its node. */
+export const viewerOf = (file) => leaves(L.root).find((l) => l.card.kind === "viewer" && fileKey(l.card.file) === fileKey(file));
+
+/** Opens `file` only to look at it (ADR 0018): where a Viewer shows it already, else in a new Loose
+ *  Viewer at the Home, opened from node `opener`, with no history; the one there was closes. `from`
+ *  (a rect) makes it grow from there. Returns the Viewer's node. */
+export function lookAt(file, { opener = null, from = null } = {}) {
+  const shown = viewerOf(file);
+  if (shown) {
+    touch(shown.id);
+    return shown;
+  }
+  const old = looseViewer(), viewer = new Viewer(file, [file], { loose: true });
+  // Opened before the old one closes: at the old one's place when that's the Home, which then keeps
+  // its size, and Focus never passes to the Card beside it on the way.
+  const n = openCard(viewer, { opener });
+  if (old) closeCard(old);
+  if (from) growFrom(viewer.el, from);
+  return n;
 }
 
 function growFrom(el, rect) {

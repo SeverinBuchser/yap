@@ -4,8 +4,8 @@
 
 import { notice } from "./dom.js";
 import { createTerminal, stateDot, stateTitle } from "./terminal.js";
-import { L, start, save, render, refresh, focused, nodeOfCard, closeCard, onlySearchLeft, addCard, replaceCard, leaves, lastUsed, touch, giveFocus } from "./layout.js";
-import { Viewer, openFile, hooks } from "./viewer.js";
+import { L, start, save, render, refresh, focused, nodeOfCard, closeCard, onlySearchLeft, addCard, openCard, showCard, replaceCard, leaves, lastUsed, touch, giveFocus } from "./layout.js";
+import { Viewer, openFile, lookAt, viewerOf, looseViewer, hooks } from "./viewer.js";
 import { barHooks, paintBars, addWait, wireReferences, focusBar } from "./promptbar.js";
 import { Search } from "./search.js";
 import { FindCard } from "./findcard.js";
@@ -56,22 +56,17 @@ function addSearch(card, zone) {
   searching.focus();
 }
 
-/** Adds `card` as a new tab on the Card used last, shown at once (#5). */
-function addTab(card) {
-  const last = focused();
-  return addCard(card, last ? { beside: last, zone: "center" } : {});
-}
-
-/** Does what an Action asks (ADR 0017): opens a Card of `plugin` with `input` as a new tab, or with
- *  `reuse`, gives `input` to the Card of `plugin` that's open, if one is. */
-function useAction(plugin, input, reuse) {
+/** Does what an Action on `card` asks (ADR 0017): opens a Card of `plugin` with `input` at its Home,
+ *  never over `card` (ADR 0018), or with `reuse`, gives `input` to the Card of `plugin` that's open,
+ *  if one is. */
+function useAction(card, plugin, input, reuse) {
   const shown = reuse && leaves(L.root).find((l) => l.card.kind === "plugin" && l.card.name === plugin && l.card.id != null);
   if (shown) {
     shown.card.act(input);
     touch(shown.id);
     return;
   }
-  addTab(PluginCard.open(plugin, input));
+  openCard(PluginCard.open(plugin, input), { opener: nodeOfCard(card) });
 }
 
 /** Reads the Plugins' Actions again, as one may have been installed since, and draws the top bars again if they changed. */
@@ -85,15 +80,25 @@ async function loadActions() {
   if (L.root) for (const { card } of leaves(L.root)) card.paintHead?.();
 }
 
-/** Shows `file` (`{ root, path }`): where a Viewer shows it already, else as a new tab. Returns its
- *  Viewer. */
-function showFile(file) {
-  const shown = leaves(L.root).find((l) => l.card.kind === "viewer" && l.card.file.root === file.root && l.card.file.path === file.path);
-  if (shown) {
-    touch(shown.id);
-    return shown.card;
-  }
-  return addTab(new Viewer(file)).card;
+/** Shows `file` (`{ root, path }`) as a command asked, from node `opener`: where a Viewer shows it
+ *  already, else in a new Viewer at the Home (ADR 0018). It takes Focus with `focus`, else it's only
+ *  shown. Returns its Viewer. */
+function showFile(file, { opener = null, focus = true } = {}) {
+  const shown = viewerOf(file);
+  if (!shown) return openFile(file, { opener, focus }).card;
+  // A command shows it on purpose: the Loose Viewer showing it is kept.
+  shown.card.keep();
+  if (focus) touch(shown.id);
+  else showCard(shown);
+  return shown.card;
+}
+
+/** The node of the Card a request from the core was opened from (`{ terminal }` or `{ plugin }`),
+ *  if it's still open. */
+function openerOf(opener) {
+  const card = opener?.terminal != null ? terminals().find((t) => t.id === opener.terminal)
+    : opener?.plugin != null ? pluginCard(opener.plugin) : null;
+  return (card && nodeOfCard(card)) ?? null;
 }
 
 /** A new Terminal, with what `createTerminal` takes in `opts`. Not started yet: `startTerminal` once it's on screen. */
@@ -123,32 +128,36 @@ const findCard = () => leaves(L.root).find((l) => l.card.kind === "find")?.card;
 
 /** Shows the Find Card, there being one at most: `text` is looked for in it, if any. */
 function showFind(text = "") {
-  const card = findCard() ?? addTab(new FindCard()).card;
+  const card = findCard() ?? openCard(new FindCard()).card;
   touch(nodeOfCard(card).id);
   if (text) card.look(text);
   card.focus();
 }
 
-/** Shows the Settings Card, there being one at most: as a new tab on the Card used last, or brought
- *  forward if it's open already. */
+/** Shows the Settings Card, there being one at most: at its Home, or brought forward if it's open
+ *  already. */
 function showSettings() {
   const shown = leaves(L.root).find((l) => l.card.kind === "settings");
-  const card = shown?.card ?? addTab(new SettingsCard()).card;
+  const card = shown?.card ?? openCard(new SettingsCard()).card;
   touch(nodeOfCard(card).id);
   card.focus();
 }
 
-/** Opens what was picked in ⌘P's search: `{ file }`, `{ view }` or `{ plugin }`, a Plugin's name. */
+/** Opens what was picked in ⌘P's search, at its Home: `{ file }`, only to look at it, `{ view }` or
+ *  `{ plugin }`, a Plugin's name. */
 function openPicked(what) {
-  if (what.file) showFile(what.file);
-  else if (what.plugin) addTab(PluginCard.open(what.plugin));
+  if (what.file) lookAt(what.file);
+  else if (what.plugin) openCard(PluginCard.open(what.plugin));
   else if (what.view === "find") showFind();
-  else { const card = newTerminal(); addTab(card); startTerminal(card); }
+  else { const card = newTerminal(); openCard(card); startTerminal(card); }
 }
 
-hooks.headButtons = (card) => [actionButtons(card, useAction), splitButton(card, addSearch)];
+hooks.headButtons = (card) => [actionButtons(card, (...asked) => useAction(card, ...asked)), splitButton(card, addSearch)];
 hooks.replaceWith = (node, what) => {
-  if (what.file) { replaceCard(node, new Viewer(what.file)); return; }
+  // A file picked in a Search a split button put on a side is where you wanted it: it isn't loose
+  // (ADR 0018).
+  if (what.file && node.card.onASide()) { replaceCard(node, new Viewer(what.file)); return; }
+  if (what.file) { replaceLoose(node, what.file); return; }
   if (what.plugin) { replaceCard(node, PluginCard.open(what.plugin)); return; }
   if (what.view === "find") {
     if (findCard()) closeCard(node);
@@ -161,17 +170,26 @@ hooks.replaceWith = (node, what) => {
   startTerminal(card);
 };
 L.newViewer = (file) => new Viewer(file);
+
+/** Puts the Loose Viewer of `file` in node `node`'s place, a Search picking it (ADR 0018): the Loose
+ *  Viewer there was closes. */
+function replaceLoose(node, file) {
+  const old = looseViewer();
+  replaceCard(node, new Viewer(file, [file], { loose: true }));
+  if (old) closeCard(old);
+}
 L.lastCard = () => new Search();
 
 const terminalHooks = {
-  // Hovering a path peeks at it while no Viewer is open; with one, a click opens it there.
-  hover: (file, event) => { if (!hasViewer()) peekSoon(file, event); },
+  // Hovering a path peeks at it while no Viewer is open; with one, a click opens it only to look
+  // (ADR 0018). ⌘-click opens a Viewer that isn't loose. What opens never covers the Terminal.
+  hover: (file, event, terminal) => { if (!hasViewer()) peekSoon(file, event, terminal); },
   leave: () => peekLeave(),
-  click: (file, event) => {
-    if (newCardClick(event)) { hidePeek(); openFile(file, { newCard: true }); }
-    else if (event.detail >= 2) { hidePeek(); openFile(file); }
-    else if (hasViewer()) openFile(file);
-    else showPeek(file, { x: event.clientX, y: event.clientY }, true);
+  click: (file, event, terminal) => {
+    const opener = nodeOfCard(terminal);
+    if (newCardClick(event)) { hidePeek(); openFile(file, { opener }); }
+    else if (event.detail >= 2 || hasViewer()) { hidePeek(); lookAt(file, { opener }); }
+    else showPeek(file, { x: event.clientX, y: event.clientY }, true, terminal);
   },
   dragStart: () => hidePeek(),
   // A Terminal whose Program exited closes.
@@ -288,21 +306,25 @@ async function showRemote(request) {
   if (request.kind === "plugin_failed") { pluginCard(request.id)?.fail(request.why); return; }
   // A Plugin's Card is made before anything is awaited: its command may send it a message at once,
   // and a message for a Card that isn't there yet would be lost.
+  // A Card a command opens takes Focus only when the command waits on it (ADR 0018).
   if (request.kind === "plugin") {
-    const card = addTab(PluginCard.fromRemote(request)).card;
+    const card = PluginCard.fromRemote(request);
+    // Before it's placed: a Card waited on is one no other Card covers.
     if (request.wait) addWait(card, request.wait);
+    openCard(card, { opener: openerOf(request.opener), focus: request.waited });
     return;
   }
   // The Place may have joined just now: its Badge is shown right away.
   await refreshWorkspace().catch((e) => console.error("yap:", e));
-  let card = null;
-  if (request.kind === "file") card = showFile({ root: request.root, path: request.path });
-  else if (request.kind === "terminal") {
+  const opener = openerOf(request.opener);
+  if (request.kind === "file") {
+    const card = showFile({ root: request.root, path: request.path }, { opener, focus: !!request.wait || request.yours });
+    if (request.wait) addWait(card, request.wait);
+  } else if (request.kind === "terminal") {
     const terminal = newTerminal({ run: request.run });
-    addTab(terminal);
-    startTerminal(terminal);
+    openCard(terminal, { opener, focus: false });
+    startTerminal(terminal, false);
   }
-  if (card && request.wait) addWait(card, request.wait);
 }
 
 // ---------- start ----------
@@ -359,6 +381,11 @@ function closeWhatsOpen() {
 /** The Card the cursor is in, else the one used last. */
 const cardInUse = () => (leaves(L.root).find((l) => l.card.el.contains(document.activeElement)) ?? focused()).card;
 
+/** Whether ⌘K was pressed while the Loose Viewer had Focus: the chord's Enter keeps it (ADR 0018). */
+let keeping = false;
+/** Keys that only modify another, which don't end a chord. */
+const MODIFIERS = ["Meta", "Control", "Shift", "Alt"];
+
 // Keys the window takes before a Terminal sees them: ⌘ shortcuts (Ctrl+Shift on Linux, see keys.js),
 // which a Terminal never gets, and, outside the Terminals, the keys of the Card used last.
 addEventListener("keydown", (e) => {
@@ -366,6 +393,13 @@ addEventListener("keydown", (e) => {
   const typing = e.target.closest?.("input, textarea") && !inTerminal;
   const { cmd, shift, key } = chord(e);
   const take = () => { e.preventDefault(); e.stopPropagation(); };
+  if (keeping && !MODIFIERS.includes(e.key)) {
+    keeping = false;
+    if (e.key === "Enter") { take(); focused()?.card.keep?.(); return; }
+  }
+  // ⌘K Enter keeps the Loose Viewer, as VS Code keeps an editor. Only then is ⌘K taken: a Terminal
+  // still gets it.
+  if (cmd && !shift && key === "k" && focused()?.card.loose) { take(); keeping = true; return; }
   if (findKey(e)) { take(); return; }
   if (cmd && key === "f") {
     take();

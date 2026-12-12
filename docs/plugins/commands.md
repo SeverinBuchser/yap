@@ -55,7 +55,7 @@ yap plugin open pick question.json --wait --message 'Pick one to go on'
 yap plugin open scripts --wait --messages
 ```
 
-Opens the Plugin's Card as a tab on the Card you used last. Its input is the JSON in `<file>`, or the JSON given with `--input`, or `null` without either. In a yap Terminal, the Card opens in that Terminal's window. Without `--wait`, the command returns once the Card is open.
+Opens the Plugin's Card at its Home: a tab beside the Card you used last that isn't a Terminal, never over the Terminal the command runs in ([ADR 0018](../adr/0018-new-cards-open-in-a-home.md)). It takes Focus only with `--wait`. Its input is the JSON in `<file>`, or the JSON given with `--input`, or `null` without either. In a yap Terminal, the Card opens in that Terminal's window. Without `--wait`, the command returns once the Card is open.
 
 ### `--wait`
 

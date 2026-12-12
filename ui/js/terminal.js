@@ -136,7 +136,7 @@ export function createTerminal(hooks, headExtras, { dir = null, conversation = n
       }
       fit.fit();
       if (focus) term.focus();
-      linkPaths(term, screen, hooks, () => card.id);
+      linkPaths(term, screen, hooks, card);
 
       const output = new Channel();
       output.onmessage = (bytes) => term.write(new Uint8Array(bytes));
@@ -226,9 +226,10 @@ export function stateTitle(card) {
   return `${card.label()} is ${state}${kind ? ` (${kind})` : ""}${message ? `: ${message}` : ""}`;
 }
 
-/** Makes the file paths in `term`'s output links. Clicks are taken on mousedown, before xterm.js
- *  starts a selection, so a path can also be dragged out as a new Viewer. */
-function linkPaths(term, screen, hooks, sessionId) {
+/** Makes the file paths in Terminal `card`'s output links. Clicks are taken on mousedown, before
+ *  xterm.js starts a selection, so a path can also be dragged out as a new Viewer. The hooks hear
+ *  `card` too: it's the Opener of what a click opens (ADR 0018). */
+function linkPaths(term, screen, hooks, card) {
   const known = new Map();
   let hovered = null;
 
@@ -237,7 +238,7 @@ function linkPaths(term, screen, hooks, sessionId) {
     const missing = [...new Set(printed)].filter((p) => !(known.get(p)?.at > now - LINK_TTL));
     if (missing.length) {
       try {
-        const found = await locatePaths(sessionId(), missing);
+        const found = await locatePaths(card.id, missing);
         missing.forEach((p, i) => known.set(p, { at: now, file: found[i] }));
       } catch {
         return printed.map(() => null);
@@ -272,7 +273,7 @@ function linkPaths(term, screen, hooks, sessionId) {
             text: m[0],
             decorations: { pointerCursor: true, underline: true },
             activate: () => {},
-            hover: (event) => { hovered = file; hooks.hover(file, event); },
+            hover: (event) => { hovered = file; hooks.hover(file, event, card); },
             leave: () => { hovered = null; hooks.leave(); },
           });
         });
@@ -287,6 +288,6 @@ function linkPaths(term, screen, hooks, sessionId) {
     e.stopPropagation();
     const file = hovered;
     const dragged = await startDrag(e, { file }, base(file.path), hooks.dragStart);
-    if (!dragged) hooks.click(file, e);
+    if (!dragged) hooks.click(file, e, card);
   }, true);
 }
