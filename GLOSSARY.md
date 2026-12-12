@@ -122,6 +122,10 @@ _Avoid_: Shell (that's one Program a Terminal can run), console
 A Card showing one file, in a Workspace or not, with its modes (the rendered view, the source, and its Change), its own back and forward history, and a prompt bar that sends Prompts to the Target.
 _Avoid_: Editor (Viewers don't save), preview
 
+**Loose Viewer**:
+A Viewer opened only to look at a file, its tab title in italics, until you keep it: the next file opened that way closes it and opens at the Home. A file from a command or a ⌘-click opens in a Viewer that isn't loose. A window has at most one.
+_Avoid_: preview Viewer, temporary Viewer, Peek (that's the preview over a Terminal)
+
 **Search**:
 A Card holding a search field over a Workspace's files and the other Cards it can open (the History, the Find Card, a new Terminal, a Plugin's Card). What you pick replaces it, in the same place. Picking a side of a Card's split button adds one there.
 _Avoid_: Palette (that's ⌘P's search, which opens what you pick elsewhere), finder
@@ -135,15 +139,23 @@ Cards side by side (a row) or on top of each other (a column). Every Split you m
 _Avoid_: Pane, panel
 
 **Stack**:
-Cards sharing one place: one is shown, the rest are tabs. You make one by dropping a Card onto another, and a Split becomes one while its Cards don't fit, taking in the Cards of every Stack inside it.
+Cards sharing one place: one is shown, the rest are tabs. The one shown is the one you used last, or a Card opened there since. You make one by dropping a Card onto another, a Card opened at its Home joins one, and a Split becomes one while its Cards don't fit, taking in the Cards of every Stack inside it.
 _Avoid_: Tab group, deck
+
+**Home**:
+Where a Card goes when it's opened without a place picked (ADR 0018): a tab in the place of the Card used last that isn't a Terminal, or for a Terminal, of the Terminal used last. It skips a place holding the new Card's Opener or a Card something waits on, and when no place is left, the Card splits its Opener's place in half. It follows what you use: you don't choose it.
+_Avoid_: default place, pinned place, Target (that's where Prompts go)
+
+**Opener**:
+The Card a new Card was opened from: the Terminal a command runs in, the Card whose button, link or Action was used, or the Plugin's Card that asked for it. The new Card never covers it. A command run outside yap, ⌘P, ⌘, and ⇧⌘F have none.
+_Avoid_: parent, source, origin
 
 **Layout**:
 The Splits and Stacks you arranged. A Split folding into a Stack never changes it, so it comes back when there's room.
 _Avoid_: Arrangement, tree (outside code)
 
 **Focus**:
-The one Card your keys and ⌘ shortcuts go to, shown highlighted: the Card you used last. Closing it passes Focus to the Card that fills its place in the Layout.
+The one Card your keys and ⌘ shortcuts go to, shown highlighted: the Card you used last. A Card a command opens takes it only when the command waits (`--wait`). Closing it passes Focus to the Card that fills its place in the Layout.
 _Avoid_: active Card, current Card, selected Card
 
 **Prompt**:
