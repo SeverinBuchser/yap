@@ -1,6 +1,6 @@
 # yap's shell integration for fish (ADR 0003). yap adds its folder to XDG_DATA_DIRS, so fish reads
-# this from vendor_conf.d; it gives XDG_DATA_DIRS back to you, then adds the marks (OSC 133) and the
-# send key to interactive shells.
+# this from vendor_conf.d; it gives XDG_DATA_DIRS back to you, then adds the marks (OSC 133), the
+# send key, and the Workspace's environment to interactive shells.
 
 if set -q YAP_XDG_DATA_DIRS
     if test -n "$YAP_XDG_DATA_DIRS"
@@ -12,7 +12,25 @@ if set -q YAP_XDG_DATA_DIRS
 end
 
 if status is-interactive
+    # The Workspace's environment (ADR 0019): before each prompt, and on the reload key
+    # (ESC [ 59992 u), it loads $YAP_ENV_FILE if yap wrote it since it last did, and answers
+    # `6973;env;<its count>`. Nothing is typed, so nothing lands in your history.
+    set -g __yap_env 0
+    function __yap_load_env
+        set -l file $YAP_ENV_FILE
+        test -n "$file" -a -r "$file"; or return 0
+        set -l script (string collect < $file)
+        set -l count (string split -m1 \n -- $script)[1]
+        set count (string replace -r '^#' '' -- $count)
+        string match -qr '^[0-9]+$' -- $count; or return 0
+        test $count -gt $__yap_env; or return 0
+        printf '%s\n' $script | source
+        set -g __yap_env $count
+        printf '\e]6973;env;%s\a' $count
+    end
+
     function __yap_prompt --on-event fish_prompt
+        __yap_load_env
         printf '\e]133;A\a'
     end
 
@@ -41,6 +59,11 @@ if status is-interactive
     function __yap_bind --on-event fish_prompt
         bind \e\[59991~ __yap_send
         bind -M insert \e\[59991~ __yap_send
+        # fish 3 binds the reload key as it's sent, fish 4 as the key it reads it as.
+        for key in \e\[59992u \uEA58
+            bind $key __yap_load_env
+            bind -M insert $key __yap_load_env
+        end
         functions -e __yap_bind
     end
 end

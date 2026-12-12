@@ -1,5 +1,6 @@
 //! The Terminals' Sessions: the Tauri commands that open them, send them
-//! input and Prompts, resize them, and report what runs in them and their Agent's state.
+//! input and Prompts, resize them, reload the Workspace's environment in them, and report what
+//! runs in them and their Agent's state.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ use serde::Serialize;
 use tauri::State;
 use tauri::ipc::{Channel, InvokeResponseBody};
 
-use yap_core::{Conversation, Overview, Program, Running, Sent, Session, ShellIntegration, Size};
+use yap_core::{Conversation, Overview, Program, Reloaded, Running, Sent, Session, ShellIntegration, Size};
 
 use yap_core::WindowId;
 
@@ -52,6 +53,12 @@ impl Sessions {
         open.get(&id).map(|(_, session)| Arc::clone(session)).ok_or_else(|| format!("there is no Session {id}"))
     }
 
+    /// The Sessions of the Terminals in `window`, by id.
+    fn in_window(&self, window: WindowId) -> Vec<(u32, Arc<Session>)> {
+        let open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        open.iter().filter(|(_, (w, _))| *w == window).map(|(id, (_, s))| (*id, Arc::clone(s))).collect()
+    }
+
     /// The window Session `id`'s Terminal is in.
     pub(crate) fn window(&self, id: u32) -> Option<WindowId> {
         self.open.lock().unwrap_or_else(|e| e.into_inner()).get(&id).map(|(window, _)| *window)
@@ -79,12 +86,8 @@ pub(crate) struct Launch {
 impl Launch {
     /// The user's login shell in `dir`, as Terminal `id`, with the Workspace's `environment`.
     fn program(&self, dir: &Path, id: u32, environment: Vec<(String, String)>) -> Program {
-        let mut program = Program::login_shell().cwd(dir);
-        for (key, value) in environment {
-            program = program.env(key, value);
-        }
         // yap's own variables go last, over the Workspace's.
-        program = program.env("YAP_TERMINAL", id.to_string());
+        let mut program = Program::login_shell().cwd(dir).environment(environment).env("YAP_TERMINAL", id.to_string());
         if let Some(plugin) = &self.claude_plugin {
             program = program.with_claude_plugin(plugin);
         }
@@ -96,14 +99,15 @@ impl Launch {
 }
 
 /// A Session's overview, as the page shows it: the Agent's state (`idle`, `working`, `blocked`,
-/// `done`, `error`, or `null` without an Agent), what it's blocked on, its message, and how many
-/// Prompts wait.
+/// `done`, `error`, or `null` without an Agent), what it's blocked on, its message, how many
+/// Prompts wait, and whether its shell has yet to load the environment reloaded (ADR 0019).
 #[derive(Clone, Serialize)]
 pub(crate) struct OverviewInfo {
     state: Option<&'static str>,
     kind: Option<String>,
     message: Option<String>,
     queued: usize,
+    reload_waits: bool,
 }
 
 impl From<&Overview> for OverviewInfo {
@@ -114,6 +118,7 @@ impl From<&Overview> for OverviewInfo {
             kind: agent.and_then(|a| a.kind.clone()),
             message: agent.and_then(|a| a.message.clone()),
             queued: overview.queued,
+            reload_waits: overview.reload_waits,
         }
     }
 }
@@ -307,4 +312,50 @@ pub(crate) async fn locate_paths(
 ) -> Result<Vec<Option<(PathBuf, String)>>, String> {
     let dir = sessions.get(id)?.working_dir().ok_or("can't tell which folder the Session is in")?;
     Ok(paths.iter().map(|printed| window.workspace().locate(printed, &dir)).collect())
+}
+
+/// How a Terminal took the environment reloaded, as the page names it: `state` is `loaded`,
+/// `waits` (for its shell's next prompt) or `unreachable` (no shell integration), and `name` what
+/// runs in it.
+#[derive(Serialize)]
+pub(crate) struct ReloadInfo {
+    terminal: u32,
+    state: &'static str,
+    name: Option<String>,
+}
+
+/// Reloads the Workspace's environment in every Terminal of the window (ADR 0019): reads the
+/// Workspace file's variables and its env file again, and hands them to each Terminal's shell. Says
+/// how each took it, in Terminal order.
+#[tauri::command]
+pub(crate) async fn reload_environment(
+    sessions: State<'_, Arc<Sessions>>,
+    window: Win,
+    remote: State<'_, Arc<Remote>>,
+) -> Result<Vec<ReloadInfo>, String> {
+    let (environment, problems) = window.open.environment();
+    for problem in problems {
+        remote.notice(window.id, problem);
+    }
+    let environment = Arc::new(environment);
+    let mut terminals = sessions.in_window(window.id);
+    terminals.sort_by_key(|(id, _)| *id);
+    // A shell at its prompt takes a moment to load them: all at once, off the main thread.
+    let reloading: Vec<_> = terminals
+        .into_iter()
+        .map(|(id, session)| {
+            let environment = Arc::clone(&environment);
+            (id, tauri::async_runtime::spawn_blocking(move || session.reload_environment(&environment)))
+        })
+        .collect();
+    let mut reloaded = Vec::new();
+    for (terminal, reloading) in reloading {
+        let (state, name) = match reloading.await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())? {
+            Reloaded::Loaded => ("loaded", None),
+            Reloaded::Waits { name } => ("waits", Some(name)),
+            Reloaded::Unreachable { name } => ("unreachable", Some(name)),
+        };
+        reloaded.push(ReloadInfo { terminal, state, name });
+    }
+    Ok(reloaded)
 }

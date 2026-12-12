@@ -1,7 +1,8 @@
 //! The marks a Program leaves in its output for the terminal: shell integration's prompt and
-//! command marks (OSC 133, ADR 0003), the shell's answers to yap's send key, Agent state reports
-//! (OSC 7501, ADR 0006), and whether the Program takes bracketed paste. The scanner reads them as
-//! the output streams, in chunks that may split a sequence anywhere.
+//! command marks (OSC 133, ADR 0003), the shell's answers to yap's send key and the environments
+//! it loaded (ADR 0019), Agent state reports (OSC 7501, ADR 0006), and whether the Program takes
+//! bracketed paste. The scanner reads them as the output streams, in chunks that may split a
+//! sequence anywhere.
 
 use crate::agent::{self, AgentReport};
 
@@ -27,6 +28,8 @@ pub(crate) enum Mark {
     Typing,
     /// The shell put the command on its line and waits for Enter (bash, which can't run it itself).
     Ready,
+    /// The shell loaded reload `0` of the Workspace's environment (ADR 0019).
+    Environment(u64),
     /// A Program asks whether the terminal takes OSC 7501 reports.
     AgentStateQuery,
     /// A Program reports its Agent state (OSC 7501); `None` clears it.
@@ -124,7 +127,7 @@ fn osc(body: &[u8]) -> Option<Mark> {
         ANSWER_OSC => match rest {
             "typing" => Some(Mark::Typing),
             "ready" => Some(Mark::Ready),
-            _ => None,
+            _ => rest.strip_prefix("env;")?.parse().ok().map(Mark::Environment),
         },
         agent::OSC => {
             if rest.trim() == "?" {

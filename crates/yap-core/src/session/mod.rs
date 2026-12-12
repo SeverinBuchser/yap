@@ -1,12 +1,14 @@
 //! A Session: one Program running in its own PTY. Output goes to a callback as raw bytes, input
 //! and Size changes come back through the Session. As the output streams, the Session reads the
-//! marks in it (ADR 0003, ADR 0006), so it can say what it runs, take Prompts, and report its
-//! Agent's state.
+//! marks in it (ADR 0003, ADR 0006), so it can say what it runs, take Prompts, report its
+//! Agent's state, and reload the Workspace's environment (ADR 0019).
 
+mod environment;
 mod marks;
 mod prompt;
 mod restore;
 
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,6 +21,8 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 use crate::agent::{self, AgentReport, AgentState};
 use crate::saved::RestorePoint;
 use crate::shell::{Shell, ShellIntegration};
+use environment::Loads;
+pub use environment::Reloaded;
 use marks::{Mark, Scanner};
 use prompt::{Queued, ShellAnswer};
 pub use prompt::{Running, Sent};
@@ -72,6 +76,10 @@ pub struct Program {
     args: Vec<String>,
     cwd: Option<PathBuf>,
     env: Vec<(String, String)>,
+    /// The names of the Workspace's variables in `env`, which reloading the environment replaces.
+    workspace_names: BTreeSet<String>,
+    /// The folder of yap's Claude Code plugin it was given.
+    claude_plugin: Option<PathBuf>,
     /// The shell integration it reads, when it's a shell yap integrates with.
     integration: Option<(Shell, ShellIntegration)>,
 }
@@ -80,7 +88,15 @@ impl Program {
     /// Runs `program`, looked up on `PATH` unless it's a path, with no arguments, in yap's own
     /// working directory.
     pub fn new(program: impl Into<String>) -> Self {
-        Self { program: program.into(), args: Vec::new(), cwd: None, env: Vec::new(), integration: None }
+        Self {
+            program: program.into(),
+            args: Vec::new(),
+            cwd: None,
+            env: Vec::new(),
+            workspace_names: BTreeSet::new(),
+            claude_plugin: None,
+            integration: None,
+        }
     }
 
     /// The user's login shell (see [`Program::login_shell_of`]), in the folder yap was started from, or in their
@@ -133,16 +149,22 @@ impl Program {
         self
     }
 
+    /// Sets the Workspace's `variables` in the Program's environment, over yap's own: those that
+    /// reloading the environment later replaces, and unsets once they're gone (ADR 0019).
+    pub fn environment(mut self, variables: impl IntoIterator<Item = (String, String)>) -> Self {
+        for (key, value) in variables {
+            self.workspace_names.insert(key.clone());
+            self.env.push((key, value));
+        }
+        self
+    }
+
     /// Gives the Claude Code the Program starts yap's Claude Code plugin in `dir`, after the plugin folders you set
     /// yourself (ADR 0006): a Claude started anywhere else never sees it.
-    pub fn with_claude_plugin(self, dir: &Path) -> Self {
+    pub fn with_claude_plugin(mut self, dir: &Path) -> Self {
         let yours = self.env.iter().rev().find(|(k, _)| k == PLUGIN_DIRS).map(|(_, v)| v.clone());
-        let yours = yours.or_else(|| std::env::var(PLUGIN_DIRS).ok()).filter(|dirs| !dirs.is_empty());
-        let plugin = dir.to_string_lossy();
-        let dirs = match yours {
-            Some(yours) => format!("{yours}:{plugin}"),
-            None => plugin.into_owned(),
-        };
+        let dirs = plugin_dirs(yours.or_else(|| std::env::var(PLUGIN_DIRS).ok()), dir);
+        self.claude_plugin = Some(dir.to_path_buf());
         self.env(PLUGIN_DIRS, dirs)
     }
 
@@ -176,6 +198,16 @@ impl Program {
     }
 }
 
+/// The Claude Code plugin folders a Program gets: `yours`, the ones you set, then yap's plugin in
+/// `plugin`.
+fn plugin_dirs(yours: Option<String>, plugin: &Path) -> String {
+    let plugin = plugin.to_string_lossy();
+    match yours.filter(|dirs| !dirs.is_empty()) {
+        Some(yours) => format!("{yours}:{plugin}"),
+        None => plugin.into_owned(),
+    }
+}
+
 /// Why a Session couldn't start or take input.
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -200,6 +232,9 @@ pub enum SessionError {
     /// The shell didn't answer the send key.
     #[error("{0} didn't take the Prompt: is its shell integration turned off?")]
     NoAnswer(String),
+    /// The env file the shell loads the environment from couldn't be written.
+    #[error("can't hand the environment to the shell: {0}")]
+    EnvFile(String),
 }
 
 /// What a Session's Terminal shows besides its output: its Agent's state, and the Prompts waiting
@@ -211,6 +246,9 @@ pub struct Overview {
     pub agent: Option<AgentReport>,
     /// How many Prompts wait in the queue.
     pub queued: usize,
+    /// Whether the shell has yet to load the environment yap reloaded, at its next prompt
+    /// (ADR 0019).
+    pub reload_waits: bool,
 }
 
 /// One Program running in its own PTY. Dropping the Session kills the Program.
@@ -229,14 +267,27 @@ struct Shared {
     /// The Program's process id, to ask the OS for its Working directory. `None` when the PTY
     /// library couldn't say.
     pid: Option<u32>,
-    /// The shell whose integration the Program reads, and the file it reads command lines from.
-    integrated: Option<(Shell, PathBuf)>,
+    /// The name of the Program, as it was started.
+    name: String,
+    /// The shell whose integration the Program reads, and its files.
+    integrated: Option<Integrated>,
+    /// The folder of yap's Claude Code plugin the Program was given.
+    claude_plugin: Option<PathBuf>,
     /// The environment the Program was given over yap's own.
     env: Vec<(String, String)>,
     state: Mutex<State>,
     /// Signalled whenever `state` changes.
     changed: Condvar,
     on_overview: Mutex<Option<OnOverview>>,
+}
+
+/// The shell whose integration a Session's Program reads, and the files yap hands it things in.
+struct Integrated {
+    shell: Shell,
+    /// The command line the send key runs (ADR 0003).
+    prompt_file: PathBuf,
+    /// The environment the reload key, or the next prompt, loads (ADR 0019).
+    env_file: PathBuf,
 }
 
 /// What the Session learnt from the marks in its output, and what waits to go to it.
@@ -266,6 +317,8 @@ struct State {
     reported: Overview,
     /// Where the Terminal would pick up again.
     restore: RestorePoint,
+    /// The environments written for the shell, and which it loaded.
+    environment: Loads,
     ended: bool,
 }
 
@@ -280,7 +333,7 @@ impl State {
             }),
             None => self.agent.clone(),
         };
-        Overview { agent, queued: self.queue.len() }
+        Overview { agent, queued: self.queue.len(), reload_waits: self.environment.waits() }
     }
 
     fn blocked(&self) -> bool {
@@ -314,6 +367,7 @@ impl State {
             Mark::Typing if self.asking => self.answer = Some(ShellAnswer::Typing),
             Mark::Ready if self.asking => self.answer = Some(ShellAnswer::Ready),
             Mark::Typing | Mark::Ready | Mark::AgentStateQuery => {}
+            Mark::Environment(count) => self.environment.loaded(count),
             Mark::AgentState(report) => self.agent = report,
             Mark::BracketedPaste(on) => self.bracketed_paste = on,
         }
@@ -362,7 +416,7 @@ impl Shared {
     }
 }
 
-/// Tells apart the prompt files of the Sessions one yap starts.
+/// Tells apart the prompt and env files of the Sessions one yap starts.
 static NEXT_PROMPT_FILE: AtomicU64 = AtomicU64::new(0);
 
 impl Session {
@@ -378,9 +432,11 @@ impl Session {
         let mut command = program.to_command();
         let integrated = program.integration.as_ref().map(|(shell, integration)| {
             let n = NEXT_PROMPT_FILE.fetch_add(1, Ordering::Relaxed);
-            let file = integration.prompts().join(format!("prompt-{}-{n}", std::process::id()));
-            command.env("YAP_PROMPT_FILE", &file);
-            (*shell, file)
+            let prompt_file = integration.prompts().join(format!("prompt-{}-{n}", std::process::id()));
+            let env_file = integration.prompts().join(format!("env-{}-{n}", std::process::id()));
+            command.env("YAP_PROMPT_FILE", &prompt_file);
+            command.env("YAP_ENV_FILE", &env_file);
+            Integrated { shell: *shell, prompt_file, env_file }
         });
         let pair = {
             // One at a time: see `OPENING`.
@@ -418,9 +474,14 @@ impl Session {
             input,
             killer: Mutex::new(killer),
             pid,
+            name: program.program.rsplit('/').next().unwrap_or(&program.program).to_owned(),
             integrated,
+            claude_plugin: program.claude_plugin.clone(),
             env: program.env.clone(),
-            state: Mutex::default(),
+            state: Mutex::new(State {
+                environment: Loads::started_with(program.workspace_names.clone()),
+                ..State::default()
+            }),
             changed: Condvar::new(),
             on_overview: Mutex::new(None),
         });
@@ -599,6 +660,10 @@ impl Drop for Session {
         // Ends the thread that works through the queue.
         self.shared.state().ended = true;
         self.shared.changed.notify_all();
+        if let Some(integrated) = &self.shared.integrated {
+            // Best effort: what's left of it in the integration's folder is only clutter.
+            let _ = std::fs::remove_file(&integrated.env_file);
+        }
         // Best effort: the Program may have exited already, which is what we want anyway.
         let _ = self.shared.killer.lock().unwrap_or_else(|e| e.into_inner()).kill();
     }

@@ -55,7 +55,10 @@ fn what_an_agent_reports_becomes_its_agent_state() {
     };
     assert_eq!(running.session.overview().agent, Some(expected.clone()));
     wait_until(
-        || running.overviews().last() == Some(&Overview { agent: Some(expected.clone()), queued: 0 }),
+        || {
+            running.overviews().last()
+                == Some(&Overview { agent: Some(expected.clone()), queued: 0, reload_waits: false })
+        },
         "the new overview was never reported",
     );
 }
