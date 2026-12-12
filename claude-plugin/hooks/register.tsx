@@ -12,6 +12,8 @@ const stats = atom({ plugin: 'yap', key: 'status' } as const, null)
 
 let claudePid: string | undefined
 
+let ticking: { cancel(): void } | undefined
+
 /** The yap processes that wait for a Reply and descend from `root`, from `ps` output. */
 function countWaits(ps: string, root: string): number {
   const rows = ps
@@ -45,20 +47,34 @@ async function refresh($: Engine): Promise<void> {
   await update($, stats, s => (s === null ? s : { ...s, waits }))
 }
 
+/** Fills in the status row for the session that just started, and keeps its waits fresh. */
+async function show($: Engine): Promise<void> {
+  const env = await $.process.run(['printenv', 'YAP_TERMINAL']).catch(() => undefined)
+  const terminal = env?.exitCode === 0 ? env.stdout.trim() : ''
+  ticking?.cancel()
+  ticking = undefined
+  if (terminal === '') {
+    await update($, stats, () => null)
+    return
+  }
+
+  claudePid = (await $.process.hookEnv()).CLAUDE_PID
+  const next_: YapStats = { terminal, waits: (await readWaits($)) ?? 0 }
+  await update($, stats, () => next_)
+  ticking = $.clock.every(TICK_MS, () => refresh($))
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
-    const env = await $.process.run(['printenv', 'YAP_TERMINAL']).catch(() => undefined)
-    const terminal = env?.exitCode === 0 ? env.stdout.trim() : ''
-    if (terminal === '') {
-      await update($, stats, () => null)
-      return started
-    }
+    await show($)
+    return started
+  })
 
-    claudePid = (await $.process.hookEnv()).CLAUDE_PID
-    const next_: YapStats = { terminal, waits: (await readWaits($)) ?? 0 }
-    await update($, stats, () => next_)
-    $.clock.every(TICK_MS, () => refresh($))
+  // A /clear goes on under a new session, whose state starts empty, and raises no `session.start`.
+  on('classic.SessionStart', async ($, e, next) => {
+    const started = await next(e)
+    if (e.source === 'clear') await show($)
     return started
   })
 

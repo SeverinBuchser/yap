@@ -1,6 +1,7 @@
 ---
 name: yap
 description: Show the user a file or commit in yap, the terminal you run in, and wait for their Reply. Use when you point the user at a file you wrote or a commit you made, or when you need their Reply on something you show before you can go on.
+argument-hint: "open <path> | plugin open <name> [--input <json>] [--wait [--message <text>]]"
 ---
 
 # yap
