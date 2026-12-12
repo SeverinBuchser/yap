@@ -28,7 +28,7 @@ _Avoid_: hooks (that's Claude Code's), shell plugin
 
 **Program**:
 What a Session runs: the user's login shell by default, or any command with its arguments and working directory.
-_Avoid_: Command (clashes with Tauri commands), executable
+_Avoid_: Command (that's what you run from ⌘P), executable
 
 **Size**:
 A Session's grid in rows and columns. The page measures it; the PTY is told so the Program redraws to fit.
@@ -109,6 +109,10 @@ _Avoid_: server, worker, helper, process
 **Action**:
 A button a Plugin adds to the top bar of another kind of Card, declared in its `plugin.json`, which opens the Plugin's Card on what that Card shows, such as the History's on a Viewer of a file in git (ADR 0017). It can give that to the Plugin's Card that's open instead.
 _Avoid_: quick access, quick control, shortcut (that's a key), contribution
+
+**Command**:
+Something yap does that you search and run by name from ⌘P, after a `>` (⇧⌘P types it), such as reloading the Workspace's environment in every Terminal. Every key yap catches runs one (ADR 0019).
+_Avoid_: action (that's a Plugin's button), CLI command (that's `yap …`), Tauri command (that's the bridge between page and Rust)
 
 **Built-in Plugin**:
 A Plugin that ships inside yap, such as the History. It can't be uninstalled, and no installed Plugin can take its name.

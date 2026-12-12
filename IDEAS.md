@@ -38,13 +38,6 @@ yap as the IDE that Claude Code's `/ide` connects to, so Claude knows what you'r
 - The protocol isn't a supported public API, so a Claude Code update could break it. [claudecode.nvim's notes](https://github.com/coder/claudecode.nvim/blob/main/PROTOCOL.md) are reverse-engineered, and untested with yap.
 - Open questions: does Claude still ask for edit approval in the terminal when the IDE doesn't offer `openDiff`? One port per Terminal, so only the Target gets the selection? Is a lock file in `~/.claude` fine, given that ADR 0006 leaves the Agent's configuration alone?
 
-## Commands
-
-A list of commands you search and run by name, as VS Code's Command Palette does.
-
-- The first command: source the Workspace's env file in every open Terminal, so they get its current variables. Without it, an edit reaches only Terminals opened afterwards (#10).
-- Open questions: is it part of ⌘P or a search of its own? What happens in a Terminal whose shell isn't at its prompt, such as one running an Agent? Can plugins (#14) add commands?
-
 ## Recent Workspaces in the Dock
 
 Right-clicking yap's Dock icon lists the Workspaces you opened most recently. Picking one opens it.
@@ -74,5 +67,5 @@ A list of yap's keyboard shortcuts, so you can find one without reading the docs
 
 - Every shortcut, in the keys of your platform: ⌘P on macOS, Ctrl+Shift+P on Linux.
 - The window's shortcuts (⌘P, ⇧⌘F, ⌘W, ⌘D…) and each kind of Card's own keys, such as a Viewer's Esc, Tab and ← →, grouped by where they work.
-- Written from the same table the key handling reads, so the list can't drift from what the keys do.
-- Open questions: a Card of its own, or an overlay over the window, as `?` or ⌘/ opens in other apps? Does ⌘P show each command's shortcut beside it too (see Commands)? Can you change a shortcut from it later?
+- Written from the table of Commands that the key handling reads (ADR 0019), so the list can't drift from what the keys do.
+- Open questions: a Card of its own, or an overlay over the window, as `?` or ⌘/ opens in other apps? Can you change a shortcut from it later?
