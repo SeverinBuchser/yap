@@ -492,6 +492,33 @@ fn agent_help_prints_the_yap_skill() {
 }
 
 #[test]
+fn agent_help_covers_every_command_and_option_help_lists() {
+    let help = stdout(&yap(1, Path::new("/"), &["help"]).output().unwrap());
+    let skill = stdout(&yap(1, Path::new("/"), &["agent-help"]).output().unwrap());
+
+    // Each usage line is `yap <words> <syntax>`, then its description after a run of spaces; the
+    // usage block ends at the first blank line, before the notes and their examples.
+    let usages = help
+        .lines()
+        .take_while(|line| !line.trim().is_empty())
+        .map(|line| line.trim_start().trim_start_matches("usage:").trim_start())
+        .filter(|line| line.starts_with("yap "))
+        .map(|line| line.split("  ").next().unwrap_or(line));
+    for usage in usages {
+        let words: Vec<_> = usage
+            .split_whitespace()
+            .take_while(|word| word.chars().all(|c| c.is_ascii_lowercase() || c == '-') && !word.starts_with('-'))
+            .collect();
+        let command = words.join(" ");
+        assert!(skill.contains(&format!("`{command}")), "the yap skill doesn't cover `{command}`");
+        let options = usage.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).filter(|w| w.starts_with("--"));
+        for option in options {
+            assert!(skill.contains(option), "the yap skill doesn't cover {option} of `{usage}`");
+        }
+    }
+}
+
+#[test]
 fn a_wait_fails_when_the_app_quits_before_you_reply() {
     // An app that takes the request and quits without answering.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

@@ -15,6 +15,10 @@ Read [`GLOSSARY.md`](GLOSSARY.md) and the ADRs in [`docs/adr/`](docs/adr/) first
 - **The page renders and collects; the core decides.** Never trust what the page sends without checking it in the core.
 - **Plugin content stays sandboxed** (`DESIGN.md`, section 6).
 
+## The `yap` command
+
+- **The yap skill teaches Agents the whole command.** `claude-plugin/skills/yap/SKILL.md` covers every command and option `yap help` lists, and how to use each. A change to the CLI changes the skill in the same commit: a new or renamed command or option, a new output, or a change in what one does. A test fails when `yap help` lists a command or option the skill doesn't mention, but only you can keep what it says true.
+
 ## Domain language
 
 - **Use the glossary's terms** in identifiers, doc comments, error messages and output, and capitalise them as the glossary does.
