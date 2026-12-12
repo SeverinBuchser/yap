@@ -99,6 +99,7 @@ Everything in the window is a **Card**: a Terminal, a Viewer showing one file, t
 
 - **Splits and Stacks.** The split button in a Card's top bar fans out three choices: split right (⌘D), split down (⇧⌘D) and add to the Stack. Each adds a Search, which turns into what you pick. Drag a Card by its top bar or its tab to move it: the Card under the pointer shows five pictures, its four sides and its middle (its Stack, where Cards are tabs), and the window's edges four more, to put it beside everything. Over a picture, outlines show where each Card would end up. A Split folds into a Stack while its Cards don't fit, and unfolds when they do again, so shrinking the window never loses your Layout.
 - **The Search and ⌘P.** A Search is a Card with a field over the Workspace's files and the other Cards it can open: the History, the Find Card, a new Terminal, and the Plugins' Cards. Type part of a name (`c/file` narrows to a Folder's Badge), press Tab to choose where to look, and pick a result to replace the Search with it. ⌘P opens the same results over the window instead.
+- **Commands.** Type `>` first in ⌘P, or press ⇧⌘P, to search and run what yap does by name, such as **Reload the Workspace's environment**, with its key beside it ([ADR 0019](docs/adr/0019-commands-run-from-p.md)). The list holds the Commands that apply to the Card with Focus, those you ran recently first.
 - **Viewers.** A Viewer shows one file in its modes (the rendered view, the source, and its Change), with its own back and forward, and reloads when the file changes on disk. Tab switches the mode, the arrow keys go back and forward, and Esc closes it. Click a path in a Terminal, or ⌘-click a link, to open it in a Card.
 - **Where Cards open.** A Card you don't place yourself opens at its **Home**: a tab beside the Card you used last that isn't a Terminal (a Terminal goes beside the Terminal used last). It never covers the Card it was opened from, such as the Terminal whose Agent ran `yap open`, or a Card an Agent waits on, and with no place left it splits that Card in half on its long side. A Card a command opens takes Focus only when the command waits; otherwise its place flashes an outline. A file opened only to look at it (a click on a path, ⌘P, the Search, the History) opens in the **Loose Viewer**, its name in italics, which the next such file replaces. Double-click its tab, follow a link in it, drag it, or press ⌘K ⏎ to keep it ([ADR 0018](docs/adr/0018-new-cards-open-in-a-home.md)).
 - **The prompt bar and the Target.** At the foot of a Viewer, the History, or a Plugin's Card that asks for one, the prompt bar sends a Prompt to the **Target**: the Terminal you used last, or the one you picked in the bar. Select lines, quote text, or pick a commit to add References to it. At a shell's prompt, a Prompt starts your default Agent with it; while a Program runs, it waits in the Terminal's Queue. Click the Target, or press ⌘⏎, to pick where Prompts go: any Terminal, by its title and folder, or a new Terminal right or below the Card. Marking a Terminal in that list outlines its Card, even on a hidden tab.
@@ -181,6 +182,7 @@ On Linux, plain Ctrl is the Terminal's and Super the desktop's, so yap's ⌘ is 
 | ⇧⌘O | Ctrl+Shift+Alt+O | Open a file: a Workspace file as a Workspace, any other as a Viewer |
 | ⇧⌘S | Ctrl+Shift+Alt+S | Save the Workspace as a Workspace file |
 | ⌘P | Ctrl+Shift+P | Search the files, the History, a Terminal and the Plugins |
+| ⇧⌘P | Ctrl+Shift+Alt+P | Search and run a Command |
 | ⌘F / ⌘G / ⇧⌘G | Ctrl+Shift+F / G / Ctrl+Shift+Alt+G | Find in a Card (a Plugin's Card calls its `find()`), next and previous match |
 | ⇧⌘F | Ctrl+Shift+Alt+F | Find in the Workspace |
 | ⌘D / ⇧⌘D | Ctrl+Shift+D / Ctrl+Shift+Alt+D | Split right / down |
@@ -219,10 +221,12 @@ xterm.js is copied into `ui/vendor/xterm` so the page needs no build step. After
 
 ```
 ui/                          the page: Cards in a Layout, terminals drawn by xterm.js
-ui/js/main.js                starts the page, and takes the window's shortcuts
+ui/js/main.js                starts the page, and does what the Commands do
 ui/js/layout.js              the Layout: Cards in Splits and Stacks, dragging, folding
 ui/js/drop.js                where a dragged Card drops: the pictures, and outlines of the result
-ui/js/keys.js                the platform's keys: ⌘ is Ctrl+Shift on Linux
+ui/js/keys.js                the platform's keys: ⌘ is Ctrl+Shift on Linux, and running the Command a key is for
+ui/js/commands.js            the Commands: every one, with its name and key
+ui/js/reload.js              reloading the Workspace's environment in the Terminals, and what it says
 ui/js/terminal.js            a Terminal Card, and the Agent state dot
 ui/js/viewer.js, render.js   a Viewer Card, and how each kind of file is drawn
 ui/js/highlight.js           syntax highlighting, shared with every Plugin's page

@@ -1,6 +1,9 @@
 // The platform's keys. yap's shortcuts are written for macOS: ⌘ plus a key, and ⇧⌘ for the variant.
 // On Linux plain Ctrl is the Terminal's and Super the desktop's, so ⌘ is Ctrl+Shift there, and ⇧⌘
 // adds Alt: ⌘P is Ctrl+Shift+P, ⇧⌘F is Ctrl+Shift+Alt+F. The page reads that one "⌘" rather than metaKey.
+// Every key yap catches is a Command's (ADR 0019): `dispatchKey` runs it from the table of Commands.
+
+import { COMMANDS, applies, runCommand } from "./commands.js";
 
 export const MAC = /Mac/i.test(navigator.platform) || /Macintosh/.test(navigator.userAgent);
 
@@ -30,12 +33,62 @@ export const newCardClick = (e) => (MAC ? e.metaKey : e.ctrlKey);
 
 const NAMES = { "⏎": "Enter", "⌫": "Backspace" };
 
-/** A shortcut written for macOS, such as "⇧⌘D", in the keys of this platform. */
+/** A shortcut written for macOS, such as "⇧⌘D", or a chord of two ("⌘K ⏎"), in the keys of this
+ *  platform. */
 export function keys(mac) {
   if (MAC) return mac;
+  if (mac.includes(" ")) return mac.split(" ").map(keys).join(" ");
   const parts = [];
   if (mac.includes("⌘")) parts.push("Ctrl", "Shift");
   if (mac.includes("⇧")) parts.push("Alt");
   const key = mac.replace(/[⌘⇧]/g, "");
   return [...parts, NAMES[key] ?? key].join("+");
+}
+
+/** The key `command` shows, in this platform's keys, or "" without one. */
+export function shortcut(command) {
+  const key = [command.key ?? []].flat()[0];
+  return key ? keys(key) : "";
+}
+
+/** What a key written for macOS ("⇧⌘D", "⏎") is, as `chord` reads a key event. */
+function parse(mac) {
+  const key = mac.replace(/[⌘⇧]/g, "");
+  return { cmd: mac.includes("⌘"), shift: mac.includes("⇧"), key: NAMES[key] ?? key.toLowerCase() };
+}
+
+/** Whether chord `k` is the key `spec` (from `parse`), ⇧ held or not with `anyShift`. */
+const matches = (spec, k, anyShift = false) => spec.cmd === k.cmd && (anyShift || spec.shift === k.shift) && spec.key === k.key;
+
+/** Keys that only modify another, which don't end a chord. */
+const MODIFIERS = ["Meta", "Control", "Shift", "Alt"];
+
+/** After the first key of a chord: the Commands it may be, each with the key that ends it. */
+let chordStarted = null;
+
+/**
+ * Runs the Command whose key `e` is, `card` having Focus, if one applies there. Returns whether it
+ * took the key: it ran a Command, or the key starts a chord (⌘K) and waits for the next.
+ */
+export function dispatchKey(e, card) {
+  const k = chord(e);
+  if (chordStarted && !MODIFIERS.includes(e.key)) {
+    const started = chordStarted;
+    chordStarted = null;
+    const ends = started.find(({ second }) => matches(second, k));
+    if (ends) { runCommand(ends.command, card); return true; }
+  }
+  const chords = [];
+  for (const command of COMMANDS) {
+    if ((command.menu && MAC) || !applies(command, card)) continue;
+    for (const key of [command.key ?? []].flat()) {
+      const [first, second] = key.split(" ").map(parse);
+      if (!matches(first, k, command.anyShift)) continue;
+      if (!second) { runCommand(command, card); return true; }
+      chords.push({ command, second });
+    }
+  }
+  if (!chords.length) return false;
+  chordStarted = chords;
+  return true;
 }

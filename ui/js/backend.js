@@ -63,6 +63,11 @@ export const cancelQueue = (id) => invoke("cancel_queue", { id });
 /** Tells Session `id` its Terminal was seen: a done Agent turns idle. */
 export const seenSession = (id) => invoke("seen_session", { id });
 
+/** Reloads the Workspace's environment in every Terminal of the window (ADR 0019): `[{ terminal,
+ *  state, name }]`, `state` being `loaded`, `waits` (for its next prompt, `name` running) or
+ *  `unreachable` (`name` has no shell integration). */
+export const reloadEnvironment = () => invoke("reload_environment");
+
 /** Answers the Agent waiting with `id`: `text` and `references` (`[{ path, lines, quote,
  *  commit }]`), or Done when both are empty. */
 export const replyWait = (id, text, references) => invoke("reply_wait", { id, text, references });
