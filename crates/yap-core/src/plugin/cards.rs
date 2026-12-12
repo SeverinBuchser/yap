@@ -438,6 +438,6 @@ fn run(shared: &Shared, id: u64, after: After) {
             shared.host(|host| host.end_card(window, id));
         }
         After::Failed(window, why) => shared.host(|host| host.backend_failed(window, id, why)),
-        After::Terminal(window, run) => shared.host(|host| host.open_terminal(window, run)),
+        After::Terminal(window, run) => shared.host(|host| host.open_terminal(window, id, run)),
     }
 }

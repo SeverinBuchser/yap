@@ -20,7 +20,7 @@ enum Heard {
     Frontend(u64, Value),
     End(u64),
     Failed(u64, String),
-    Terminal(WindowId, String),
+    Terminal(WindowId, u64, String),
 }
 
 #[derive(Default)]
@@ -36,8 +36,8 @@ impl PluginHost for Host {
     fn backend_failed(&self, _window: WindowId, id: u64, why: String) {
         self.0.lock().unwrap().push(Heard::Failed(id, why));
     }
-    fn open_terminal(&self, window: WindowId, run: String) {
-        self.0.lock().unwrap().push(Heard::Terminal(window, run));
+    fn open_terminal(&self, window: WindowId, id: u64, run: String) {
+        self.0.lock().unwrap().push(Heard::Terminal(window, id, run));
     }
 }
 
@@ -222,13 +222,13 @@ fn the_backends_response_answers_the_command_and_ends_the_card() {
 }
 
 #[test]
-fn the_backend_opens_a_terminal_running_a_command_line_in_its_cards_window() {
+fn the_backend_opens_a_terminal_running_a_command_line_in_its_cards_window_opened_from_its_card() {
     let relay = Relay::new();
     let (id, _) = relay.open(Value::Null, false);
 
     relay.plugins.send(id, json!("terminal")).unwrap();
 
-    relay.heard(Heard::Terminal(WINDOW, "echo from relay".to_owned()));
+    relay.heard(Heard::Terminal(WINDOW, id, "echo from relay".to_owned()));
 }
 
 #[test]
@@ -239,7 +239,7 @@ fn a_backend_asking_for_a_terminal_with_no_command_line_opens_none() {
     relay.plugins.send(id, json!("blank terminal")).unwrap();
     relay.plugins.send(id, json!("terminal")).unwrap();
 
-    relay.heard(Heard::Terminal(WINDOW, "echo from relay".to_owned()));
+    relay.heard(Heard::Terminal(WINDOW, id, "echo from relay".to_owned()));
     let terminals = relay.host.0.lock().unwrap().iter().filter(|h| matches!(h, Heard::Terminal(..))).count();
     assert_eq!(terminals, 1, "{:?}", relay.host.0.lock().unwrap());
 }

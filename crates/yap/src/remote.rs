@@ -25,10 +25,15 @@ pub(crate) enum Request {
     File {
         root: String,
         path: String,
+        opener: Option<Opener>,
         wait: Option<WaitInfo>,
+        /// You opened it yourself, from the File menu: it takes Focus, as a command's Card does only
+        /// when the command waits (ADR 0018).
+        yours: bool,
     },
     Terminal {
         run: Option<String>,
+        opener: Option<Opener>,
     },
     /// A Plugin's Card, with the page to load into its sandboxed iframe and what its `open` gets.
     Plugin(PluginCardInfo),
@@ -66,6 +71,17 @@ pub(crate) enum Request {
     },
 }
 
+/// The Card a new Card was opened from, which it never covers (ADR 0018): `{ "terminal": 4 }` or
+/// `{ "plugin": 7 }` to the page.
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Opener {
+    /// The Terminal a command ran in (`YAP_TERMINAL`).
+    Terminal(u32),
+    /// The Plugin's Card whose Backend asked for it.
+    Plugin(u64),
+}
+
 /// A Plugin's Card, as the page makes it.
 #[derive(Clone, Serialize)]
 pub(crate) struct PluginCardInfo {
@@ -81,6 +97,10 @@ pub(crate) struct PluginCardInfo {
     prompt_bar: bool,
     /// The command waiting for your Reply in its reply bar, if one does.
     wait: Option<WaitInfo>,
+    /// The Card it was opened from.
+    opener: Option<Opener>,
+    /// Whether a command waits on it (`--wait`).
+    waited: bool,
 }
 
 impl From<PluginCard> for PluginCardInfo {
@@ -93,6 +113,8 @@ impl From<PluginCard> for PluginCardInfo {
             comes_back: card.comes_back,
             prompt_bar: card.prompt_bar,
             wait: card.wait.map(WaitInfo::from),
+            opener: card.opener.map(Opener::Terminal),
+            waited: card.waited,
         }
     }
 }
@@ -108,6 +130,21 @@ pub(crate) struct WaitInfo {
 impl From<Wait> for WaitInfo {
     fn from(w: Wait) -> Self {
         Self { id: w.id, terminal: w.terminal, message: w.message }
+    }
+}
+
+/// What the page is asked to show for `card`, opened from `opener`, with `wait`; `yours` when you
+/// opened it yourself.
+fn request_for(card: Show, opener: Option<Opener>, wait: Option<WaitInfo>, yours: bool) -> Request {
+    match card {
+        Show::File { root, path } => {
+            Request::File { root: root.to_string_lossy().into_owned(), path, opener, wait, yours }
+        }
+        // No root names a file outside the Workspace (#24).
+        Show::Outside { path } => {
+            Request::File { root: String::new(), path: path.to_string_lossy().into_owned(), opener, wait, yours }
+        }
+        Show::Terminal { run } => Request::Terminal { run, opener },
     }
 }
 
@@ -151,6 +188,11 @@ impl Remote {
     /// ⌘W, which the macOS menu takes, for window `id`'s page (#33).
     pub(crate) fn close_card(&self, id: WindowId) {
         self.send(id, Request::CloseCard);
+    }
+
+    /// Shows `card`, which you picked in the File menu, in window `id`.
+    pub(crate) fn show_yours(&self, id: WindowId, card: Show) {
+        self.send(id, request_for(card, None, None, true));
     }
 
     /// Tells you `text` in the window used last, or on stderr when none is open.
@@ -216,19 +258,8 @@ impl App for Remote {
         let _ = windows::create(&self.app, window).inspect_err(|e| self.notice_front(e.clone()));
     }
 
-    fn show(&self, window: WindowId, card: Show, wait: Option<Wait>) {
-        let wait = wait.map(WaitInfo::from);
-        self.send(
-            window,
-            match card {
-                Show::File { root, path } => Request::File { root: root.to_string_lossy().into_owned(), path, wait },
-                // No root names a file outside the Workspace (#24).
-                Show::Outside { path } => {
-                    Request::File { root: String::new(), path: path.to_string_lossy().into_owned(), wait }
-                }
-                Show::Terminal { run } => Request::Terminal { run },
-            },
-        );
+    fn show(&self, window: WindowId, card: Show, opener: Option<u32>, wait: Option<Wait>) {
+        self.send(window, request_for(card, opener.map(Opener::Terminal), wait.map(WaitInfo::from), false));
     }
 
     fn focus(&self, window: WindowId) {
@@ -279,8 +310,8 @@ impl PluginHost for Remote {
         self.send(window, Request::PluginFailed { id, why });
     }
 
-    fn open_terminal(&self, window: WindowId, run: String) {
-        self.send(window, Request::Terminal { run: Some(run) });
+    fn open_terminal(&self, window: WindowId, id: u64, run: String) {
+        self.send(window, Request::Terminal { run: Some(run), opener: Some(Opener::Plugin(id)) });
     }
 }
 
@@ -406,6 +437,9 @@ pub(crate) fn open_plugin_card(
         comes_back: plugin.comes_back(),
         prompt_bar: plugin.has_prompt_bar(),
         wait: None,
+        // The page knows the Card it opened it from.
+        opener: None,
+        waited: false,
     };
     Ok(card.into())
 }

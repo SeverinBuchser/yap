@@ -21,6 +21,8 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 struct FakeApp {
     windows: Windows,
     shown: Mutex<Vec<(Show, Option<Wait>)>>,
+    /// The Opener of each Card in `shown`.
+    openers: Mutex<Vec<Option<u32>>>,
     /// The windows the app brought to the front.
     focused: Mutex<Vec<WindowId>>,
     /// The Terminals the commands said they run in.
@@ -50,8 +52,9 @@ impl App for FakeApp {
 
     fn open_window(&self, _window: WindowId) {}
 
-    fn show(&self, _window: WindowId, card: Show, wait: Option<Wait>) {
+    fn show(&self, _window: WindowId, card: Show, opener: Option<u32>, wait: Option<Wait>) {
         self.shown.lock().unwrap().push((card, wait));
+        self.openers.lock().unwrap().push(opener);
     }
 
     fn focus(&self, window: WindowId) {
@@ -142,6 +145,7 @@ fn start() -> Running {
     let app = Arc::new(FakeApp {
         windows,
         shown: Mutex::default(),
+        openers: Mutex::default(),
         focused: Mutex::default(),
         terminals: Mutex::default(),
         plugins: Plugins::in_data_folder(&folder),
@@ -356,6 +360,21 @@ fn a_command_run_in_a_yap_terminal_says_which_one() {
     }
 
     assert_eq!(*running.app.terminals.lock().unwrap(), [5, 5, 5]);
+}
+
+#[test]
+fn what_a_command_in_a_yap_terminal_opens_is_opened_from_that_terminal() {
+    let running = start();
+    running.install_echo();
+
+    let codes: Vec<_> = [&["terminal"][..], &["open", "src/auth.rs"], &["plugin", "open", "echo"]]
+        .into_iter()
+        .map(|args| running.plugin_command(args).env("YAP_TERMINAL", "5").status().unwrap().code())
+        .collect();
+
+    assert_eq!(codes, [Some(0); 3]);
+    assert_eq!(*running.app.openers.lock().unwrap(), [Some(5), Some(5)]);
+    assert_eq!(running.plugin_card().opener, Some(5));
 }
 
 /// A port nothing listens on.

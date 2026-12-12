@@ -72,6 +72,11 @@ pub struct PluginCard {
     /// The command waiting on it, when the Card has a prompt bar: its bar is a reply bar until you
     /// reply (ADR 0016).
     pub wait: Option<Wait>,
+    /// The Terminal the command ran in (`YAP_TERMINAL`): the Card's Opener, which it never covers
+    /// (ADR 0018).
+    pub opener: Option<u32>,
+    /// Whether a command waits on it (`--wait`): no other Card covers it, and it takes Focus.
+    pub waited: bool,
 }
 
 /// What the app does for the endpoint. Called on the request's own thread.
@@ -85,11 +90,12 @@ pub trait App: Send + Sync {
     fn home(&self) -> Option<PathBuf>;
     /// Makes the window `window`, which `windows` just opened.
     fn open_window(&self, window: WindowId);
-    /// Shows `card` in `window`, as a tab on the Card used last; with `wait`, an Agent waits on it.
-    fn show(&self, window: WindowId, card: Show, wait: Option<Wait>);
+    /// Shows `card` in `window`, at its Home (ADR 0018); with `wait`, an Agent waits on it. `opener` is
+    /// the Terminal the command ran in (`YAP_TERMINAL`), which the Card never covers.
+    fn show(&self, window: WindowId, card: Show, opener: Option<u32>, wait: Option<Wait>);
     /// The installed Plugins, and the Plugins' Cards that are open.
     fn plugins(&self) -> &Plugins;
-    /// Shows a Plugin's `card` in `window`, as a tab on the Card used last.
+    /// Shows a Plugin's `card` in `window`, at its Home (ADR 0018).
     fn open_plugin(&self, window: WindowId, card: PluginCard);
     /// Delivers `message` to the Plugin of Card `id`, as its `receive` gets it.
     fn plugin_message(&self, id: u64, message: serde_json::Value);
@@ -390,7 +396,8 @@ fn updated(request: UpdatedRequest, app: &dyn App) -> Answer {
 fn terminal(request: TerminalRequest, app: &dyn App) -> Answer {
     match route(app, request.terminal, None) {
         Ok(routed) => {
-            app.show(routed.id, Show::Terminal { run: request.run.filter(|r| !r.trim().is_empty()) }, None);
+            let run = request.run.filter(|r| !r.trim().is_empty());
+            app.show(routed.id, Show::Terminal { run }, request.terminal, None);
             (200, String::new())
         }
         Err(answer) => answer,
@@ -414,7 +421,7 @@ struct Waiting {
     reply: Option<(u64, Receiver<Ending>)>,
 }
 
-/// `yap plugin open`: the Plugin's Card, as a tab on the Card used last in the window the command acts
+/// `yap plugin open`: the Plugin's Card, at its Home (ADR 0018) in the window the command acts
 /// on, with the file's JSON as its input (#14). With `--wait`, the answer stays open (`stream`).
 fn plugin_open(request: PluginOpenRequest, app: &dyn App, waits: &Waits) -> Result<Opened, Answer> {
     let plugin = app.plugins().load(&request.name).map_err(|e| (409, e.to_string()))?;
@@ -441,6 +448,8 @@ fn plugin_open(request: PluginOpenRequest, app: &dyn App, waits: &Waits) -> Resu
         comes_back: plugin.comes_back(),
         prompt_bar: plugin.has_prompt_bar(),
         wait,
+        opener: request.wait.terminal,
+        waited: events.is_some(),
     };
     app.open_plugin(routed.id, card);
     Ok(match events {
@@ -571,14 +580,14 @@ fn deliver(app: &dyn App, id: u64, message: serde_json::Value) -> Answer {
 /// Shows `card`, and with `--wait` holds the request until you reply or close it.
 fn show(app: &dyn App, waits: &Waits, window: WindowId, card: Show, request: WaitRequest) -> Answer {
     if !request.wait {
-        app.show(window, card, None);
+        app.show(window, card, request.terminal, None);
         return (200, String::new());
     }
     let (id, ending) = waits.open();
     let message = request.message.unwrap_or_default();
     // Blocked while it waits: the Agent itself reports working while its command runs.
     let _blocked = request.terminal.and_then(|t| app.waiting(t, &message));
-    app.show(window, card, Some(Wait { id, terminal: request.terminal, message }));
+    app.show(window, card, request.terminal, Some(Wait { id, terminal: request.terminal, message }));
     match ending.recv() {
         Ok(ending) => (200, ending.output()),
         Err(_) => {

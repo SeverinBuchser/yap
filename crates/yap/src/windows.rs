@@ -12,7 +12,7 @@ use tauri::ipc::{CommandArg, CommandItem, InvokeError};
 use tauri::window::Color;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
 
-use yap_core::server::{self, App};
+use yap_core::server;
 use yap_core::{
     Appearance, Frame, Node, OpenWorkspace, Saved, Saver, Store, WindowId, Windows, Workspace, WorkspaceFileError,
     is_workspace_file,
@@ -360,7 +360,7 @@ pub(crate) fn open_file_dialog(app: &AppHandle) {
             return remote.notice_front("can't tell which folder to open: HOME isn't set".to_owned());
         };
         match server::check_open(&path, &open.workspace()) {
-            Ok(card) => remote.show(id, card, None),
+            Ok(card) => remote.show_yours(id, card),
             Err(e) => remote.notice(id, e),
         }
     });

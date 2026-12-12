@@ -20,6 +20,8 @@ use yap_core::{Plugins, Program, Reference, Reply, ReplyWait, Store, Waits, Wind
 #[derive(Default)]
 struct Shown {
     cards: Vec<(WindowId, Show, Option<Wait>)>,
+    /// The Opener of each Card in `cards`: the Terminal its command ran in.
+    openers: Vec<Option<u32>>,
     focused: Vec<WindowId>,
     made: Vec<WindowId>,
     waiting: Vec<(u32, String)>,
@@ -59,8 +61,10 @@ impl App for FakeApp {
         self.shown.lock().unwrap().made.push(window);
     }
 
-    fn show(&self, window: WindowId, card: Show, wait: Option<Wait>) {
-        self.shown.lock().unwrap().cards.push((window, card, wait));
+    fn show(&self, window: WindowId, card: Show, opener: Option<u32>, wait: Option<Wait>) {
+        let mut shown = self.shown.lock().unwrap();
+        shown.cards.push((window, card, wait));
+        shown.openers.push(opener);
     }
 
     fn focus(&self, window: WindowId) {
@@ -387,6 +391,42 @@ fn a_command_in_a_terminal_acts_on_that_terminals_window() {
 }
 
 #[test]
+fn a_command_in_a_terminal_names_it_as_the_opener_of_what_it_shows() {
+    let endpoint = start();
+    endpoint.app.terminals.lock().unwrap().insert(4, endpoint.window);
+
+    endpoint.post("/open", serde_json::json!({ "path": endpoint.file("README.md"), "terminal": 4 })).unwrap();
+    endpoint.post("/terminal", serde_json::json!({ "terminal": 4 })).unwrap();
+
+    assert_eq!(endpoint.app.shown.lock().unwrap().openers, [Some(4), Some(4)]);
+}
+
+#[test]
+fn a_command_in_a_terminal_that_waits_names_it_as_the_opener_too() {
+    let endpoint = start();
+    endpoint.app.terminals.lock().unwrap().insert(4, endpoint.window);
+
+    let body = serde_json::json!({ "path": endpoint.file("README.md"), "terminal": 4, "wait": true });
+    let waiting = endpoint.post_waiting("/open", body);
+    wait_until(|| endpoint.shown().len() == 1, "the waited-on file wasn't shown");
+
+    assert_eq!(endpoint.app.shown.lock().unwrap().openers, [Some(4)]);
+    let id = endpoint.cards()[0].1.as_ref().unwrap().id;
+    endpoint.waits.reply(id, Reply::Done).unwrap();
+    waiting.join().unwrap().unwrap();
+}
+
+#[test]
+fn a_command_outside_yap_shows_cards_without_an_opener() {
+    let endpoint = start();
+
+    endpoint.post("/open", serde_json::json!({ "path": endpoint.file("README.md") })).unwrap();
+    endpoint.post("/terminal", serde_json::json!({})).unwrap();
+
+    assert_eq!(endpoint.app.shown.lock().unwrap().openers, [None, None]);
+}
+
+#[test]
 fn a_command_in_a_terminal_opens_any_file_in_that_terminals_window() {
     let endpoint = start();
     let (other, _) = endpoint.another_window();
@@ -640,6 +680,29 @@ fn a_plugin_opened_from_a_terminal_lands_in_that_terminals_window() {
     endpoint.post("/plugin/open", serde_json::json!({ "name": "echo", "terminal": 3 })).unwrap();
 
     assert_eq!(endpoint.plugin_card().0, endpoint.window);
+}
+
+#[test]
+fn a_plugins_card_names_the_terminal_that_opened_it() {
+    let endpoint = start();
+    endpoint.app.terminals.lock().unwrap().insert(3, endpoint.window);
+
+    endpoint.post("/plugin/open", serde_json::json!({ "name": "echo", "terminal": 3 })).unwrap();
+
+    let (_, card) = endpoint.plugin_card();
+    assert_eq!((card.opener, card.waited), (Some(3), false));
+}
+
+#[test]
+fn a_plugins_card_says_a_command_waits_on_it() {
+    let endpoint = start();
+
+    let (waiting, _) = endpoint.open_plugin_waiting(serde_json::json!({ "name": "echo", "wait": true }));
+
+    let (_, card) = endpoint.plugin_card();
+    assert_eq!((card.opener, card.waited), (None, true));
+    endpoint.app.plugins.close(card.id).unwrap();
+    waiting.join().unwrap().unwrap();
 }
 
 #[test]

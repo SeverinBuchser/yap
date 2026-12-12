@@ -36,7 +36,7 @@ impl PluginHost for Host {
     fn backend_failed(&self, _window: WindowId, _id: u64, why: String) {
         *self.failed.lock().unwrap() = Some(why);
     }
-    fn open_terminal(&self, _window: WindowId, run: String) {
+    fn open_terminal(&self, _window: WindowId, _id: u64, run: String) {
         self.terminals.lock().unwrap().push(run);
     }
 }
