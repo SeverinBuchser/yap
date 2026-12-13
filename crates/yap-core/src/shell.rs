@@ -1,12 +1,19 @@
 //! Shell integration (ADR 0003): the scripts that make zsh, bash and fish print marks for their
 //! prompt and each command, and run a command line yap hands them with the send key. yap injects
-//! them without touching your dotfiles, and quotes command lines the way each shell reads them.
+//! them without touching your dotfiles, quotes command lines the way each shell reads them, and
+//! writes the Workspace's environment as a script each shell loads at its prompt (ADR 0019).
 
 use std::path::{Path, PathBuf};
 
 /// The key yap presses after writing a command line to the Session's prompt file: a sequence no
 /// keyboard sends, bound by every script.
 pub(crate) const SEND_KEY: &[u8] = b"\x1b[59991~";
+
+/// The key yap presses at the shell's prompt after writing the Session's env file: the shell loads
+/// it then, rather than at its next prompt (ADR 0019). Like the send key, no keyboard sends it. It's
+/// a key of the kitty keyboard protocol, a character of Unicode's Private Use Area, because fish 4
+/// reads `CSI … ~` keys it doesn't know as nothing, and so can't bind one.
+pub(crate) const RELOAD_KEY: &[u8] = b"\x1b[59992u";
 
 /// The scripts, as files under the integration's folder.
 const FILES: &[(&str, &str)] = &[
@@ -59,6 +66,30 @@ impl Shell {
     /// unless it needs none.
     pub(crate) fn command_line(self, words: &[&str]) -> String {
         words.iter().map(|word| self.quote(word)).collect::<Vec<_>>().join(" ")
+    }
+
+    /// The script that loads reload `count` of the environment: sets each of `variables`, in
+    /// order, and unsets each of `gone`. Its first line is `#<count>`, which the shell integration
+    /// reads to tell whether it loaded it already. Every name is one `dotenv::is_name` accepts.
+    pub(crate) fn environment_script(self, count: u64, variables: &[(String, String)], gone: &[String]) -> String {
+        let mut script = format!("#{count}\n");
+        for (name, value) in variables {
+            let value = self.quote(value);
+            script.push_str(&match self {
+                Self::Zsh | Self::Bash => format!("export {name}={value}\n"),
+                // fish keeps a `…PATH` variable as a list: `--path` splits the value at its `:`.
+                Self::Fish if name.ends_with("PATH") => format!("set -gx --path {name} {value}\n"),
+                Self::Fish => format!("set -gx {name} {value}\n"),
+            });
+        }
+        for name in gone {
+            script.push_str(&match self {
+                Self::Zsh | Self::Bash => format!("unset {name}\n"),
+                // `-g`: a function's own variable of the same name would be erased instead.
+                Self::Fish => format!("set -eg {name}\n"),
+            });
+        }
+        script
     }
 
     fn quote(self, word: &str) -> String {

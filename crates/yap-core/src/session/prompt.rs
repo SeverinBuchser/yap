@@ -179,7 +179,7 @@ pub(super) fn running(shared: &Shared) -> Option<Running> {
 
 /// The name of the shell whose integration the Session reads.
 fn shell_name(shared: &Shared) -> Option<String> {
-    shared.integrated.as_ref().map(|(shell, _)| shell.name().to_owned())
+    shared.integrated.as_ref().map(|i| i.shell.name().to_owned())
 }
 
 /// The name of the program a command line runs: its first word that isn't a variable assignment,
@@ -192,7 +192,7 @@ fn first_word(line: &str) -> Option<String> {
 
 /// `words` as a command line for the Session's shell (POSIX quoting without integration).
 pub(super) fn command_line(shared: &Shared, words: &[&str]) -> String {
-    shared.integrated.as_ref().map_or(Shell::Zsh, |(shell, _)| *shell).command_line(words)
+    shared.integrated.as_ref().map_or(Shell::Zsh, |i| i.shell).command_line(words)
 }
 
 /// The command line the shell runs for `queued`: the Agent started with the Prompt, or the line.
@@ -218,7 +218,9 @@ fn paste(shared: &Shared, text: &str) -> Result<(), SessionError> {
 /// Hands `line` to the shell at its prompt: writes it to the prompt file and presses the send key,
 /// and waits for the shell's answer.
 fn press_send(shared: &Shared, line: &str, shell: &str) -> Result<ShellAnswer, SessionError> {
-    let Some((_, file)) = &shared.integrated else { return Err(SessionError::NoAnswer(shell.to_owned())) };
+    let Some(file) = shared.integrated.as_ref().map(|i| &i.prompt_file) else {
+        return Err(SessionError::NoAnswer(shell.to_owned()));
+    };
     write_private(file, line).map_err(|e| SessionError::PromptFile(e.to_string()))?;
     {
         let mut state = shared.state();
@@ -246,7 +248,7 @@ fn press_send(shared: &Shared, line: &str, shell: &str) -> Result<ShellAnswer, S
 }
 
 /// Writes `text` to `file`, readable only by you: it holds your Prompt.
-fn write_private(file: &std::path::Path, text: &str) -> std::io::Result<()> {
+pub(super) fn write_private(file: &std::path::Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
 

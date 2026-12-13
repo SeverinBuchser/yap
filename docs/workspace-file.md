@@ -81,7 +81,7 @@ GREETING="hello\nthere"
 
 Values aren't expanded: `$HOME` stays `$HOME`.
 
-yap reads the env file each time a Terminal opens. Terminals that are open already keep the variables they started with. If the file can't be read or has a bad line, the Terminal still opens, and yap says what's wrong.
+yap reads the env file each time a Terminal opens. Terminals that are open already keep the variables they started with until you run **Reload the Workspace's environment** from ⇧⌘P: the shell in each Terminal then loads the variables again at its prompt, unsets those gone from the file, and leaves alone the ones yap didn't set: a reload sets them over what your dotfiles set. A Terminal running a Program, such as an Agent, reloads at its next prompt; the Program keeps what it started with. yap never reloads by itself when the file changes ([ADR 0019](adr/0019-commands-run-from-p.md)). If the file can't be read or has a bad line, the Terminal still opens, and yap says what's wrong.
 
 When several set the same variable, the later one in this list wins:
 
@@ -95,6 +95,6 @@ yap adds its plugin to `CLAUDE_CODE_PLUGIN_DIRS`, after what you set.
 
 ## Edits
 
-Edits to the Workspace file apply at once, except that open Terminals keep their environment and folder. If an edit breaks the file, yap keeps the last good version and says so.
+Edits to the Workspace file apply at once, except that open Terminals keep their environment, until you reload it, and their folder. If an edit breaks the file, yap keeps the last good version and says so.
 
 A Folder that doesn't exist is left out, and joins once it appears. If the root doesn't exist, the Workspace doesn't open.

@@ -112,6 +112,7 @@ pub(crate) fn run(folder: Option<PathBuf>) {
             terminals::cancel_queue,
             terminals::seen_session,
             terminals::locate_paths,
+            terminals::reload_environment,
             remote::listen_remote,
             remote::reply_wait,
             remote::close_wait,

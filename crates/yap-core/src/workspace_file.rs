@@ -21,7 +21,7 @@ const CODE_PREFIX: &str = "yap.";
 
 /// Variables yap sets for its own use, which a Workspace can't override.
 const OWN_VARIABLES: &[&str] =
-    &["YAP_TERMINAL", "YAP_PROMPT_FILE", "YAP_ZDOTDIR", "YAP_BASH_LOGIN", "YAP_XDG_DATA_DIRS"];
+    &["YAP_TERMINAL", "YAP_PROMPT_FILE", "YAP_ENV_FILE", "YAP_ZDOTDIR", "YAP_BASH_LOGIN", "YAP_XDG_DATA_DIRS"];
 
 /// Why a Workspace file can't be opened or saved.
 #[derive(Debug, thiserror::Error)]

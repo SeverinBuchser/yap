@@ -20,7 +20,9 @@ import { W, fontStack, onWorkspace, refreshWorkspace } from "./workspace.js";
 import { search } from "./icons.js";
 import { actionButtons, setActions } from "./actions.js";
 import { showUpdate, confirmRestart } from "./update.js";
-import { MAC, chord, keys, newCardClick } from "./keys.js";
+import { keys, newCardClick, dispatchKey } from "./keys.js";
+import { commandHooks } from "./commands.js";
+import { reloadEnvironment, reloadChanged, reloadClosed } from "./reload.js";
 import { applyTheme } from "./theme.js";
 
 const terminals = () => leaves(L.root).filter((l) => l.card.kind === "terminal").map((l) => l.card);
@@ -193,12 +195,13 @@ const terminalHooks = {
   },
   dragStart: () => hidePeek(),
   // A Terminal whose Program exited closes.
-  ended: (card) => { const n = nodeOfCard(card); if (n) closeCard(n); },
+  ended: (card) => { reloadClosed(card.id); const n = nodeOfCard(card); if (n) closeCard(n); },
   close: (card) => closeCard(nodeOfCard(card)),
   renamed: () => refresh(),
   used: (card) => { if (picked && picked !== card) { picked = null; paintBars(); } },
   overview: (card, before) => {
     refresh();
+    reloadChanged(card);
     const { state, message } = card.overview;
     if (state !== before.state && (state === "done" || state === "blocked") && !visible(card)) {
       notified = { card, at: Date.now() };
@@ -280,15 +283,16 @@ L.onChange = () => {
   window.__TAURI__.window.getCurrentWindow().setTitle(title).catch(() => {});
 };
 
-/** Opens ⌘P's search over the Workspace. */
-function openSearch() {
+/** Opens ⌘P's search over the Workspace, or with `commands`, over the Commands that apply to the
+ *  Card with Focus (ADR 0019). */
+function openSearch(commands = false) {
   hidePeek();
   closeFan(true);
-  openPalette(openPicked);
+  openPalette(openPicked, { commands, card: focused()?.card ?? null });
 }
 document.querySelector("#titlebar .barsearch").innerHTML = search(15);
 document.querySelector("#titlebar .barsearch").title = `Search files, the History, a Terminal, Plugins (${keys("⌘P")})`;
-document.querySelector("#titlebar .barsearch").addEventListener("click", openSearch);
+document.querySelector("#titlebar .barsearch").addEventListener("click", () => openSearch());
 
 // ---------- what the CLI asks for ----------
 async function showRemote(request) {
@@ -381,63 +385,52 @@ function closeWhatsOpen() {
 /** The Card the cursor is in, else the one used last. */
 const cardInUse = () => (leaves(L.root).find((l) => l.card.el.contains(document.activeElement)) ?? focused()).card;
 
-/** Whether ⌘K was pressed while the Loose Viewer had Focus: the chord's Enter keeps it (ADR 0018). */
-let keeping = false;
-/** Keys that only modify another, which don't end a chord. */
-const MODIFIERS = ["Meta", "Control", "Shift", "Alt"];
+/** Closes what's over the Cards: ⌘P's search, the split fan and the peek. */
+function closeOverlays() {
+  closePalette();
+  closeFan(true);
+  hidePeek();
+}
 
-// Keys the window takes before a Terminal sees them: ⌘ shortcuts (Ctrl+Shift on Linux, see keys.js),
-// which a Terminal never gets, and, outside the Terminals, the keys of the Card used last.
+// What the Commands do (ADR 0019); commands.js holds their names and keys.
+Object.assign(commandHooks, {
+  search: () => openSearch(),
+  commands: () => openSearch(true),
+  reloadEnvironment: () => reloadEnvironment((id) => terminals().find((t) => t.id === id)),
+  find: () => { if (!paletteOpen()) { hidePeek(); openFind(cardInUse()); } },
+  findInWorkspace: () => { closeOverlays(); showFind(selectedText(cardInUse())); },
+  splitRight: () => split("right"),
+  splitDown: () => split("bottom"),
+  // ⌘1 to ⌘8 give Focus to the Card at that place in the Layout, ⌘9 (`null`) to the last, as a
+  // browser's tabs do: a Card on a hidden tab is shown.
+  focusCard: (place) => {
+    const all = leaves(L.root), n = place === null ? all.at(-1) : all[place - 1];
+    if (n) { closeOverlays(); giveFocus(n); }
+  },
+  // ⌘L puts the cursor in the prompt bar of the Card with Focus, if it has one.
+  promptBar: () => { const n = focused(); if (n) { closeOverlays(); focusBar(n.card); } },
+  zoom: (steps) => zoom(steps).then(refreshWorkspace).catch((err) => console.error("yap:", err)),
+  settings: () => { closeOverlays(); showSettings(); },
+  // ⌘W and ⇧⌘W are in macOS's File menu, which hands ⌘W back as `close_card` (#33).
+  closeCard: () => closeWhatsOpen(),
+  closeWindow: () => closeWindow(),
+});
+
+/** Adds a Search on side `zone` of the Card with Focus. */
+function split(zone) {
+  const n = focused();
+  if (n) { closePalette(); closeFan(true); addSearch(n.card, zone); }
+}
+
+// Keys the window takes before a Terminal sees them: the Commands' (⌘ shortcuts, Ctrl+Shift on
+// Linux, see keys.js), which a Terminal never gets, and, outside the Terminals, the keys of the
+// Card used last.
 addEventListener("keydown", (e) => {
   const inTerminal = e.target.closest?.(".termcard .frame");
   const typing = e.target.closest?.("input, textarea") && !inTerminal;
-  const { cmd, shift, key } = chord(e);
   const take = () => { e.preventDefault(); e.stopPropagation(); };
-  if (keeping && !MODIFIERS.includes(e.key)) {
-    keeping = false;
-    if (e.key === "Enter") { take(); focused()?.card.keep?.(); return; }
-  }
-  // ⌘K Enter keeps the Loose Viewer, as VS Code keeps an editor. Only then is ⌘K taken: a Terminal
-  // still gets it.
-  if (cmd && !shift && key === "k" && focused()?.card.loose) { take(); keeping = true; return; }
+  if (dispatchKey(e, focused()?.card ?? null)) { take(); return; }
   if (findKey(e)) { take(); return; }
-  if (cmd && key === "f") {
-    take();
-    if (shift) { closePalette(); closeFan(true); hidePeek(); showFind(selectedText(cardInUse())); }
-    else if (!paletteOpen()) { hidePeek(); openFind(cardInUse()); }
-    return;
-  }
-  if (cmd && key === "p") { take(); openSearch(); return; }
-  // ⌘1 to ⌘8 give Focus to the Card at that place in the Layout, ⌘9 to the last, as a browser's
-  // tabs do: a Card on a hidden tab is shown.
-  if (cmd && !shift && /^[1-9]$/.test(key)) {
-    take();
-    const all = leaves(L.root), n = key === "9" ? all.at(-1) : all[Number(key) - 1];
-    if (n) { closePalette(); closeFan(true); hidePeek(); giveFocus(n); }
-    return;
-  }
-  // ⌘L puts the cursor in the prompt bar of the Card with Focus, if it has one.
-  if (cmd && !shift && key === "l") {
-    take();
-    const n = focused();
-    if (n) { closePalette(); closeFan(true); hidePeek(); focusBar(n.card); }
-    return;
-  }
-  if (cmd && ["+", "=", "-", "0"].includes(key)) {
-    take();
-    zoom(key === "0" ? 0 : key === "-" ? -1 : 1).then(refreshWorkspace).catch((err) => console.error("yap:", err));
-    return;
-  }
-  // ⌘W and ⇧⌘W are in macOS's File menu, which hands ⌘W back as `close_card`; the page takes them
-  // on Linux (#33).
-  if (!MAC && cmd && key === "w") { take(); if (shift) closeWindow(); else closeWhatsOpen(); return; }
-  if (cmd && key === ",") { take(); closePalette(); closeFan(true); hidePeek(); showSettings(); return; }
-  if (cmd && key === "d") {
-    take();
-    const n = focused();
-    if (n) { closePalette(); closeFan(true); addSearch(n.card, shift ? "bottom" : "right"); }
-    return;
-  }
   if (e.key === "Escape" && fanOpen()) { take(); closeFan(); return; }
   if (peekShown() && !typing && (e.key === " " || e.key === "Escape")) { take(); if (e.key === " ") expandPeek(); else hidePeek(); return; }
   if (inTerminal || typing || paletteOpen()) return;
