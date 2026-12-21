@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.7.0](https://github.com/SeverinBuchser/yap/compare/v0.6.0...v0.7.0) (2026-12-21)
+
+
+### Features
+
+* Commands in ⌘P, and reloading the Workspace's environment ([#44](https://github.com/SeverinBuchser/yap/issues/44)) ([34aa181](https://github.com/SeverinBuchser/yap/commit/34aa18161d67fadb0fbd7a5ac905fe47910912fc))
+* the yap skill teaches Agents every yap command ([3c8232b](https://github.com/SeverinBuchser/yap/commit/3c8232bdb008b47738b7b0c2fac4b8a1f467bcd8))
+
+
+### Bug Fixes
+
+* the yap status row survives /clear, and /yap hints its argument ([715167c](https://github.com/SeverinBuchser/yap/commit/715167c96fd9d22aec3cefaab731edba5b854150))
+
 ## [0.6.0](https://github.com/SeverinBuchser/yap/compare/v0.5.1...v0.6.0) (2026-12-12)
 
 
