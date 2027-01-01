@@ -10,7 +10,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
 use common::Folder;
-use yap_core::{ActionOn, ActionWhen, Builtins, INTERFACE, PluginError, PluginEvent, Plugins, WindowId};
+use yap_core::{ActionOn, ActionWhen, Builtins, INTERFACE, PluginError, PluginEvent, Plugins, SettingType, WindowId};
 
 /// The Plugin in `tests/fixtures/echo`, which uses the whole interface.
 fn echo() -> PathBuf {
@@ -445,6 +445,22 @@ fn the_binary_carries_the_docker_plugin() {
 
     assert!(docker.is_builtin());
     assert_eq!(docker.backend(), Some(&["yap".to_owned(), "backend".to_owned(), "docker".to_owned()][..]));
+}
+
+#[test]
+fn the_binary_carries_the_issues_plugin_and_its_setting() {
+    let data = Folder::new();
+    let plugins = Plugins::new(data.path().join("plugins")).with_builtins(Builtins::Embedded);
+
+    let issues = plugins.load("issues").unwrap();
+
+    assert!(issues.is_builtin());
+    assert_eq!(issues.backend(), Some(&["yap".to_owned(), "backend".to_owned(), "issues".to_owned()][..]));
+    assert_eq!(issues.settings()[0].key, "forges");
+    assert_eq!(
+        issues.settings()[0].kind,
+        SettingType::Map(Box::new(SettingType::Enum(vec!["github".into(), "gitlab".into()])))
+    );
 }
 
 /// A `plugin.json` for the Plugin `lens` with these `actions`.

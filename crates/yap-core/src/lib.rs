@@ -44,8 +44,10 @@ pub use open_workspace::{OpenError, OpenWorkspace};
 pub use outside::{OutsideError, check_outside, read_outside};
 pub use place::{Change, Place, PlaceError, PlaceFile};
 pub use plugin::{
-    Action, ActionOn, ActionWhen, Builtins, INTERFACE, Installed, Listed, Plugin, PluginError, PluginEvent, PluginHost,
-    PluginSetting, PluginSettings, Plugins, SendTo, SettingType, run_builtin_backend, why_settings_ignored,
+    Action, ActionOn, ActionWhen, Builtins, Discussion, Forge, ForgeAccess, ForgeError, ForgeStatus, INTERFACE,
+    Installed, Issue, IssueComment, IssueFilter, IssueState, Listed, Plugin, PluginError, PluginEvent, PluginHost,
+    PluginSetting, PluginSettings, Plugins, Repository, SendTo, SettingType, cli_forges, run_builtin_backend,
+    run_issues_backend, why_settings_ignored,
 };
 pub use problem_log::ProblemLog;
 pub use reply::{CLOSED, Ending, Reference, Reply, WaitError, Waits};

@@ -1,0 +1,33 @@
+#!/bin/sh
+# A fake `glab`. It answers from the files beside it, and writes each call to `calls`.
+#   glab-hosts    the hosts it's signed in to, one per line
+#   glab-failing  hosts it lists but can't use
+#   glab-issues-open.json, glab-issues-closed.json, glab-issue-N.json   what it answers with
+PATH=/usr/bin:/bin
+here=${0%/*}
+echo "glab $*" >> "$here/calls"
+hosts() { cat "$here/$1" 2>/dev/null; }
+
+case "$1 $2" in
+"auth status")
+  if [ "$3" = "--hostname" ]; then
+    hosts glab-hosts | grep -qx "$4" && exit 0
+    echo "x $4 has not been authenticated with glab" >&2
+    exit 1
+  fi
+  # As glab does: the report goes to stderr.
+  for host in $(hosts glab-hosts) $(hosts glab-failing); do
+    printf '%s\n  - Logged in to %s\n' "$host" "$host" >&2
+  done
+  ;;
+"issue list")
+  state=open
+  case " $* " in *" --closed "*) state=closed ;; esac
+  cat "$here/glab-issues-$state.json" 2>/dev/null || echo '[]'
+  ;;
+"issue view")
+  case " $* " in *" --web "*) exit 0 ;; esac
+  cat "$here/glab-issue-$3.json" 2>/dev/null || { echo "no issue $3" >&2; exit 1; }
+  ;;
+*) echo "the fake glab doesn't know: $*" >&2; exit 2 ;;
+esac

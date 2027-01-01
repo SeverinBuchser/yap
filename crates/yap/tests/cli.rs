@@ -600,13 +600,13 @@ fn plugins_are_installed_listed_updated_and_uninstalled() {
     assert_eq!(stdout(&again), "updated the Plugin echo\n");
     assert_eq!(
         stdout(&listed),
-        "docker  (built in; Backend: yap backend docker)\necho\nhistory  (built in; Backend: yap backend history)\n"
+        "docker  (built in; Backend: yap backend docker)\necho\nhistory  (built in; Backend: yap backend history)\nissues  (built in; Backend: yap backend issues)\n"
     );
     assert_eq!(stdout(&removed), "uninstalled the Plugin echo\n");
     assert_eq!(
         (stdout(&none).as_str(), unknown.status.code()),
         (
-            "docker  (built in; Backend: yap backend docker)\nhistory  (built in; Backend: yap backend history)\n",
+            "docker  (built in; Backend: yap backend docker)\nhistory  (built in; Backend: yap backend history)\nissues  (built in; Backend: yap backend issues)\n",
             Some(1)
         )
     );
@@ -892,7 +892,7 @@ fn the_list_marks_built_in_plugins_and_backends() {
 
     assert_eq!(
         listed,
-        "docker  (built in; Backend: yap backend docker)\necho\nhistory  (built in; Backend: yap backend history)\nrelay  (Backend: ./backend.sh)\n"
+        "docker  (built in; Backend: yap backend docker)\necho\nhistory  (built in; Backend: yap backend history)\nissues  (built in; Backend: yap backend issues)\nrelay  (Backend: ./backend.sh)\n"
     );
 }
 

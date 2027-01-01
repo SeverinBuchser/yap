@@ -10,6 +10,7 @@ mod builtin;
 mod cards;
 mod docker;
 mod history;
+mod issues;
 mod page;
 mod setting;
 mod store;
@@ -17,6 +18,10 @@ mod store;
 pub use action::{Action, On as ActionOn, When as ActionWhen};
 pub use builtin::Builtins;
 pub use cards::PluginEvent;
+pub use issues::{
+    Discussion, Forge, ForgeAccess, ForgeError, ForgeStatus, Issue, IssueComment, IssueFilter, IssueState, Repository,
+    cli_forges,
+};
 pub use page::Plugin;
 pub use setting::{PluginSetting, PluginSettings, SettingType, why_settings_ignored};
 pub use store::{Installed, Listed};
@@ -96,8 +101,20 @@ pub fn run_builtin_backend(name: &str) -> Result<(), PluginError> {
             .map_err(|source| PluginError::BackendWrite { name: name.to_owned(), source }),
         "history" => history::run(stdin, std::io::stdout().lock())
             .map_err(|source| PluginError::BackendWrite { name: name.to_owned(), source }),
+        "issues" => issues::run(stdin, std::io::stdout().lock(), cli_forges(None))
+            .map_err(|source| PluginError::BackendWrite { name: name.to_owned(), source }),
         _ => Err(PluginError::NoBuiltinBackend(name.to_owned())),
     }
+}
+
+/// Runs the Backend of the Built-in Plugin `issues` on `input` and `output` until `input` says the
+/// Card closes or ends, reaching Issues through `forges`.
+pub fn run_issues_backend(
+    input: impl std::io::BufRead + Send + 'static,
+    output: impl std::io::Write,
+    forges: Vec<Box<dyn Forge>>,
+) -> Result<(), PluginError> {
+    issues::run(input, output, forges).map_err(|source| PluginError::BackendWrite { name: "issues".to_owned(), source })
 }
 
 /// What a Card's Backend asks of the window the Card is in. The app implements it; until it's set

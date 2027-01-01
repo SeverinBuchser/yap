@@ -27,7 +27,7 @@ const VIEWS = [
 export const pluginItems = (plugins) => plugins.filter((p) => p.name !== HISTORY_PLUGIN).map((p) => ({ plugin: p.name, name: p.name, icon: PLUGIN, meta: (p.builtin && BUILT_IN_META[p.name]) || "" }));
 
 /** What the search says next to a Built-in Plugin; any other Plugin shows its name alone. */
-const BUILT_IN_META = { docker: "containers: start, stop, a shell" };
+const BUILT_IN_META = { docker: "containers: start, stop, a shell", issues: "GitHub and GitLab Issues" };
 
 /** The Plugins that can be opened, as `pluginItems` makes them; none when they can't be listed. */
 export const listPlugins = () => pluginList().then(pluginItems, (e) => { console.error("yap: can't list the Plugins:", e); return []; });

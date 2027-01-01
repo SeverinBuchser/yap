@@ -15,7 +15,7 @@ Every Plugin's folder holds a `plugin.json`, next to its `index.html` and `plugi
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `name` | string | yes | The Plugin's name, and its folder's in yap's own folder. Use lower-case letters, digits, `-` and `_`, start with a letter or digit, and keep it to 64 characters. It can't be only digits, because those name a Card (`yap plugin send 42`). It can't be a Built-in Plugin's name (`docker`, `history`), or a top-level key of the settings or Workspace file (`font`, `zoom`, `defaultAgent`, `theme`, `checkForUpdates`, `folders`, `environment`, `ignore`). |
+| `name` | string | yes | The Plugin's name, and its folder's in yap's own folder. Use lower-case letters, digits, `-` and `_`, start with a letter or digit, and keep it to 64 characters. It can't be only digits, because those name a Card (`yap plugin send 42`). It can't be a Built-in Plugin's name (`docker`, `history`, `issues`), or a top-level key of the settings or Workspace file (`font`, `zoom`, `defaultAgent`, `theme`, `checkForUpdates`, `folders`, `environment`, `ignore`). |
 | `interface` | number | yes | The version of [the interface](frontend.md) the Plugin is written for. yap offers `1` and refuses any other number. |
 | `backend` | array of strings | no | The program its [Backend](backend.md) runs, then its arguments. A program named by a path (`./backend.sh`) is in the Plugin's folder. A program named by a word (`node`) is looked up on `PATH`, and `yap` is yap's own binary. An empty array, or an empty program, is refused. |
 | `promptBar` | boolean | no | `true` puts yap's prompt bar under the Card ([References](frontend.md#references)). Defaults to `false`. |

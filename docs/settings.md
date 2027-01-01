@@ -35,6 +35,16 @@ A Plugin can declare [settings of its own](plugins/manifest.md#settings). They'r
 
 A Workspace file overrides them as it does yap's own, except those a Plugin keeps for your settings file. A setting whose Plugin isn't installed isn't shown, and its key stays in the file. A Built-in Plugin's settings are documented here; other Plugins document theirs.
 
+### `issues.forges`
+
+Which Forge a host is, `github` or `gitlab`, for the [issues Plugin](plugins.md#built-in-plugins):
+
+```jsonc
+{ "issues": { "forges": { "git.acme.dev": "gitlab" } } }
+```
+
+You rarely need it: `github.com` and `gitlab.com` are known, and any other host is the Forge whose CLI (`gh` or `glab`) is signed in to it. A host it names is that Forge whatever the CLIs say. Its default is `{}`.
+
 ## Overriding in a Workspace
 
 A [Workspace file](workspace-file.md) can override any of yap's Settings but `checkForUpdates`, key by key: one that sets only `font.size` keeps your `font.family`. Updates are for the whole app, so only your Settings file sets `checkForUpdates`; a Workspace file that sets it is ignored.
