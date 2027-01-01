@@ -1,17 +1,24 @@
-//! Seam A: what a Session runs, and where a Prompt goes, with real zsh and its shell integration
-//! in a real PTY, and a fake `claude` on `PATH`.
+//! Seam A: what a Session runs, and where a Prompt goes, with real zsh, bash and fish and
+//! their shell integration in a real PTY, and a fake `claude` on `PATH`.
 
 mod common;
 
-use common::session::{Home, Running, wait_until};
+use common::session::{Home, Running, binds_keys, installed, wait_until};
 use yap_core::{Program, Running as Runs, Sent, ShellIntegration};
 
 /// A zsh with yap's shell integration, in `home`, waiting at its prompt.
 fn zsh(home: &Home, integration: &ShellIntegration) -> Running {
-    let running = Running::start(&home.program(Program::new("/bin/zsh").arg("-l")).with_integration(integration));
+    shell(home, integration, "/bin/zsh")
+}
+
+/// The shell at `path` with yap's shell integration, in `home`, waiting at its prompt.
+fn shell(home: &Home, integration: &ShellIntegration, path: &str) -> Running {
+    // fish 4 waits for the terminal to answer what it asks, as xterm.js does and a test can't.
+    let program = home.program(Program::new(path).arg("-l")).env("fish_features", "no-query-term");
+    let running = Running::start(&program.with_integration(integration));
     wait_until(
         || running.session.running().is_some_and(|r| matches!(r, Runs::Prompt { .. })),
-        "zsh never reached its prompt",
+        &format!("{path} never reached its prompt"),
     );
     running
 }
@@ -155,4 +162,54 @@ fn a_new_shell_runs_the_command_it_was_given_once_at_its_prompt() {
     running.session.run("echo ran-at-start");
 
     running.wait_for_output("\x07ran-at-start");
+}
+
+/// fish's path, or `None` with a note: it isn't on every development machine. CI has it, fish 3 on
+/// Linux and fish 4 on macOS.
+fn fish() -> Option<String> {
+    let fish = installed("fish");
+    if fish.is_none() {
+        eprintln!("skipped: fish isn't installed");
+    }
+    fish
+}
+
+#[test]
+fn a_prompt_at_fishs_prompt_starts_the_agent_with_it() {
+    let Some(fish) = fish() else { return };
+    let home = Home::new();
+    let running = shell(&home, &integration(&home), &fish);
+
+    let sent = running.session.send_prompt("fix the bug", "claude").unwrap();
+
+    assert_eq!(sent, Sent::Started { agent: "claude".into() });
+    running.wait_for_output("claude started with: fix the bug");
+}
+
+#[test]
+fn nothing_is_sent_while_you_type_at_fishs_prompt() {
+    let Some(fish) = fish() else { return };
+    let home = Home::new();
+    let running = shell(&home, &integration(&home), &fish);
+    running.session.write(b"echo half-typed").unwrap();
+
+    let sent = running.session.send_prompt("fix the bug", "claude").unwrap();
+
+    assert_eq!(sent, Sent::Typing { shell: "fish".into() });
+    assert!(!running.output().contains("claude started"), "the Agent started over what was typed");
+}
+
+#[test]
+fn a_prompt_at_bashs_prompt_starts_the_agent_with_it() {
+    let Some(bash) = installed("bash").filter(|path| binds_keys(path)) else {
+        eprintln!("skipped: no bash 4 or later is installed");
+        return;
+    };
+    let home = Home::new();
+    let running = shell(&home, &integration(&home), &bash);
+
+    let sent = running.session.send_prompt("fix the bug", "claude").unwrap();
+
+    assert_eq!(sent, Sent::Started { agent: "claude".into() });
+    running.wait_for_output("claude started with: fix the bug");
 }

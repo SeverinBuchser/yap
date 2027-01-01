@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::session::{Home, Running, wait_until};
+use common::session::{Home, Running, binds_keys, installed, wait_until};
 use yap_core::{Program, Reloaded, Running as Runs, ShellIntegration};
 
 fn integration(home: &Home) -> ShellIntegration {
@@ -160,19 +160,6 @@ fn a_program_without_shell_integration_is_unreachable() {
     assert!(!running.session.overview().reload_waits, "an unreachable Session waits to reload");
 }
 
-/// Where `name` is on the tests' own `PATH`, if it's installed.
-fn installed(name: &str) -> Option<String> {
-    let path = std::env::var_os("PATH")?;
-    let found = std::env::split_paths(&path).map(|dir| dir.join(name)).find(|file| file.is_file())?;
-    Some(found.to_string_lossy().into_owned())
-}
-
-/// Whether the shell at `path` can bind the reload key: bash 3 (macOS's `/bin/bash`) can't.
-fn binds_keys(path: &str) -> bool {
-    let version = std::process::Command::new(path).args(["-c", "echo ${BASH_VERSINFO[0]}"]).output().unwrap();
-    String::from_utf8_lossy(&version.stdout).trim().parse::<u32>().map_or(true, |major| major >= 4)
-}
-
 /// Reloads the shell at `path`, which unsets a variable and sets another: at its prompt at once
 /// when it binds the reload key, else at its next prompt.
 fn reloads(path: &str) {
@@ -208,7 +195,7 @@ fn bash_reloads_the_environment() {
 
 #[test]
 fn fish_reloads_the_environment() {
-    // fish isn't on every development machine; CI has it on Linux.
+    // fish isn't on every development machine; CI has it.
     let Some(fish) = installed("fish") else {
         eprintln!("skipped: fish isn't installed");
         return;

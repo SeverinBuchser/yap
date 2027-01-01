@@ -6,13 +6,13 @@
 use std::path::{Path, PathBuf};
 
 /// The key yap presses after writing a command line to the Session's prompt file: a sequence no
-/// keyboard sends, bound by every script.
-pub(crate) const SEND_KEY: &[u8] = b"\x1b[59991~";
+/// keyboard sends, bound by every script. It's a key of the kitty keyboard protocol, a character of
+/// Unicode's Private Use Area, because fish 4 reads `CSI … ~` keys it doesn't know as nothing, and
+/// so can't bind one.
+pub(crate) const SEND_KEY: &[u8] = b"\x1b[59991u";
 
 /// The key yap presses at the shell's prompt after writing the Session's env file: the shell loads
-/// it then, rather than at its next prompt (ADR 0019). Like the send key, no keyboard sends it. It's
-/// a key of the kitty keyboard protocol, a character of Unicode's Private Use Area, because fish 4
-/// reads `CSI … ~` keys it doesn't know as nothing, and so can't bind one.
+/// it then, rather than at its next prompt (ADR 0019). It's a key of the same kind as the send key.
 pub(crate) const RELOAD_KEY: &[u8] = b"\x1b[59992u";
 
 /// The scripts, as files under the integration's folder.

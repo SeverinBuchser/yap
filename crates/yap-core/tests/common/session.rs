@@ -82,6 +82,19 @@ pub(crate) fn wait_for(mut condition: impl FnMut() -> bool, failure: impl Fn() -
     }
 }
 
+/// Where `name` is on the tests' own `PATH`, if it's installed.
+pub(crate) fn installed(name: &str) -> Option<String> {
+    let path = std::env::var_os("PATH")?;
+    let found = std::env::split_paths(&path).map(|dir| dir.join(name)).find(|file| file.is_file())?;
+    Some(found.to_string_lossy().into_owned())
+}
+
+/// Whether the shell at `path` can bind yap's keys: bash 3 (macOS's `/bin/bash`) can't.
+pub(crate) fn binds_keys(path: &str) -> bool {
+    let version = std::process::Command::new(path).args(["-c", "echo ${BASH_VERSINFO[0]}"]).output().unwrap();
+    String::from_utf8_lossy(&version.stdout).trim().parse::<u32>().map_or(true, |major| major >= 4)
+}
+
 /// Runs `script` with `/bin/sh`.
 pub(crate) fn sh(script: &str) -> Program {
     Program::new("/bin/sh").arg("-c").arg(script)

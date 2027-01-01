@@ -80,8 +80,8 @@ else
 
   PROMPT_COMMAND="_yap_status${PROMPT_COMMAND:+;$PROMPT_COMMAND};_yap_prompt"
   trap '_yap_preexec' DEBUG
-  bind -m emacs -x '"\e[59991~": _yap_send'
-  bind -m vi-insert -x '"\e[59991~": _yap_send'
+  bind -m emacs -x '"\e[59991u": _yap_send'
+  bind -m vi-insert -x '"\e[59991u": _yap_send'
   bind -m emacs -x '"\e[59992u": _yap_load_env'
   bind -m vi-insert -x '"\e[59992u": _yap_load_env'
 fi

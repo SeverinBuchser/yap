@@ -57,9 +57,11 @@ if status is-interactive
 
     # Bound at the first prompt, after your config.fish chose its key bindings.
     function __yap_bind --on-event fish_prompt
-        bind \e\[59991~ __yap_send
-        bind -M insert \e\[59991~ __yap_send
-        # fish 3 binds the reload key as it's sent, fish 4 as the key it reads it as.
+        # fish 3 binds these keys as they're sent, fish 4 as the keys it reads them as.
+        for key in \e\[59991u \uEA57
+            bind $key __yap_send
+            bind -M insert $key __yap_send
+        end
         for key in \e\[59992u \uEA58
             bind $key __yap_load_env
             bind -M insert $key __yap_load_env

@@ -2,7 +2,7 @@
 #
 # - Before each prompt: `133;D;<exit code>` when a command ran, then `133;A`.
 # - When a command starts: `133;C;cmdline=<its line>`, control characters turned into spaces.
-# - The send key (ESC [ 59991 ~): yap wrote a command line to $YAP_PROMPT_FILE. On an empty line
+# - The send key (ESC [ 59991 u): yap wrote a command line to $YAP_PROMPT_FILE. On an empty line
 #   it runs it; while you're typing it leaves your line alone and answers `6973;typing`.
 # - The Workspace's environment (ADR 0019): before each prompt, and on the reload key
 #   (ESC [ 59992 u), it loads $YAP_ENV_FILE if yap wrote it since it last did, and answers
@@ -55,7 +55,7 @@ zle -N _yap_send
 _yap_bind() {
   local map
   for map in emacs viins vicmd; do
-    bindkey -M $map '\e[59991~' _yap_send
+    bindkey -M $map '\e[59991u' _yap_send
     bindkey -M $map '\e[59992u' _yap_load_env
   done
   add-zsh-hook -d precmd _yap_bind
