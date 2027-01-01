@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Tauri merges this into the bundle's own Info.plist. macOS takes what a program in a Terminal asks
+     for as yap's request, and refuses it without asking you when yap has no text for it (#47). -->
+<plist version="1.0">
+<dict>
+  <!-- Devices. -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>A program running in yap wants to use the microphone.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>A program running in yap wants to use the camera.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>A program running in yap wants to use Bluetooth.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>A program running in yap wants to reach devices on your local network.</string>
+  <!-- Your data. macOS 14 split calendars and reminders into a key each for full access; the older keys are for macOS before it. -->
+  <key>NSContactsUsageDescription</key>
+  <string>A program running in yap wants to use your contacts.</string>
+  <key>NSCalendarsUsageDescription</key>
+  <string>A program running in yap wants to use your calendars.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>A program running in yap wants to read and change your calendars.</string>
+  <key>NSRemindersUsageDescription</key>
+  <string>A program running in yap wants to use your reminders.</string>
+  <key>NSRemindersFullAccessUsageDescription</key>
+  <string>A program running in yap wants to read and change your reminders.</string>
+  <key>NSPhotoLibraryUsageDescription</key>
+  <string>A program running in yap wants to use your photo library.</string>
+  <key>NSLocationUsageDescription</key>
+  <string>A program running in yap wants to know your location.</string>
+  <key>NSMotionUsageDescription</key>
+  <string>A program running in yap wants to use motion data.</string>
+  <!-- System. -->
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>A program running in yap wants to use speech recognition.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>A program running in yap wants to control other apps.</string>
+  <key>NSSystemAdministrationUsageDescription</key>
+  <string>A program running in yap wants to change how your Mac is set up.</string>
+</dict>
+</plist>

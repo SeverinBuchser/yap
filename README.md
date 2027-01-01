@@ -77,6 +77,10 @@ Alternatively, try to open it once, then choose **Open Anyway** in System Settin
 
 To build from source instead, see [Development](#development).
 
+### Permissions on macOS
+
+When a program in a Terminal asks for something macOS protects, such as the microphone for Claude Code's `/voice`, macOS asks you whether yap may use it, and lists yap under System Settings > Privacy & Security. Your answer then counts for every program you run in yap. Because yap isn't signed with an Apple Developer ID, macOS may forget it after an update and ask again.
+
 ## Updating
 
 yap looks for a newer release at launch and then once a day. When there is one, it shows a notice at the foot of the window with an **Install** button, and sends one system notification per version. On macOS the yap menu offers the same: **Check for Updates…**, then **Install yap X.Y.Z**, then **Restart to Run yap X.Y.Z**. A stable install is offered stable releases only; a pre-release install is offered the newest release of either kind. On Linux, whose menu bar holds only the File menu, the notice is where an update is offered. Only the app checks: the commands Agents run never do.
