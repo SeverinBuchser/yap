@@ -248,6 +248,19 @@ addEventListener("focus", () => {
   requestAnimationFrame(markSeen);
 });
 
+// A drag that starts in the page stays the page's over a frame (style.css): text marked in a Terminal
+// up to a Plugin's Card would else never be let go, and Claude Code copies it only then.
+const pressed = (on) => document.body.classList.toggle("pressed", on);
+addEventListener("mousedown", () => {
+  pressed(true);
+  // The click that brings the window forward may come before its `focus`: the Card clicked wins.
+  notified = null;
+}, true);
+addEventListener("mouseup", (e) => pressed(e.buttons !== 0), true);
+// A release the page didn't hear, such as one a system menu took.
+addEventListener("mousemove", (e) => { if (!e.buttons) pressed(false); }, true);
+addEventListener("blur", () => pressed(false));
+
 // ---------- the title bar ----------
 /** How long the Layout waits to be saved after a change. */
 const SAVE_DELAY = 300;

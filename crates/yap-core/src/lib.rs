@@ -5,6 +5,7 @@
 
 mod agent;
 pub mod client;
+mod clipboard;
 mod conversation;
 mod dotenv;
 mod editor;
@@ -26,11 +27,13 @@ mod shell;
 mod theme;
 pub mod update;
 mod watch;
+mod web;
 mod windows;
 mod workspace;
 mod workspace_file;
 
 pub use agent::{AgentReport, AgentState};
+pub use clipboard::copied_text;
 pub use conversation::Conversation;
 pub use editor::text_editor_commands;
 pub use find::{FindError, FindQuery, Found, FoundFile, FoundMatch, MAX_MATCHES};
@@ -51,6 +54,7 @@ pub use settings_edit::{ScopeView, SettingInfo, SettingState, SettingsError, Set
 pub use shell::{IntegrationError, ShellIntegration};
 pub use theme::{Appearance, COLORS, DEFAULT_THEME, Mode, Theme, ThemeSetting, builtin_themes, themes_folder};
 pub use watch::{FileWatch, WatchError};
+pub use web::{WebLinkError, browser_command};
 pub use windows::{Opened, RouteError, Routed, WindowId, Windows};
 pub use workspace::{FileAt, Folder, ListedFile, Member, Places, Scope, Workspace, reference_path};
 pub use workspace_file::{WorkspaceFileError, is_workspace_file};

@@ -3,7 +3,7 @@
 // to look at a file is the Loose Viewer until you keep it (ADR 0018).
 
 import { h, esc, base, dir, toast } from "./dom.js";
-import { readFile, resolveFile, watchFile } from "./backend.js";
+import { readFile, resolveFile, watchFile, openLink } from "./backend.js";
 import { kindOf, icon, modesFor, defaultMode, visualView, codeView, diffView, changeStats, linkTarget, imageUrl } from "./render.js";
 import { L, addCard, openCard, closeCard, leaves, nodeOfCard, touch, refresh } from "./layout.js";
 import { viewSwitch } from "./icons.js";
@@ -245,8 +245,8 @@ export class Viewer {
   }
 
   /** Links in rendered Markdown: a file of the Workspace opens here, which keeps the Loose Viewer
-   *  (⌘ for a new Viewer at the Home), anything else isn't followed, so the window never navigates
-   *  away. */
+   *  (⌘ for a new Viewer at the Home), and a link to the web in the browser, so the window never
+   *  navigates away. */
   followLink(e) {
     const a = e.target.closest("a[data-href]");
     if (!a) return;
@@ -258,7 +258,7 @@ export class Viewer {
     } else if (target.path) {
       const n = nodeOfCard(this), how = newCardClick(e) ? { opener: n } : { into: n };
       resolveFile(this.file.root, linkPath(this.file, target.path)).then((file) => openFile(file, how), (err) => toast(String(err)));
-    } else toast("Links to the web don't open from yap yet");
+    } else openLink(target.url).catch((err) => toast(String(err)));
   }
 
   dispose() {

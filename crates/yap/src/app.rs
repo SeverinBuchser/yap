@@ -72,6 +72,7 @@ pub(crate) fn run(folder: Option<PathBuf>) {
     let waits = Arc::new(Waits::new());
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup({
             let (windows, sessions, waits) = (Arc::clone(&windows), Arc::clone(&sessions), Arc::clone(&waits));
             let plugins = Arc::clone(&plugins);
@@ -106,6 +107,7 @@ pub(crate) fn run(folder: Option<PathBuf>) {
             terminals::close_session,
             terminals::write_session,
             terminals::resize_session,
+            terminals::copy_from_session,
             terminals::session_running,
             terminals::session_dir,
             terminals::send_prompt,
@@ -131,6 +133,7 @@ pub(crate) fn run(folder: Option<PathBuf>) {
             save_layout,
             zoom,
             edit_settings,
+            open_link,
             settings::settings_view,
             settings::change_setting,
             settings::reset_settings,
@@ -424,6 +427,16 @@ async fn edit_settings(window: Win, scope: Option<SettingsScope>) -> Result<(), 
         }
     }
     Err(format!("no text editor opened {}", file.display()))
+}
+
+/// Opens `link`, a link to the web, in the default browser.
+#[tauri::command]
+async fn open_link(link: String) -> Result<(), String> {
+    let [program, link] = yap_core::browser_command(&link).map_err(|e| e.to_string())?;
+    match std::process::Command::new(program).arg(&link).status() {
+        Ok(status) if status.success() => Ok(()),
+        _ => Err(format!("no browser opened {}", link.display())),
+    }
 }
 
 /// The desktop entry of the default app for `text/plain`, which Linux asks `xdg-mime`; macOS has no use for it.

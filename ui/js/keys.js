@@ -31,6 +31,10 @@ export function chord(e) {
 /** Whether a click is the ⌘-click that opens in a new Card: ⌘ on macOS, Ctrl on Linux. */
 export const newCardClick = (e) => (MAC ? e.metaKey : e.ctrlKey);
 
+/** Whether a click opens the web link under it in a Terminal: ⌘-click on macOS, Ctrl+Shift-click on
+ *  Linux, where a plain Ctrl-click is the Program's. */
+export const linkClick = (e) => (MAC ? e.metaKey : e.ctrlKey && e.shiftKey);
+
 const NAMES = { "⏎": "Enter", "⌫": "Backspace" };
 
 /** A shortcut written for macOS, such as "⇧⌘D", or a chord of two ("⌘K ⏎"), in the keys of this

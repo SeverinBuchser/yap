@@ -20,6 +20,9 @@ export const zoom = (steps) => invoke("zoom", { steps });
 /** Opens your settings file ("you"), or the window's Workspace file ("workspace"), in the system's text editor. */
 export const editSettings = (scope = "you") => invoke("edit_settings", { scope });
 
+/** Opens `link`, a link to the web, in the default browser. */
+export const openLink = (link) => invoke("open_link", { link });
+
 /** What the Settings Card shows: `{ settings: [{ key, description, default, you_only }], you, workspace, themes, default_light, default_dark }`, each scope with `theme_in_use`,
  *  `you` and `workspace` (null without a Workspace file) being `{ file, error, values: [{ key, value, shown,
  *  problem, overridden }] }`, and each Theme `{ name, appearance, colors }`. */
@@ -46,6 +49,9 @@ export const resolveFile = (root, path) => invoke("resolve_file", { root, path }
 /** The path of each of `files` (`[{ root, path }]`) as an Agent can open it: the one in Session
  *  `session`, or, with `fresh`, one in a new Terminal. */
 export const referencePaths = (files, { session = null, fresh = false } = {}) => (files.length ? invoke("reference_paths", { session, fresh, files }) : Promise.resolve([]));
+
+/** Puts on the clipboard what a Program copied through its Terminal: `sequence` is its OSC 52. */
+export const copyFromSession = (sequence) => invoke("copy_from_session", { sequence });
 
 /** What runs in Session `id`: `{ kind, name }`, kind being "prompt" (a shell at its prompt),
  *  "shell" (one without integration), "agent" or "program"; or null. */

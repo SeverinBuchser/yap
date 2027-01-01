@@ -20,5 +20,6 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri.workspace = true
+tauri-plugin-clipboard-manager.workspace = true
 tauri-plugin-notification.workspace = true
 rfd.workspace = true

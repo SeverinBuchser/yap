@@ -2,9 +2,9 @@
 // with its Agent's state as a dot, the Prompts queued for it as a badge, and the file paths in its
 // output as links to the files of the Workspace.
 
-import { h, base } from "./dom.js";
-import { MAC, chord } from "./keys.js";
-import { locatePaths, sessionRunning, cancelQueue } from "./backend.js";
+import { h, base, toast } from "./dom.js";
+import { MAC, chord, linkClick } from "./keys.js";
+import { locatePaths, sessionRunning, cancelQueue, copyFromSession, openLink } from "./backend.js";
 import { startDrag } from "./layout.js";
 import { W, fontStack } from "./workspace.js";
 import { TERMINAL, iconOf } from "./icons.js";
@@ -19,6 +19,10 @@ const MIN_COLS = 60, MIN_ROWS = 12;
 // A path as programs print it: with an extension (`DESIGN.md`, `src/main.rs:12`), or with at least
 // one folder (`docs/adr/0001`). The core decides which ones are files.
 const PATH = String.raw`(?:~\/|\/|\.{1,2}\/)?(?:[\w@+-][\w.@+-]*\/)*[\w@+-][\w.@+-]*\.[A-Za-z][A-Za-z0-9]{0,7}(?::\d+(?::\d+)?)?|(?:~\/|\/|\.{1,2}\/)?(?:[\w@+-][\w.@+-]*\/)+[\w@+-][\w.@+-]*`;
+// A link to the web as programs print it, up to a space, a quote, a bracket or the line of a box.
+const URL_TEXT = /https?:\/\/[^\s"'`<>\u2500-\u257f]+/gi;
+/** How many rows a wrapped line is followed up and down for a link: enough for any real one. */
+const LINK_ROWS = 20;
 /** How long the page trusts what the core said about a printed path: files come and go while
  *  Claude Code works. */
 const LINK_TTL = 5000;
@@ -27,6 +31,15 @@ const NAME_POLL_MS = 1000;
 
 /** The dot for an Agent state (`working`, `blocked`, `done`, `error`, `idle`), or "" without one. */
 export const stateDot = (state, title = state) => (state ? h("span", { class: `dot s-${state}`, title }) : "");
+
+/** `link` without what ends the sentence it's in: punctuation, and a bracket it doesn't open. */
+function trimLink(link) {
+  for (;;) {
+    const last = link.at(-1), opens = { ")": "(", "]": "[", "}": "{" }[last];
+    if (!/[.,;:!?*]/.test(last) && !(opens && link.split(last).length > link.split(opens).length)) return link;
+    link = link.slice(0, -1);
+  }
+}
 
 /**
  * Creates a Terminal. `hooks` get the links: `hover(link, event)`, `leave()`, `click(link, event)`
@@ -137,6 +150,11 @@ export function createTerminal(hooks, headExtras, { dir = null, conversation = n
       fit.fit();
       if (focus) term.focus();
       linkPaths(term, screen, hooks, card);
+      // A Program copies through its Terminal (OSC 52).
+      term.parser.registerOscHandler(52, (sequence) => {
+        copyFromSession(sequence).catch((e) => toast(String(e)));
+        return true;
+      });
 
       const output = new Channel();
       output.onmessage = (bytes) => term.write(new Uint8Array(bytes));
@@ -226,12 +244,27 @@ export function stateTitle(card) {
   return `${card.label()} is ${state}${kind ? ` (${kind})` : ""}${message ? `: ${message}` : ""}`;
 }
 
-/** Makes the file paths in Terminal `card`'s output links. Clicks are taken on mousedown, before
+/** The text of a row of the buffer, and for each UTF-16 unit the column it's drawn in: wide characters
+ *  (emoji, Claude Code's ⏺) take two. */
+function rowText(line) {
+  let text = "";
+  const column = [];
+  for (let x = 0; x < line.length; x++) {
+    const cell = line.getCell(x);
+    if (!cell || cell.getWidth() === 0) continue;
+    const chars = cell.getChars() || " ";
+    for (let k = 0; k < chars.length; k++) { text += chars[k]; column.push(x); }
+  }
+  return { text, column };
+}
+
+/** Makes the file paths and the web links in Terminal `card`'s output links: a web link opens in the
+ *  browser with `linkClick`, and any other click on it is the Program's. Clicks are taken on mousedown, before
  *  xterm.js starts a selection, so a path can also be dragged out as a new Viewer. The hooks hear
  *  `card` too: it's the Opener of what a click opens (ADR 0018). */
 function linkPaths(term, screen, hooks, card) {
   const known = new Map();
-  let hovered = null;
+  let hovered = null, hoveredLink = null;
 
   async function locate(printed) {
     const now = Date.now();
@@ -251,16 +284,7 @@ function linkPaths(term, screen, hooks, card) {
     provideLinks(y, callback) {
       const line = term.buffer.active.getLine(y - 1);
       if (!line) return callback(undefined);
-      // The line's text, and for each UTF-16 unit the column it's drawn in: wide characters (emoji,
-      // Claude Code's ⏺) take two.
-      let text = "";
-      const column = [];
-      for (let x = 0; x < line.length; x++) {
-        const cell = line.getCell(x);
-        if (!cell || cell.getWidth() === 0) continue;
-        const chars = cell.getChars() || " ";
-        for (let k = 0; k < chars.length; k++) { text += chars[k]; column.push(x); }
-      }
+      const { text, column } = rowText(line);
       const matches = [...text.matchAll(new RegExp(PATH, "g"))];
       if (!matches.length) return callback(undefined);
       locate(matches.map((m) => m[0].replace(/(?::\d+){1,2}$/, ""))).then((files) => {
@@ -273,7 +297,8 @@ function linkPaths(term, screen, hooks, card) {
             text: m[0],
             decorations: { pointerCursor: true, underline: true },
             activate: () => {},
-            hover: (event) => { hovered = file; hooks.hover(file, event, card); },
+            // While a button is held, text is being marked: no Peek gets in its way.
+            hover: (event) => { hovered = file; if (!event.buttons) hooks.hover(file, event, card); },
             leave: () => { hovered = null; hooks.leave(); },
           });
         });
@@ -282,7 +307,47 @@ function linkPaths(term, screen, hooks, card) {
     },
   });
 
+  const overLink = (link) => ({ hover: () => { hoveredLink = link; }, leave: () => { hoveredLink = null; } });
+  // Links a Program marks as such (OSC 8), whatever their text.
+  term.options.linkHandler = {
+    activate: () => {},
+    hover: (_, link) => overLink(link).hover(),
+    leave: () => overLink(null).leave(),
+  };
+  term.registerLinkProvider({
+    provideLinks(y, callback) {
+      const buffer = term.buffer.active;
+      let first = y - 1, last = y - 1;
+      while (first > 0 && y - 1 - first < LINK_ROWS && buffer.getLine(first)?.isWrapped) first--;
+      while (last - (y - 1) < LINK_ROWS && buffer.getLine(last + 1)?.isWrapped) last++;
+      let text = "";
+      const cells = [];
+      for (let row = first; row <= last; row++) {
+        const drawn = rowText(buffer.getLine(row));
+        text += drawn.text;
+        for (const x of drawn.column) cells.push({ x: x + 1, y: row + 1 });
+      }
+      const links = [...text.matchAll(URL_TEXT)].map((m) => {
+        const link = trimLink(m[0]);
+        return {
+          range: { start: cells[m.index], end: cells[m.index + link.length - 1] },
+          text: link,
+          decorations: { pointerCursor: true, underline: true },
+          activate: () => {},
+          ...overLink(link),
+        };
+      }).filter(({ range }) => range.start.y <= y && y <= range.end.y);
+      callback(links.length ? links : undefined);
+    },
+  });
+
   screen.addEventListener("mousedown", async (e) => {
+    if (hoveredLink && e.button === 0 && linkClick(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      openLink(hoveredLink).catch((err) => toast(String(err)));
+      return;
+    }
     if (!hovered || e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();

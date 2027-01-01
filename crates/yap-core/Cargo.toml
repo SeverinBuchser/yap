@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+base64.workspace = true
 dirs.workspace = true
 ignore.workspace = true
 nix.workspace = true

@@ -194,6 +194,7 @@ On Linux, plain Ctrl is the Terminal's and Super the desktop's, so yap's ⌘ is 
 | ⌘⌫ | Ctrl+Shift+Backspace | Delete the line in a Terminal |
 | ⌘⏎ | Ctrl+Shift+Enter | In a prompt bar: pick where Prompts go, a Terminal or a new one |
 | ⌘-click | Ctrl+click | Open a path in a new Card |
+| ⌘-click | Ctrl+Shift+click | Open a web link in a Terminal in the browser (in a Viewer, a plain click does) |
 | ⌘K ⏎ | Ctrl+Shift+K Enter | Keep the Loose Viewer that has Focus |
 | Tab, ← →, Esc | the same | In a Viewer: switch mode, back and forward, close |
 

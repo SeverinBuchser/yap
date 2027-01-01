@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tauri::State;
 use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{AppHandle, State};
+use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use yap_core::{Conversation, Overview, Program, Reloaded, Running, Sent, Session, ShellIntegration, Size};
 
@@ -292,6 +293,14 @@ pub(crate) fn write_session(
         data.into_bytes()
     };
     sessions.get(id)?.write(&bytes).map_err(|e| e.to_string())
+}
+
+/// Puts on the clipboard what a Program copied through its Terminal: `sequence` is its OSC 52, without
+/// the number. What isn't text for the clipboard is ignored.
+#[tauri::command]
+pub(crate) async fn copy_from_session(app: AppHandle, sequence: String) -> Result<(), String> {
+    let Some(text) = yap_core::copied_text(&sequence) else { return Ok(()) };
+    app.clipboard().write_text(text).map_err(|e| format!("can't copy: {e}"))
 }
 
 /// Tells Session `id` the page now fits `rows` by `cols`.
