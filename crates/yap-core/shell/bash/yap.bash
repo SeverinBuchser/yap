@@ -66,8 +66,10 @@ else
   _yap_send() {
     local file=$YAP_PROMPT_FILE
     [[ -n $file && -r $file ]] || return 0
+    # Not `$(<"$file")`: in bash 5.2, a command substitution in a key's command makes the line it
+    # fills lose every word but the first, and so the Prompt.
     local line
-    line=$(<"$file")
+    IFS= read -r -d '' line < "$file"
     command rm -f -- "$file"
     if [[ -z $READLINE_LINE ]]; then
       READLINE_LINE=$line
