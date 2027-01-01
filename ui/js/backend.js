@@ -23,6 +23,11 @@ export const editSettings = (scope = "you") => invoke("edit_settings", { scope }
 /** Opens `link`, a link to the web, in the default browser. */
 export const openLink = (link) => invoke("open_link", { link });
 
+/** Logs `problem`, with the time, in `problems.log` in yap's own folder: what only the page can see go
+ *  wrong, as an installed yap has no console to read. */
+export const noteProblem = (problem) =>
+  invoke("note_problem", { problem: `${new Date().toISOString()} ${problem}` }).catch((e) => console.error("yap:", e));
+
 /** What the Settings Card shows: `{ settings: [{ key, description, default, you_only }], you, workspace, themes, default_light, default_dark }`, each scope with `theme_in_use`,
  *  `you` and `workspace` (null without a Workspace file) being `{ file, error, values: [{ key, value, shown,
  *  problem, overridden }] }`, and each Theme `{ name, appearance, colors }`. */

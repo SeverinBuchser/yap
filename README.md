@@ -220,6 +220,8 @@ npm run build -- --no-bundle   # Linux: target/release/yap
 npm run link    # puts the dev build on PATH as ~/.local/bin/yap
 ```
 
+yap logs what goes wrong in its page, such as a Plugin's page that isn't over its Card, in `problems.log` in its own folder: `~/Library/Application Support/yap` on macOS, `yap` in `$XDG_STATE_HOME` (`~/.local/state` by default) on Linux (`yap-dev` for a dev build).
+
 A dev build and an installed yap can't both listen on port 4787: run one of them with `YAP_PORT`.
 
 xterm.js is copied into `ui/vendor/xterm` so the page needs no build step. After changing the `@xterm/*` versions in `package.json`, run `npm install && npm run vendor` and commit the result.

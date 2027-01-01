@@ -10,7 +10,7 @@ import { barHooks, paintBars, addWait, wireReferences, focusBar } from "./prompt
 import { Search } from "./search.js";
 import { FindCard } from "./findcard.js";
 import { SettingsCard } from "./settings.js";
-import { PluginCard, pluginCard } from "./plugincard.js";
+import { PluginCard, pluginCard, pluginReceive } from "./plugincard.js";
 import { splitButton, closeFan, fanOpen } from "./splitmenu.js";
 import { openPalette, closePalette, paletteOpen } from "./palette.js";
 import { openFind, findKey, checkFind, selectedText } from "./find.js";
@@ -313,7 +313,7 @@ async function showRemote(request) {
   if (request.kind === "update") { showUpdate(request); return; }
   if (request.kind === "confirm_restart") { confirmRestart(request.text); return; }
   // What the command that opened a Plugin's Card says, or that it has gone (and so the Card closes).
-  if (request.kind === "plugin_message") { pluginCard(request.id)?.receive(request.message); return; }
+  if (request.kind === "plugin_message") { pluginReceive(request.id, request.message); return; }
   if (request.kind === "plugin_close") {
     const card = pluginCard(request.id);
     if (card && nodeOfCard(card)) { card.ended = true; closeCard(nodeOfCard(card)); }

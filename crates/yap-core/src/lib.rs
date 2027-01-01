@@ -17,6 +17,7 @@ mod open_workspace;
 mod outside;
 mod place;
 mod plugin;
+mod problem_log;
 mod reply;
 mod saved;
 pub mod server;
@@ -46,6 +47,7 @@ pub use plugin::{
     Action, ActionOn, ActionWhen, Builtins, INTERFACE, Installed, Listed, Plugin, PluginError, PluginEvent, PluginHost,
     Plugins, SendTo, run_builtin_backend,
 };
+pub use problem_log::ProblemLog;
 pub use reply::{CLOSED, Ending, Reference, Reply, WaitError, Waits};
 pub use saved::{Card, FileName, Frame, Node, RestorePoint, Saved, SavedError, Saver, Store, data_folder};
 pub use session::{Overview, Program, Reloaded, ReplyWait, Running, Sent, Session, SessionError, Size};

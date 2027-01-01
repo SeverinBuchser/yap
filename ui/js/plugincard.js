@@ -13,7 +13,7 @@ import { closeCard, nodeOfCard, refresh, touch, leaves, L } from "./layout.js";
 import { hooks, lookAt } from "./viewer.js";
 import { iconOf, viewSwitch, PLUGIN, HISTORY } from "./icons.js";
 import { picker } from "./picker.js";
-import { pluginAction, pluginSend, pluginRespond, pluginClose, pluginReady, pluginWorkspace, openPluginCard, resolveFile } from "./backend.js";
+import { pluginAction, pluginSend, pluginRespond, pluginClose, pluginReady, pluginWorkspace, openPluginCard, resolveFile, noteProblem } from "./backend.js";
 import { promptBar, addReference, waitBadge, endWaits } from "./promptbar.js";
 import { W } from "./workspace.js";
 import { chord } from "./keys.js";
@@ -65,6 +65,20 @@ let nextAnchor = 0;
 /** The Cards of Plugins, by the id the core names them with. */
 const byId = new Map();
 
+/** The ids of the Cards that closed: what their Backends still say as they end is dropped on purpose. */
+const closed = new Set();
+
+/** How often the page checks that each Plugin's page is over its Card, in ms: seldom enough to cost
+ *  nothing, and often enough to see a blank Card before you've closed it. */
+const PLACE_CHECK = 1000;
+
+/** How long after it loads a page may be off its Card, in ms: longer than the animation a Card opens
+ *  with, which scales the Card but not its page. */
+const PLACE_SETTLES = 1000;
+
+/** How far off its Card a page may be, in px, for rounding. */
+const PLACE_SLACK = 2;
+
 export class PluginCard {
   kind = "plugin";
 
@@ -72,7 +86,7 @@ export class PluginCard {
    *  page, comes_back }`, or a promise of that: until it comes the Card says it's opening, and if
    *  it fails, why. */
   constructor(name, input, opened) {
-    Object.assign(this, { id: null, name, input, comesBack: false, frame: null, shownTitle: null, ready: false, queue: [], ended: false, disposed: false, headItems: [], headShown: null });
+    Object.assign(this, { id: null, name, input, comesBack: false, frame: null, shownTitle: null, ready: false, queue: [], ended: false, disposed: false, headItems: [], headShown: null, loadedAt: 0, misplacedNoted: false });
     this.anchor = `--plugin-${nextAnchor++}`;
     this.head = h("div", { class: "toolbar head" });
     this.paintHead();
@@ -116,6 +130,7 @@ export class PluginCard {
     this.frame.srcdoc = page;
     document.getElementById("plugins").append(this.frame);
     byId.set(id, this);
+    this.loadedAt = performance.now();
   }
 
   /** The Card can't show its Plugin: it couldn't open, or its Backend failed. It says `why` (the
@@ -196,11 +211,14 @@ export class PluginCard {
   applyTheme() { this.sendTheme(); }
 
   dispose() {
+    const where = performance.now() - this.loadedAt < PLACE_SETTLES ? null : misplaced(this);
+    if (where) noteMisplaced(this, where);
     this.disposed = true;
     endWaits(this);
     if (this.id !== null && !this.ended) pluginClose(this.id).catch((e) => console.error("yap:", e));
     this.ended = true;
     byId.delete(this.id);
+    if (this.id !== null) closed.add(this.id);
     this.frame?.remove();
   }
 
@@ -312,6 +330,43 @@ export class PluginCard {
 
 /** The Plugin's Card with core id `id`, if it's open. */
 export const pluginCard = (id) => byId.get(id) ?? null;
+
+/** Hands `message` to the Plugin's Card with core id `id`. One for a Card that was never here is
+ *  logged: its Card would wait for it, blank, with nothing to say why (#46). */
+export function pluginReceive(id, message) {
+  const card = pluginCard(id);
+  if (card) card.receive(message);
+  else if (!closed.has(id)) noteProblem(`a message for the Plugin's Card ${id}, which this window doesn't have, was dropped`);
+}
+
+/** Where Card `card` and its page are, when the Card is shown and its page isn't over it; else null. */
+function misplaced(card) {
+  if (!card.frame || !card.hole.isConnected || getComputedStyle(card.el).visibility === "hidden") return null;
+  const hole = card.hole.getBoundingClientRect(), frame = card.frame.getBoundingClientRect();
+  const sides = ["left", "top", "width", "height"];
+  if (!hole.width || !hole.height || sides.every((side) => Math.abs(hole[side] - frame[side]) <= PLACE_SLACK)) return null;
+  const at = (r) => sides.map((side) => Math.round(r[side])).join(" ");
+  return `the Card at ${at(hole)}, its page at ${at(frame)}`;
+}
+
+/** Logs that Card `card`'s page isn't over it: once, until it's right again. */
+function noteMisplaced(card, where) {
+  if (card.misplacedNoted) return;
+  card.misplacedNoted = true;
+  const anchor = getComputedStyle(card.hole).anchorName;
+  noteProblem(`the page of the Plugin ${card.name} isn't over its Card ${card.id}: ${where} (left top width height), anchor ${anchor}, window ${innerWidth} ${innerHeight}, ready ${card.ready}`);
+}
+
+// A page that isn't over its Card leaves it blank. Nobody has caught yap at it yet (#46), so the page
+// looks, now and then and as a Card closes (`dispose`), which is what you do with a blank one.
+setInterval(() => {
+  for (const card of byId.values()) {
+    if (performance.now() - card.loadedAt < PLACE_SETTLES) continue;
+    const where = misplaced(card);
+    if (where) noteMisplaced(card, where);
+    else card.misplacedNoted = false;
+  }
+}, PLACE_CHECK);
 
 // Only the Plugin's own iframe is heard: other frames and windows aren't Plugins.
 addEventListener("message", (e) => {

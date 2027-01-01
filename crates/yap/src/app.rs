@@ -12,8 +12,8 @@ use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 
 use yap_core::server::Server;
 use yap_core::{
-    Appearance, Builtins, Frame, Node, OpenError, Opened, Plugins, SettingsScope, ShellIntegration, Store, Theme,
-    Waits, WindowId, Windows, create_settings, data_folder, settings_file, step_zoom,
+    Appearance, Builtins, Frame, Node, OpenError, Opened, Plugins, ProblemLog, SettingsScope, ShellIntegration, Store,
+    Theme, Waits, WindowId, Windows, create_settings, data_folder, settings_file, step_zoom,
 };
 
 use crate::files;
@@ -68,6 +68,7 @@ pub(crate) fn run(folder: Option<PathBuf>) {
             std::process::exit(1);
         }
     };
+    let problems = ProblemLog::in_data_folder(&data);
     let sessions = Arc::new(Sessions::default());
     let waits = Arc::new(Waits::new());
     let result = tauri::Builder::default()
@@ -101,6 +102,7 @@ pub(crate) fn run(folder: Option<PathBuf>) {
         .manage(sessions)
         .manage(waits)
         .manage(plugins)
+        .manage(problems)
         .on_menu_event(|app, event| menu::clicked(app, event.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
             terminals::open_session,
@@ -134,6 +136,7 @@ pub(crate) fn run(folder: Option<PathBuf>) {
             zoom,
             edit_settings,
             open_link,
+            note_problem,
             settings::settings_view,
             settings::change_setting,
             settings::reset_settings,
@@ -437,6 +440,14 @@ async fn open_link(link: String) -> Result<(), String> {
         Ok(status) if status.success() => Ok(()),
         _ => Err(format!("no browser opened {}", link.display())),
     }
+}
+
+/// Logs `problem`, which only the page could see (#46). Best effort: the page can do nothing about a
+/// log that can't be written.
+#[tauri::command]
+async fn note_problem(problems: tauri::State<'_, ProblemLog>, problem: String) -> Result<(), String> {
+    let _ = problems.note(&problem).inspect_err(|e| eprintln!("yap: can't log a problem: {e}"));
+    Ok(())
 }
 
 /// The desktop entry of the default app for `text/plain`, which Linux asks `xdg-mime`; macOS has no use for it.
