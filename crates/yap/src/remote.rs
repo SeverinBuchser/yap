@@ -34,36 +34,25 @@ pub(crate) enum Request {
     Terminal {
         run: Option<String>,
         opener: Option<Opener>,
+        /// What `open_session` takes for a Plugin's Backend to hear when `run` ends (ADR 0021).
+        hears: Option<u64>,
     },
     /// A Plugin's Card, with the page to load into its sandboxed iframe and what its `open` gets.
     Plugin(PluginCardInfo),
     /// The settings of the Plugin of Card `id` changed (ADR 0020): its Frontend's `settings` hears
     /// them.
-    PluginSettings {
-        id: u64,
-        values: serde_json::Value,
-    },
+    PluginSettings { id: u64, values: serde_json::Value },
     /// A message for the Frontend of the Plugin's Card `id`: from the command that opened it, or
     /// from its Backend.
-    PluginMessage {
-        id: u64,
-        message: serde_json::Value,
-    },
+    PluginMessage { id: u64, message: serde_json::Value },
     /// Close the Plugin's Card `id`: the command that opened it has gone, or its Backend ended it.
-    PluginClose {
-        id: u64,
-    },
+    PluginClose { id: u64 },
     /// ⌘W from the menu (#33): close what ⌘W closes in the page.
     CloseCard,
     /// The Backend of the Plugin's Card `id` failed: the Card shows `why` until you close it.
-    PluginFailed {
-        id: u64,
-        why: String,
-    },
+    PluginFailed { id: u64, why: String },
     /// Something you should know, shown until you dismiss it.
-    Notice {
-        text: String,
-    },
+    Notice { text: String },
     /// The Workspace or the Settings changed.
     Workspace,
     /// Where self-update stands (ADR 0010), for the notice at the foot of the window.
@@ -72,9 +61,7 @@ pub(crate) enum Request {
         info: UpdateInfo,
     },
     /// Restarting would stop `text`'s Terminals: ask first.
-    ConfirmRestart {
-        text: String,
-    },
+    ConfirmRestart { text: String },
 }
 
 /// The Card a new Card was opened from, which it never covers (ADR 0018): `{ "terminal": 4 }` or
@@ -154,7 +141,7 @@ fn request_for(card: Show, opener: Option<Opener>, wait: Option<WaitInfo>, yours
         Show::Outside { path } => {
             Request::File { root: String::new(), path: path.to_string_lossy().into_owned(), opener, wait, yours }
         }
-        Show::Terminal { run } => Request::Terminal { run, opener },
+        Show::Terminal { run } => Request::Terminal { run, opener, hears: None },
     }
 }
 
@@ -334,8 +321,8 @@ impl PluginHost for Remote {
         self.send(window, Request::PluginFailed { id, why });
     }
 
-    fn open_terminal(&self, window: WindowId, id: u64, run: String) {
-        self.send(window, Request::Terminal { run: Some(run), opener: Some(Opener::Plugin(id)) });
+    fn open_terminal(&self, window: WindowId, id: u64, run: String, hears: Option<u64>) {
+        self.send(window, Request::Terminal { run: Some(run), opener: Some(Opener::Plugin(id)), hears });
     }
 }
 

@@ -15,6 +15,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use yap_core::{Conversation, Overview, Program, Reloaded, Running, Sent, Session, ShellIntegration, Size};
 
 use yap_core::WindowId;
+use yap_core::server::App;
 
 use crate::remote::Remote;
 use crate::windows::Win;
@@ -126,7 +127,8 @@ impl From<&Overview> for OverviewInfo {
 
 /// Opens a Session running the user's login shell in `dir`, or in the Workspace root without one or
 /// when it's gone, in a grid of `rows` by `cols`, and returns its id. With `conversation`, it
-/// resumes that Conversation; with `run`, the shell runs that command line at its first prompt;
+/// resumes that Conversation; with `run`, the shell runs that command line at its first prompt,
+/// and with `hears` too, the Plugin's Backend that asked for the Terminal hears when it ends;
 /// with `prompt`, it starts the default Agent with that Prompt. Output goes to `output` as raw
 /// bytes, each new overview to `overview`, and `ended` gets the exit code (or `null`) once the Program
 /// exits; the page then closes its Terminal.
@@ -141,6 +143,7 @@ pub(crate) async fn open_session(
     dir: Option<PathBuf>,
     conversation: Option<Conversation>,
     run: Option<String>,
+    hears: Option<u64>,
     prompt: Option<String>,
     output: Channel<InvokeResponseBody>,
     overview: Channel<OverviewInfo>,
@@ -177,7 +180,7 @@ pub(crate) async fn open_session(
         session.resume(&conversation);
     }
     if let Some(run) = run.filter(|r| !r.trim().is_empty()) {
-        session.run(&run);
+        remote.plugins().run_in_terminal(&session, &run, hears);
     }
     if let Some(prompt) = prompt.filter(|p| !p.trim().is_empty()) {
         session.start_agent(&prompt, &window.open.settings().default_agent);

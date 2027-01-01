@@ -7,6 +7,7 @@ mod environment;
 mod marks;
 mod prompt;
 mod restore;
+mod watched;
 
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
@@ -26,6 +27,8 @@ pub use environment::Reloaded;
 use marks::{Mark, Scanner};
 use prompt::{Queued, ShellAnswer};
 pub use prompt::{Running, Sent};
+pub(crate) use watched::CommandEnd;
+use watched::Watched;
 
 /// Held while a Session opens its PTY. macOS's `openpty` isn't thread-safe (it finds the terminal's
 /// name through `ptsname`, which shares one buffer between threads), so two Sessions opening at
@@ -315,6 +318,8 @@ struct State {
     queue: std::collections::VecDeque<Queued>,
     /// The last overview reported, so only changes are.
     reported: Overview,
+    /// The command line whose end is told, until it is.
+    watched: Option<Watched>,
     /// Where the Terminal would pick up again.
     restore: RestorePoint,
     /// The environments written for the shell, and which it loaded.
@@ -347,6 +352,7 @@ impl State {
                 if self.marks && !self.at_prompt {
                     self.restore.conversation = None;
                 }
+                self.watched_prompt();
                 self.commands += 1;
                 self.marks = true;
                 self.at_prompt = true;
@@ -360,6 +366,7 @@ impl State {
                 self.marks = true;
                 self.at_prompt = false;
                 self.command = line;
+                self.watched_command();
                 if self.asking {
                     self.answer = Some(ShellAnswer::Started);
                 }
@@ -507,12 +514,14 @@ impl Session {
                     }
                     drop(state);
                     reading.changed();
+                    reading.tell_command_end(false);
                 }
                 on_output(&buffer[..read]);
             }
             let status = child.wait();
             reading.state().ended = true;
             reading.changed();
+            reading.tell_command_end(true);
             on_exit(status.ok().map(|s| s.exit_code()));
         });
 
@@ -660,6 +669,8 @@ impl Drop for Session {
         // Ends the thread that works through the queue.
         self.shared.state().ended = true;
         self.shared.changed.notify_all();
+        // Before the Program is killed, which closing the Terminal does.
+        self.shared.tell_command_end(true);
         if let Some(integrated) = &self.shared.integrated {
             // Best effort: what's left of it in the integration's folder is only clutter.
             let _ = std::fs::remove_file(&integrated.env_file);

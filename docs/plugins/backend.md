@@ -27,6 +27,7 @@ Each line is `{"from": <where>, "message": <JSON>}`:
 | `respond` | The Frontend called `yap.respond(response)`. The Card closes, and `closed` follows | `response` |
 | `command` | A JSON line on the stdin of `yap plugin open … --wait --messages`, or `yap plugin send` | The message |
 | `action` | An Action with `"reuse": true` gave the open Card its input | The Action's input |
+| `terminal` | [A Terminal you asked to hear of](#hearing-when-the-command-ends) ran its command, or closed first | `{"id": …, "ended": true}` or `{"id": …, "closed": true}` |
 | `closed` | Last: the Card is closing. This line has no `message` | none |
 
 ### What it writes
@@ -38,9 +39,25 @@ Each line is `{"to": <where>, "message": <JSON>}`:
 | `card` | The Frontend's `receive(message)` gets `message`. |
 | `command` | The command waiting on the Card with `--messages` prints `{"message":…}`. A command waiting without `--messages` prints nothing for it. With no command waiting, it's dropped. |
 | `respond` | The final response. The waiting command prints it, and the Card closes. |
-| `terminal` | `message` is a command line, as a string. A new Terminal in the Card's window runs it in your login shell ([ADR 0015](../adr/0015-a-backend-can-open-a-terminal.md)). Quote what you put in it. A blank command line, or one from a Card that is closing, opens nothing. |
+| `terminal` | `message` is a command line, as a string or as `{"run": …, "id": …}` to [hear when it ends](#hearing-when-the-command-ends). A new Terminal in the Card's window runs it in your login shell ([ADR 0015](../adr/0015-a-backend-can-open-a-terminal.md)). Quote what you put in it. A blank command line, or one from a Card that is closing, opens nothing. |
 
 yap logs a line it can't read to its own stderr, and the Backend carries on.
+
+### Hearing when the command ends
+
+Give the `terminal` line an `id` you choose, and yap tells you once when its command ends ([ADR 0021](../adr/0021-a-backend-hears-when-its-terminal-ends.md)):
+
+```
+write:  {"to":"terminal","message":{"run":"gh auth login --hostname github.com","id":"login"}}
+read:   {"from":"terminal","message":{"id":"login","ended":true}}
+```
+
+- `{"id":"login","ended":true}`: the Terminal's shell showed its prompt again after the command started. The command may have failed, as there is no exit code: check for yourself what you need, such as with `gh auth status`.
+- `{"id":"login","closed":true}`: the Terminal closed before the command ended.
+
+**Don't depend on hearing.** Nothing comes for a Terminal without shell integration (a shell that isn't zsh, bash or fish, macOS's own `/bin/bash`, or with the integration turned off), and a Card that comes back with the Layout doesn't hear of Terminals opened before. Keep a way for your Card to go on by hand, such as an Ask again button.
+
+It comes only to the Backend that opened the Terminal, only while its Card is open. A `terminal` line that is a plain string hears nothing.
 
 ### The `workspace` line
 

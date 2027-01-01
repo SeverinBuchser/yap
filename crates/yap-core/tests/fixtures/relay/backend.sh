@@ -4,7 +4,8 @@
 # "say" sends the command a message, "answer" responds, "exit" exits with 0, "fail" fails,
 # "stubborn" makes it ignore SIGTERM once its stdin ends, "path" tells its Card its `PATH`,
 # "terminal" asks for a Terminal running `echo from relay`, and "blank terminal" asks for one with
-# a blank command line.
+# a blank command line. "heard terminal" (running `echo from relay`) and "long terminal" (running
+# `cat`, which waits for input) ask for one with the id `login`, to hear when its command ends.
 . ./lib/say.sh
 echo $$ > pid
 stubborn=
@@ -20,6 +21,8 @@ while IFS= read -r line; do
     *'"message":"path"'*) say card "\"$PATH\"" ;;
     *'"message":"terminal"'*) say terminal '"echo from relay"' ;;
     *'"message":"blank terminal"'*) say terminal '"  "' ;;
+    *'"message":"heard terminal"'*) say terminal '{"run":"echo from relay","id":"login"}' ;;
+    *'"message":"long terminal"'*) say terminal '{"run":"cat","id":"login"}' ;;
   esac
 done
 if [ -n "$stubborn" ]; then

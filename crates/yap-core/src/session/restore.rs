@@ -54,7 +54,7 @@ impl Session {
             let mut state = self.shared.state();
             // It's what's saved until the Agent says otherwise, should yap quit before that.
             state.restore.conversation = Some(conversation.clone());
-            state.queue.push_back(Queued::Run(line));
+            state.queue.push_back(Queued::Run { line, watched: false });
         }
         self.shared.changed();
     }

@@ -4,6 +4,7 @@
 
 use std::time::{Duration, Instant};
 
+use super::watched::{CommandEnd, Phase, Watched};
 use super::{Session, SessionError, Shared};
 use crate::agent::{is_agent, is_shell};
 use crate::shell::{SEND_KEY, Shell};
@@ -64,8 +65,9 @@ pub enum Sent {
 pub(super) enum Queued {
     /// A Prompt, for the Agent that runs or for `agent` to start with.
     Prompt { text: String, agent: String },
-    /// A command line for the shell to run at its prompt.
-    Run(String),
+    /// A command line for the shell to run at its prompt; `watched`, when its end is told
+    /// (`Session::run_then`).
+    Run { line: String, watched: bool },
 }
 
 /// How the shell answered the send key.
@@ -130,8 +132,24 @@ impl Session {
     /// Queues `line` for the shell to run at its prompt, as if typed there: what a new Terminal
     /// runs (`yap terminal --run`). It stays in the shell's history.
     pub fn run(&self, line: &str) {
-        self.shared.state().queue.push_back(Queued::Run(line.to_owned()));
+        self.shared.state().queue.push_back(Queued::Run { line: line.to_owned(), watched: false });
         self.shared.changed();
+    }
+
+    /// The same as `run`, calling `then` once: when the shell shows its prompt again after the
+    /// command started, or when the Session closes first. A shell without the integration never
+    /// calls it (ADR 0021). For one command line per Session: a second replaces the first's `then`.
+    pub(crate) fn run_then(&self, line: &str, then: impl FnOnce(CommandEnd) + Send + 'static) {
+        {
+            let mut state = self.shared.state();
+            state.watched = Some(Watched::new(then));
+            state.queue.push_back(Queued::Run { line: line.to_owned(), watched: true });
+        }
+        self.shared.changed();
+        // The Program may have exited already.
+        if self.shared.state().ended {
+            self.shared.tell_command_end(true);
+        }
     }
 
     /// Queues `text` as a Prompt that starts `agent` once the shell is at its prompt: a new
@@ -199,7 +217,7 @@ pub(super) fn command_line(shared: &Shared, words: &[&str]) -> String {
 fn line_of(shared: &Shared, queued: &Queued) -> String {
     match queued {
         Queued::Prompt { text, agent } => command_line(shared, &[agent, text]),
-        Queued::Run(line) => line.clone(),
+        Queued::Run { line, .. } => line.clone(),
     }
 }
 
@@ -320,8 +338,17 @@ fn send_queued(shared: &Shared) {
         }
         Running::Prompt { shell } if !state.typing_hold => {
             let Some(next) = state.queue.pop_front() else { return };
+            // Before the key, as the command's mark is the shell's answer to it.
+            let watched = matches!(next, Queued::Run { watched: true, .. });
+            if watched {
+                state.watch(Phase::Sent);
+            }
             drop(state);
-            match press_send(shared, &line_of(shared, &next), &shell) {
+            let answer = press_send(shared, &line_of(shared, &next), &shell);
+            if watched && !matches!(answer, Ok(ShellAnswer::Started | ShellAnswer::Ready)) {
+                shared.state().watch(Phase::Queued);
+            }
+            match answer {
                 Ok(ShellAnswer::Started | ShellAnswer::Ready) => {}
                 // You're typing: it waits for the line you're on to run.
                 Ok(ShellAnswer::Typing) => {

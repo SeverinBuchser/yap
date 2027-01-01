@@ -8,9 +8,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use super::backend::{Backend, Exit, Line, Program};
+use super::backend::{Backend, Exit, Line, Program, TerminalLine};
 use super::{Plugin, PluginError, PluginHost};
 use crate::reply::Reply;
+use crate::session::{CommandEnd, Session};
 use crate::windows::WindowId;
 
 /// What reaches the command waiting on a Plugin's Card.
@@ -51,6 +52,9 @@ struct Card {
     workspace: Option<serde_json::Value>,
     /// Its Plugin's settings as it last heard them (ADR 0020).
     settings: Option<serde_json::Value>,
+    /// The `id`s of the Terminals its Backend asked to hear of that the window has yet to open,
+    /// by what the window is handed for each (ADR 0021).
+    asked: HashMap<u64, String>,
 }
 
 /// A Card that has ended while its Backend is still stopping: what the Backend writes until it
@@ -89,7 +93,8 @@ impl Shared {
 
 #[derive(Default)]
 pub(super) struct Cards {
-    next: AtomicU64,
+    /// Numbers the Cards, and the Terminals their Backends hear of.
+    next: Arc<AtomicU64>,
     shared: Arc<Shared>,
 }
 
@@ -99,7 +104,7 @@ enum After {
     ToFrontend(WindowId, serde_json::Value),
     End(WindowId, Option<Arc<Backend>>),
     Failed(WindowId, String),
-    Terminal(WindowId, String),
+    Terminal(WindowId, String, Option<u64>),
 }
 
 impl Cards {
@@ -132,7 +137,15 @@ impl Cards {
             }
             false => (None, None),
         };
-        let card = Card { window, plugin: plugin.name.clone(), waiting, beside, workspace: None, settings: None };
+        let card = Card {
+            window,
+            plugin: plugin.name.clone(),
+            waiting,
+            beside,
+            workspace: None,
+            settings: None,
+            asked: HashMap::new(),
+        };
         self.shared.state().open.insert(id, card);
         (id, receiver)
     }
@@ -149,9 +162,10 @@ impl Cards {
             return;
         };
         let (shared, again) = (Arc::clone(&self.shared), Arc::clone(&self.shared));
+        let next = Arc::clone(&self.next);
         let program = Program { words: &words, folder: folder.as_deref(), yap, plugin: &card.plugin };
         let started =
-            Backend::start(&program, move |line| heard(&shared, id, line), move |exit| exited(&again, id, exit));
+            Backend::start(&program, move |line| heard(&shared, &next, id, line), move |exit| exited(&again, id, exit));
         match started {
             Ok(backend) => {
                 let mut early = early;
@@ -171,6 +185,18 @@ impl Cards {
                 self.shared.host(|host| host.backend_failed(window, id, why.to_string()));
             }
         }
+    }
+
+    /// Runs `line` in the new Terminal `session`. With `hears`, what `open_terminal` was handed for
+    /// it, the Card that asked hears once how the command ended, if it's still open then.
+    pub(super) fn run_in_terminal(&self, session: &Session, line: &str, hears: Option<u64>) {
+        let asked = hears.and_then(|hears| {
+            let mut state = self.shared.state();
+            state.open.iter_mut().find_map(|(card, c)| c.asked.remove(&hears).map(|id| (*card, id)))
+        });
+        let Some((card, id)) = asked else { return session.run(line) };
+        let shared = Arc::clone(&self.shared);
+        session.run_then(line, move |end| tell_terminal(&shared, card, &id, end));
     }
 
     /// Hands what `from` sent to Card `id`'s Backend, when it has one; `Ok(false)` when it hasn't.
@@ -385,7 +411,7 @@ impl Cards {
 }
 
 /// Card `id`'s Backend wrote `line`.
-fn heard(shared: &Shared, id: u64, line: Line) {
+fn heard(shared: &Shared, next: &AtomicU64, id: u64, line: Line) {
     let after = {
         let mut state = shared.state();
         let State { open, ending } = &mut *state;
@@ -424,14 +450,42 @@ fn heard(shared: &Shared, id: u64, line: Line) {
                 // The Card is closing: no Frontend to hear it.
                 None => After::Nothing,
             },
-            Line::Terminal(run) => match open.get(&id) {
-                Some(card) if !run.trim().is_empty() => After::Terminal(card.window, run),
-                // A closing Card opens nothing: you've left it. An empty command line is no command.
-                _ => After::Nothing,
-            },
+            Line::Terminal(asked) => {
+                let (run, hear_as) = match asked {
+                    TerminalLine::Run(run) => (run, None),
+                    TerminalLine::Heard { run, id } => (run, Some(id)),
+                };
+                match open.get_mut(&id) {
+                    Some(card) if !run.trim().is_empty() => {
+                        let hears = hear_as.map(|name| {
+                            let hears = next.fetch_add(1, Ordering::Relaxed);
+                            card.asked.insert(hears, name);
+                            hears
+                        });
+                        After::Terminal(card.window, run, hears)
+                    }
+                    // A closing Card opens nothing: you've left it. An empty command line is no
+                    // command.
+                    _ => After::Nothing,
+                }
+            }
         }
     };
     run(shared, id, after);
+}
+
+/// The command of a Terminal that Card `card`'s Backend asked to hear of by `id` ended, or the
+/// Terminal closed first: the Backend hears so, while its Card is open (ADR 0021).
+fn tell_terminal(shared: &Shared, card: u64, id: &str, end: CommandEnd) {
+    let backend = match shared.state().open.get(&card).map(|c| &c.beside) {
+        Some(Beside::Running(backend)) => Arc::clone(backend),
+        _ => return,
+    };
+    let message = match end {
+        CommandEnd::Ended => serde_json::json!({ "id": id, "ended": true }),
+        CommandEnd::Closed => serde_json::json!({ "id": id, "closed": true }),
+    };
+    backend.write("terminal", Some(message));
 }
 
 /// Card `id`'s Backend ended by itself, or after being stopped.
@@ -480,6 +534,6 @@ fn run(shared: &Shared, id: u64, after: After) {
             shared.host(|host| host.end_card(window, id));
         }
         After::Failed(window, why) => shared.host(|host| host.backend_failed(window, id, why)),
-        After::Terminal(window, run) => shared.host(|host| host.open_terminal(window, id, run)),
+        After::Terminal(window, run, hears) => shared.host(|host| host.open_terminal(window, id, run, hears)),
     }
 }

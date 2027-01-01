@@ -339,7 +339,7 @@ async function showRemote(request) {
     const card = showFile({ root: request.root, path: request.path }, { opener, focus: !!request.wait || request.yours });
     if (request.wait) addWait(card, request.wait);
   } else if (request.kind === "terminal") {
-    const terminal = newTerminal({ run: request.run });
+    const terminal = newTerminal({ run: request.run, hears: request.hears });
     openCard(terminal, { opener, focus: false });
     startTerminal(terminal, false);
   }

@@ -47,9 +47,10 @@ function trimLink(link) {
  * `close(card)` when you close it, `renamed(card)` when its name or title changes, `used(card)` when you use it, and `overview(card, before)` when
  * its Agent state or queue changes. `headExtras(card)` gives the buttons for the Card's top bar.
  * Its shell starts in `dir`, or the Workspace root, resuming `conversation`, running `run` or
- * starting the default Agent with `prompt` when given.
+ * starting the default Agent with `prompt` when given. `hears` comes with a `run` a Plugin's Backend
+ * asked to hear the end of, and goes back to the core with it.
  */
-export function createTerminal(hooks, headExtras, { dir = null, conversation = null, run = null, prompt = null } = {}) {
+export function createTerminal(hooks, headExtras, { dir = null, conversation = null, run = null, hears = null, prompt = null } = {}) {
   const title = h("span", { class: "title", title: "What runs in this Terminal" }, "shell");
   const dot = h("span", { class: "dotslot" });
   // Its number, as its `YAP_TERMINAL` and the reply bar give it, shown once its Session started;
@@ -169,7 +170,7 @@ export function createTerminal(hooks, headExtras, { dir = null, conversation = n
       };
       let id;
       try {
-        id = await invoke("open_session", { rows: term.rows, cols: term.cols, dir, conversation, run, prompt, output, overview, ended });
+        id = await invoke("open_session", { rows: term.rows, cols: term.cols, dir, conversation, run, hears, prompt, output, overview, ended });
       } catch (e) {
         if (!disposed) onError(e);
         return;

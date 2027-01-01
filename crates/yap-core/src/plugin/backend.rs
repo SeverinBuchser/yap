@@ -39,7 +39,18 @@ pub(super) enum Line {
     /// The final response: the waiting command prints it, and the Card closes.
     Respond(serde_json::Value),
     /// A command line to run in a new Terminal in its Card's window (ADR 0015).
-    Terminal(String),
+    Terminal(TerminalLine),
+}
+
+/// What a `terminal` line asks for.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub(super) enum TerminalLine {
+    /// Only the command line: the Backend hears nothing of the Terminal.
+    Run(String),
+    /// The command line, with the `id` the Backend hears of the Terminal by once the command ends
+    /// (ADR 0021).
+    Heard { run: String, id: String },
 }
 
 /// Why a Backend couldn't be started: the Card says it, in place of its page.

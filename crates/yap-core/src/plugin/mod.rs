@@ -29,6 +29,7 @@ use cards::Cards;
 
 use crate::open_workspace::OpenWorkspace;
 use crate::reply::Reply;
+use crate::session::Session;
 use crate::windows::WindowId;
 use crate::workspace::Workspace;
 
@@ -110,8 +111,10 @@ pub trait PluginHost: Send + Sync {
     /// ended, and the end of its stderr.
     fn backend_failed(&self, window: WindowId, id: u64, why: String);
     /// Card `id`'s Backend asked for a new Terminal in `window` running the command line `run` (ADR
-    /// 0015). Card `id` is its Opener (ADR 0018).
-    fn open_terminal(&self, window: WindowId, id: u64, run: String);
+    /// 0015). Card `id` is its Opener (ADR 0018). With `hears`, the Backend asked to hear when
+    /// the command ends: the new Terminal runs `run` with `Plugins::run_in_terminal`, handing it
+    /// `hears` (ADR 0021).
+    fn open_terminal(&self, window: WindowId, id: u64, run: String, hears: Option<u64>);
 }
 
 /// Which Cards `yap plugin send` is for.
@@ -196,6 +199,14 @@ impl Plugins {
         input: serde_json::Value,
     ) -> (u64, Option<Receiver<PluginEvent>>) {
         self.cards.open(window, wait, plugin, input)
+    }
+
+    /// Runs `line` in the new Terminal `session` at its first prompt. `hears` is what
+    /// `PluginHost::open_terminal` got: with it, the Backend that asked for the Terminal hears once
+    /// when the command ends or the Terminal closes first (ADR 0021). One that no open Card asked
+    /// for only runs `line`.
+    pub fn run_in_terminal(&self, session: &Session, line: &str, hears: Option<u64>) {
+        self.cards.run_in_terminal(session, line, hears);
     }
 
     /// Card `id`'s Frontend has loaded: its Backend starts. What reached it before waits until then.

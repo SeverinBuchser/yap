@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::Folder;
-use common::session::{wait_for, wait_until};
+use common::session::{Home, Running, wait_for, wait_until};
 use serde_json::{Value, json};
-use yap_core::{PluginError, PluginEvent, PluginHost, Plugins, SendTo, WindowId};
+use yap_core::{PluginError, PluginEvent, PluginHost, Plugins, Program, SendTo, ShellIntegration, WindowId};
 
 /// What the window heard from the Cards' Backends.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,7 +20,8 @@ enum Heard {
     Frontend(u64, Value),
     End(u64),
     Failed(u64, String),
-    Terminal(WindowId, u64, String),
+    /// With what the Terminal is handed to be heard by its Backend.
+    Terminal(WindowId, u64, String, Option<u64>),
 }
 
 #[derive(Default)]
@@ -36,8 +37,8 @@ impl PluginHost for Host {
     fn backend_failed(&self, _window: WindowId, id: u64, why: String) {
         self.0.lock().unwrap().push(Heard::Failed(id, why));
     }
-    fn open_terminal(&self, window: WindowId, id: u64, run: String) {
-        self.0.lock().unwrap().push(Heard::Terminal(window, id, run));
+    fn open_terminal(&self, window: WindowId, id: u64, run: String, hears: Option<u64>) {
+        self.0.lock().unwrap().push(Heard::Terminal(window, id, run, hears));
     }
 }
 
@@ -125,6 +126,80 @@ impl Relay {
             .unwrap()
             .success()
     }
+}
+
+/// A zsh with yap's shell integration, in `home`.
+fn zsh(home: &Home) -> Running {
+    let integration = ShellIntegration::install(&home.path().join("integration")).unwrap();
+    Running::start(&home.program(Program::new("/bin/zsh").arg("-l")).with_integration(&integration))
+}
+
+impl Relay {
+    /// Has Card `id`'s Backend ask for a Terminal, by sending it `message`, and runs the command
+    /// line it asked for in `terminal`, as the window does with a new Terminal.
+    fn open_terminal_in(&self, id: u64, message: &str, terminal: &Running) {
+        self.plugins.send(id, json!(message)).unwrap();
+        let asked = || {
+            self.host.0.lock().unwrap().iter().find_map(|h| match h {
+                Heard::Terminal(_, card, run, hears) if *card == id => Some((run.clone(), *hears)),
+                _ => None,
+            })
+        };
+        wait_until(|| asked().is_some(), "the Backend asked for no Terminal");
+        let (run, hears) = asked().unwrap();
+        self.plugins.run_in_terminal(&terminal.session, &run, hears);
+    }
+}
+
+#[test]
+fn a_backend_that_gave_an_id_hears_when_its_terminals_command_ends() {
+    let (relay, home) = (Relay::new(), Home::new());
+    let (id, _) = relay.open(Value::Null, false);
+    let terminal = zsh(&home);
+
+    relay.open_terminal_in(id, "heard terminal", &terminal);
+
+    assert_eq!(relay.received(3)[2], json!({ "from": "terminal", "message": { "id": "login", "ended": true } }));
+}
+
+#[test]
+fn a_backend_that_gave_an_id_hears_when_its_terminal_closes_mid_command() {
+    let (relay, home) = (Relay::new(), Home::new());
+    let (id, _) = relay.open(Value::Null, false);
+    let terminal = zsh(&home);
+    relay.open_terminal_in(id, "long terminal", &terminal);
+    wait_until(|| terminal.session.running().is_some_and(|r| r.name() == "cat"), "the command never ran");
+
+    drop(terminal);
+
+    assert_eq!(relay.received(3)[2], json!({ "from": "terminal", "message": { "id": "login", "closed": true } }));
+}
+
+#[test]
+fn a_backend_hears_of_its_terminal_only_once() {
+    let (relay, home) = (Relay::new(), Home::new());
+    let (id, _) = relay.open(Value::Null, false);
+    let terminal = zsh(&home);
+    relay.open_terminal_in(id, "heard terminal", &terminal);
+    relay.received(3);
+
+    drop(terminal);
+    relay.plugins.send(id, json!("after")).unwrap();
+
+    assert_eq!(relay.received(4)[3], json!({ "from": "card", "message": "after" }));
+}
+
+#[test]
+fn a_terminal_without_shell_integration_tells_its_backend_nothing() {
+    let (relay, home) = (Relay::new(), Home::new());
+    let (id, _) = relay.open(Value::Null, false);
+    let terminal = Running::start(&home.program(Program::new("/bin/sh")));
+    relay.open_terminal_in(id, "heard terminal", &terminal);
+
+    drop(terminal);
+    relay.plugins.send(id, json!("after")).unwrap();
+
+    assert_eq!(relay.received(3)[2], json!({ "from": "card", "message": "after" }));
 }
 
 fn next(events: &Receiver<PluginEvent>) -> PluginEvent {
@@ -228,7 +303,7 @@ fn the_backend_opens_a_terminal_running_a_command_line_in_its_cards_window_opene
 
     relay.plugins.send(id, json!("terminal")).unwrap();
 
-    relay.heard(Heard::Terminal(WINDOW, id, "echo from relay".to_owned()));
+    relay.heard(Heard::Terminal(WINDOW, id, "echo from relay".to_owned(), None));
 }
 
 #[test]
@@ -239,7 +314,7 @@ fn a_backend_asking_for_a_terminal_with_no_command_line_opens_none() {
     relay.plugins.send(id, json!("blank terminal")).unwrap();
     relay.plugins.send(id, json!("terminal")).unwrap();
 
-    relay.heard(Heard::Terminal(WINDOW, id, "echo from relay".to_owned()));
+    relay.heard(Heard::Terminal(WINDOW, id, "echo from relay".to_owned(), None));
     let terminals = relay.host.0.lock().unwrap().iter().filter(|h| matches!(h, Heard::Terminal(..))).count();
     assert_eq!(terminals, 1, "{:?}", relay.host.0.lock().unwrap());
 }
