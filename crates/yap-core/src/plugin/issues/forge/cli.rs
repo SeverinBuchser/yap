@@ -5,7 +5,9 @@ use std::process::{Command, Output, Stdio};
 
 use serde::de::DeserializeOwned;
 
-use super::{ForgeAccess, ForgeError, ForgeStatus};
+use super::{ForgeAccess, ForgeError, ForgeStatus, Install};
+use crate::plugin::package_manager::PackageManager;
+use crate::shell::Shell;
 
 /// The option both CLIs narrow a list to `label` with: one argument, so a label starting with `-`
 /// is never read as an option.
@@ -40,6 +42,21 @@ impl Cli {
             std::io::ErrorKind::NotFound => ForgeError::Missing(self.program.to_owned()),
             _ => ForgeError::Run { cli: self.program.to_owned(), source },
         })
+    }
+
+    /// The command line that signs it in to `host`. The host is quoted for the shell, which zsh,
+    /// bash and fish read alike for what a host can hold.
+    pub(super) fn sign_in(&self, host: &str) -> String {
+        format!("{} auth login --hostname {}", self.program, Shell::Zsh.quote(host))
+    }
+
+    /// How to install it: with the package manager found, which has it as `package` names it, else
+    /// from `page`.
+    pub(super) fn install(&self, package: impl FnOnce(PackageManager) -> &'static str, page: &str) -> Install {
+        match PackageManager::find(self.path.as_deref()) {
+            Some(manager) => Install::Run(manager.install(package(manager))),
+            None => Install::Page(page.to_owned()),
+        }
     }
 
     /// The JSON it prints for `args`.

@@ -4,7 +4,8 @@
 // Its Backend (`yap backend issues`) owns the Issues: it sends `{ repositories }`, `{ view }`, what's
 // shown, `{ issue }`, an opened one, `{ show }`, one to open, `{ pick }`, whether an Agent waits for
 // one, and `{ error }`. This only draws them, and sends back what you did: `{ repo }`, `{ state }`,
-// `{ label }`, `{ open }`, `{ browse }`, `{ pick }` and `{ refresh: { open } }`. Reference hands an
+// `{ label }`, `{ open }`, `{ browse }`, `{ pick }`, `{ signIn }`, `{ install }` and
+// `{ refresh: { open } }`. Reference hands an
 // Issue's, as the Backend made it, to yap's prompt bar. Find narrows the listed Issues here, by title or number.
 
 /** The Theme's colours a label can take: its name picks one, the same name always the same. */
@@ -72,16 +73,40 @@ function actions(issue) {
   const act = (label, title, onclick) => el("button", {
     class: "act", title,
     // The row opens the Issue on a click: a button in it does only its own.
-    onclick: (e) => { e.stopPropagation(); onclick(e.currentTarget); },
+    onclick: (e) => { e.stopPropagation(); onclick(); },
   }, label);
   return el("div", { class: "acts" },
     S.pick ? act("Pick", "Give this Issue to the waiting Agent", () => yap.send({ pick: issue.number })) : null,
     act("Reference", "Add it to the prompt bar", () => yap.reference(issue.reference)),
     act("Open in browser", issue.url, () => yap.send({ browse: issue.number })),
-    act("Copy link", issue.url, async (button) => {
-      button.textContent = (await copyText(issue.url)) ? "Copied" : "Couldn't copy";
+    copyLink(issue.url));
+}
+
+/** A button copying `url`, saying whether it could. */
+function copyLink(url) {
+  return el("button", {
+    class: "act", title: url,
+    onclick: async (e) => {
+      // A row opens its Issue on a click: a button in it does only its own.
+      e.stopPropagation();
+      const button = e.currentTarget;
+      button.textContent = (await copyText(url)) ? "Copied" : "Couldn't copy";
       setTimeout(() => { button.textContent = "Copy link"; }, 1500);
-    }));
+    },
+  }, "Copy link");
+}
+
+/** What the Card offers where the Forge can't be asked: signing in, installing, and asking again. */
+function offers(view) {
+  if (!["missing", "signed out", "unknown host"].includes(view.status)) return null;
+  const act = (label, onclick) => el("button", { class: "act", onclick }, label);
+  return [
+    (view.pages ?? []).map((page) => el("p", {}, page, " ", copyLink(page))),
+    el("div", { class: "offers" },
+      (view.signIn ?? []).map(({ forge, label }) => act(label, () => yap.send({ signIn: forge }))),
+      (view.install ?? []).map(({ forge, label }) => act(label, () => yap.send({ install: forge }))),
+      act("Ask again", () => yap.send({ refresh: {} }))),
+  ];
 }
 
 /** The Issues listed that Find leaves. */
@@ -149,7 +174,8 @@ function paint() {
     const title = view.status === "loading" || view.status === "none" || view.status === "failed" ? null : view.message;
     dom.state.replaceChildren(el("div", {},
       title ? el("h3", {}, title) : el("p", {}, view.message),
-      view.detail ? el("p", {}, view.detail) : null));
+      view.detail ? el("p", {}, view.detail) : null,
+      offers(view)));
   }
 }
 

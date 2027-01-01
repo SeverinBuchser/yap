@@ -6,24 +6,27 @@
 //! while a command waits on it (`{"from":"waiting"}`). The Card asks
 //! `{"pick": number}`, `{"repo": id}`, `{"state": "open"|"closed"}`,
 //! `{"label": name|null}`, `{"open": number}`, `{"browse": number}` and `{"refresh": {"open":
-//! number|null}}`, and hears what `card` says. It asks the Forge only when one of these, the
-//! Workspace or `issues.forges` asks for it: never on a timer.
+//! number|null}}`, and hears what `card` says. For `{"signIn": key}` and `{"install": key}` it
+//! opens a Terminal (ADR 0015), and asks the Forge's status again once that Terminal's command ends
+//! (ADR 0021). It asks the Forge only when one of these, the Workspace or `issues.forges` asks for
+//! it: never on a timer.
 
 mod card;
 mod forge;
 mod repository;
 
 pub use forge::{
-    Discussion, Forge, ForgeAccess, ForgeError, ForgeStatus, Issue, IssueComment, IssueFilter, IssueState, Repository,
-    cli_forges,
+    Discussion, Forge, ForgeAccess, ForgeError, ForgeStatus, Install, Issue, IssueComment, IssueFilter, IssueState,
+    Repository, cli_forges,
 };
 
 use std::io::{BufRead, Write};
+use std::rc::Rc;
 use std::sync::mpsc::{self, Sender};
 
 use serde_json::{Map, Value, json};
 
-use card::At;
+use card::{At, Status};
 use repository::Local;
 
 /// What the loop hears.
@@ -38,47 +41,55 @@ enum Event {
     Waiting(bool),
     /// The Card asked for something.
     Card(Value),
+    /// The command of a Terminal it opened ended.
+    Ended,
     /// The Card is closing.
     Closed,
 }
 
 /// Why the repository shown has no Issues to list: the status the Card draws, and what it says.
 struct Problem {
-    status: &'static str,
+    status: Status,
     message: String,
     detail: String,
+    /// The Forges to offer signing in with, and those to offer installing the CLI of.
+    sign_in: Vec<Offer>,
+    install: Vec<Offer>,
 }
+
+/// Something the Card offers to do with a Forge: which one, and what its button says.
+type Offer = (Rc<dyn Forge>, String);
 
 impl From<ForgeError> for Problem {
     fn from(error: ForgeError) -> Self {
-        let status = if matches!(error, ForgeError::Missing(_)) { "missing" } else { "failed" };
-        Self { status, message: error.to_string(), detail: String::new() }
+        let status = if matches!(error, ForgeError::Missing(_)) { Status::Missing } else { Status::Failed };
+        Self { status, message: error.to_string(), detail: String::new(), sign_in: Vec::new(), install: Vec::new() }
     }
 }
 
 /// The Forge of a host, and whether it can be asked about it.
 struct Chosen {
-    forge: usize,
+    forge: Rc<dyn Forge>,
     status: ForgeStatus,
 }
 
 /// The Forge of the repository shown, ready to be asked: which one, and the repository on it.
 struct Connection {
-    forge: usize,
+    forge: Rc<dyn Forge>,
     repository: Repository,
 }
 
 /// The Issues of the Workspace's repositories, and the one the Card shows.
 struct Issues<W> {
     output: W,
-    forges: Vec<Box<dyn Forge>>,
+    forges: Vec<Rc<dyn Forge>>,
     /// The setting `issues.forges`: a Forge's key by host.
     settings: Map<String, Value>,
     repositories: Vec<Local>,
     /// The repository shown.
     shown: Option<Local>,
     /// Which of `forges` the shown host is, once asked and found.
-    forge: Option<usize>,
+    forge: Option<Rc<dyn Forge>>,
     connection: Option<Connection>,
     filter: IssueFilter,
     /// The view last sent whole.
@@ -109,24 +120,27 @@ impl<W: Write> Issues<W> {
         self.settings.iter().find(|(h, _)| h.eq_ignore_ascii_case(host)).and_then(|(_, key)| key.as_str())
     }
 
-    fn keyed(&self, key: &str) -> Option<usize> {
-        self.forges.iter().position(|f| f.key() == key)
+    /// The adapter known by `key`.
+    fn keyed(&self, key: &str) -> Option<Rc<dyn Forge>> {
+        self.forges.iter().find(|f| f.key() == key).map(Rc::clone)
     }
 
     /// The Forge of `host`: the one `issues.forges` names, else the first whose `status` claims it.
     fn choose(&self, host: &str) -> Result<Chosen, Problem> {
+        // Each Forge that answered, and its CLI as it was found.
         let mut clis = Vec::new();
         if let Some(key) = self.set_for(host) {
             if let Some(forge) = self.keyed(key) {
-                return Ok(Chosen { forge, status: self.forges[forge].status(host)? });
+                let status = forge.status(host)?;
+                return Ok(Chosen { forge, status });
             }
         } else {
             // One Forge that can't tell doesn't keep the next from claiming the host.
             let mut failed = None;
-            for (forge, adapter) in self.forges.iter().enumerate() {
-                match adapter.status(host) {
-                    Ok(status) if status.claims => return Ok(Chosen { forge, status }),
-                    Ok(status) => clis.push(status.cli),
+            for forge in &self.forges {
+                match forge.status(host) {
+                    Ok(status) if status.claims => return Ok(Chosen { forge: Rc::clone(forge), status }),
+                    Ok(status) => clis.push((Rc::clone(forge), status)),
                     Err(e) => failed = Some(e),
                 }
             }
@@ -134,13 +148,23 @@ impl<W: Write> Issues<W> {
                 return Err(e.into());
             }
         }
+        let (mut sign_in, mut install) = (Vec::new(), Vec::new());
+        for (forge, status) in &clis {
+            match status.access {
+                ForgeAccess::Missing(_) => install.push((Rc::clone(forge), format!("Install {}", status.cli))),
+                _ => sign_in.push((Rc::clone(forge), format!("Sign in with {}", status.cli))),
+            }
+        }
+        let names: Vec<&str> = clis.iter().map(|(_, status)| status.cli.as_str()).collect();
         Err(Problem {
-            status: "unknown host",
+            sign_in,
+            install,
+            status: Status::UnknownHost,
             message: format!("{host} isn't a host yap knows"),
             detail: format!(
                 "neither {} has an account there: sign in with the one that fits, or name its Forge in the setting \
                  issues.forges",
-                clis.join(" nor ")
+                names.join(" nor ")
             ),
         })
     }
@@ -149,15 +173,26 @@ impl<W: Write> Issues<W> {
     fn connect(&mut self, local: &Local) -> Result<Connection, Problem> {
         let host = &local.host;
         let Chosen { forge, status } = self.choose(host)?;
-        self.forge = Some(forge);
+        self.forge = Some(Rc::clone(&forge));
         match status.access {
-            ForgeAccess::Missing(detail) => {
-                Err(Problem { status: "missing", message: format!("{} isn't installed", status.cli), detail })
+            ForgeAccess::Missing(detail) => Err(Problem {
+                status: Status::Missing,
+                message: format!("{} isn't installed", status.cli),
+                detail,
+                sign_in: Vec::new(),
+                install: vec![(forge, "Install".to_owned())],
+            }),
+            ForgeAccess::SignedOut(said) => Err(Problem {
+                status: Status::SignedOut,
+                message: format!("not signed in to {host}"),
+                detail: said,
+                sign_in: vec![(forge, "Sign in".to_owned())],
+                install: Vec::new(),
+            }),
+            ForgeAccess::SignedIn => {
+                let repository = forge.repository(&local.root)?;
+                Ok(Connection { forge, repository })
             }
-            ForgeAccess::SignedOut(said) => {
-                Err(Problem { status: "signed out", message: format!("Not signed in to {host}"), detail: said })
-            }
-            ForgeAccess::SignedIn => Ok(Connection { forge, repository: self.forges[forge].repository(&local.root)? }),
         }
     }
 
@@ -176,7 +211,7 @@ impl<W: Write> Issues<W> {
             Some(key) => self.keyed(key),
             None => self.choose(&host).ok().map(|chosen| chosen.forge),
         };
-        if now == self.forge {
+        if now.as_ref().map(|f| f.key()) == self.forge.as_ref().map(|f| f.key()) {
             return Ok(());
         }
         self.show(self.shown.clone())
@@ -198,20 +233,22 @@ impl<W: Write> Issues<W> {
         let label_title = label.as_deref().map(card::narrowed);
         let mut view = json!({ "state": self.filter.state.name(), "label": label, "labelTitle": label_title });
         let Some(local) = self.shown.clone() else {
-            view["status"] = "none".into();
+            view["status"] = json!(Status::NoRepository);
             view["message"] = "no repository in the Workspace has a remote on a server".into();
             return self.send_view(view);
         };
         view["repo"] = local.id().into();
         view["title"] = title(&local).into();
-        view["status"] = "loading".into();
+        view["status"] = json!(Status::Loading);
         view["message"] = format!("Asking {}…", local.host).into();
         self.send(json!({ "view": view }))?;
         view["message"] = Value::Null;
         self.listed = Vec::new();
+        let mut ready = false;
         match self.ask(&local) {
             Ok(issues) => {
-                view["status"] = "ready".into();
+                ready = true;
+                view["status"] = json!(Status::Ready);
                 view["count"] = card::count(&issues, self.filter.state).into();
                 if let Some(at) = self.at() {
                     view["issues"] = issues.iter().map(|i| card::issue(i, at)).collect();
@@ -219,16 +256,37 @@ impl<W: Write> Issues<W> {
                 self.listed = issues;
             }
             Err(problem) => {
-                view["status"] = problem.status.into();
+                view["status"] = json!(problem.status);
                 view["message"] = problem.message.into();
                 view["detail"] = problem.detail.into();
+                offer(&mut view, &problem.sign_in, &problem.install);
             }
         }
-        let ready = view["status"] == "ready";
         self.send_view(view)?;
         let Some(number) = self.pending.take_if(|_| ready) else { return Ok(()) };
         self.send(json!({ "show": number }))?;
         self.open(number)
+    }
+
+    /// The Forge keyed `key`, when the Card offers it under `offer` (`signIn` or `install`).
+    fn offered(&self, offer: &str, key: &str) -> Option<Rc<dyn Forge>> {
+        let offered = self.view[offer].as_array().is_some_and(|offers| offers.iter().any(|o| o["forge"] == key));
+        self.keyed(key).filter(|_| offered)
+    }
+
+    /// Opens a Terminal signing in to the shown host with the Forge keyed `key`, when the Card offers
+    /// that. The command line is the adapter's, never the Card's.
+    fn sign_in(&mut self, key: &str) -> std::io::Result<()> {
+        let Some((local, forge)) = self.shown.as_ref().zip(self.offered("signIn", key)) else { return Ok(()) };
+        let run = forge.sign_in(&local.host);
+        self.write("terminal", json!({ "run": run, "id": "sign in" }))
+    }
+
+    /// Opens a Terminal installing the CLI of the Forge keyed `key`, when the Card offers that.
+    fn install(&mut self, key: &str) -> std::io::Result<()> {
+        let Some(forge) = self.offered("install", key) else { return Ok(()) };
+        let Install::Run(run) = forge.install() else { return Ok(()) };
+        self.write("terminal", json!({ "run": run, "id": "install" }))
     }
 
     fn send_view(&mut self, view: Value) -> std::io::Result<()> {
@@ -241,15 +299,21 @@ impl<W: Write> Issues<W> {
             Some(connection) => connection,
             None => self.connect(local)?,
         };
-        let issues = self.forges[connection.forge].issues(&connection.repository, &self.filter);
+        let issues = connection.forge.issues(&connection.repository, &self.filter).map_err(|error| {
+            let mut problem = Problem::from(error);
+            if problem.status == Status::Missing {
+                problem.install = vec![(Rc::clone(&connection.forge), "Install".to_owned())];
+            }
+            problem
+        });
         self.connection = Some(connection);
-        Ok(issues?)
+        issues
     }
 
     /// Asks for Issue `number` of the repository shown, and sends it.
     fn open(&mut self, number: u64) -> std::io::Result<()> {
         let (Some(local), Some(connection)) = (&self.shown, &self.connection) else { return Ok(()) };
-        let forge = &self.forges[connection.forge];
+        let forge = &connection.forge;
         let at = At { forge: forge.as_ref(), repository: &connection.repository };
         let mut answer = match forge.issue(&connection.repository, number) {
             Ok((issue, discussion)) => {
@@ -266,7 +330,7 @@ impl<W: Write> Issues<W> {
     /// Where the Issues of the repository shown are, once its Forge is ready.
     fn at(&self) -> Option<At<'_>> {
         let connection = self.connection.as_ref()?;
-        Some(At { forge: self.forges[connection.forge].as_ref(), repository: &connection.repository })
+        Some(At { forge: connection.forge.as_ref(), repository: &connection.repository })
     }
 
     /// Whether you can pick an Issue: the input asks for it, and the command still waits.
@@ -299,7 +363,7 @@ impl<W: Write> Issues<W> {
     /// Opens Issue `number` of the repository shown in the browser, as its Forge's CLI does.
     fn browse(&mut self, number: u64) -> std::io::Result<()> {
         let Some(connection) = &self.connection else { return Ok(()) };
-        let forge = &self.forges[connection.forge];
+        let forge = &connection.forge;
         let why = match forge.browse(&connection.repository, number).output() {
             Ok(output) if output.status.success() => return Ok(()),
             Ok(output) => String::from_utf8_lossy(&output.stderr).trim().to_owned(),
@@ -392,6 +456,10 @@ impl<W: Write> Issues<W> {
             self.browse(number)
         } else if let Some(number) = message.get("pick").and_then(Value::as_u64) {
             self.pick(number)
+        } else if let Some(key) = message.get("signIn").and_then(Value::as_str) {
+            self.sign_in(key)
+        } else if let Some(key) = message.get("install").and_then(Value::as_str) {
+            self.install(key)
         } else if let Some(refresh) = message.get("refresh") {
             self.read_repositories(workspace)?;
             self.show(self.current(workspace))?;
@@ -403,6 +471,27 @@ impl<W: Write> Issues<W> {
             Ok(())
         }
     }
+}
+
+/// Adds to `view` what the Card offers to fix its problem with: signing in with the Forges of
+/// `sign_in`, and installing the CLIs of `install`, or where to read how when yap can't.
+fn offer(view: &mut Value, sign_in: &[Offer], install: &[Offer]) {
+    let button = |(forge, label): &Offer| json!({ "forge": forge.key(), "label": label });
+    let mut add = |key: &str, values: Vec<Value>| {
+        if !values.is_empty() {
+            view[key] = values.into();
+        }
+    };
+    add("signIn", sign_in.iter().map(button).collect());
+    let (mut buttons, mut pages) = (Vec::new(), Vec::new());
+    for offer in install {
+        match offer.0.install() {
+            Install::Run(_) => buttons.push(button(offer)),
+            Install::Page(url) => pages.push(url.into()),
+        }
+    }
+    add("install", buttons);
+    add("pages", pages);
 }
 
 /// The Card's title while it shows `local`.
@@ -422,7 +511,7 @@ pub(super) fn run(
     std::thread::spawn(move || read(input, &events));
     let mut issues = Issues {
         output,
-        forges,
+        forges: forges.into_iter().map(Rc::from).collect(),
         settings: Map::new(),
         repositories: Vec::new(),
         shown: None,
@@ -455,6 +544,9 @@ pub(super) fn run(
             Event::Waiting(waited) => issues.set_waited(waited)?,
             Event::Card(message) if started => issues.hear(&message, &workspace)?,
             Event::Card(_) => {}
+            // It may have failed: the Forge's status says what came of it.
+            Event::Ended if started => issues.show(issues.shown.clone())?,
+            Event::Ended => {}
         }
         // The input is read against the first Workspace, once the settings say which Forge is which.
         if !started && set && !workspace.is_null() {
@@ -476,6 +568,7 @@ fn read(input: impl BufRead, events: &Sender<Event>) {
             Some("settings") => Event::Settings(message),
             Some("waiting") => Event::Waiting(message == true),
             Some("card") => Event::Card(message),
+            Some("terminal") if message["ended"] == true => Event::Ended,
             Some("closed") => break,
             _ => continue,
         };

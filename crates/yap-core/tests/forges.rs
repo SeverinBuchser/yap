@@ -2,50 +2,12 @@
 //! the fake CLIs in `tests/fixtures/issues`, which are all they find their CLIs in: what each claims,
 //! the command lines it builds, and what it reads of their JSON.
 
-use std::path::PathBuf;
-
-use yap_core::{Forge, ForgeAccess, ForgeError, ForgeStatus, Issue, IssueFilter, IssueState, Repository, cli_forges};
+use yap_core::{ForgeAccess, ForgeError, Install, Issue, IssueFilter, IssueState, Repository};
 
 mod common;
 
 use common::Folder;
-
-/// The fake CLIs, or one of them, in a folder of their own with what they answer.
-struct Clis(Folder);
-
-impl Clis {
-    fn with(names: &[&str]) -> Self {
-        let folder = Folder::new();
-        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/issues");
-        for name in names {
-            std::fs::copy(fixtures.join(name), folder.path().join(name)).unwrap();
-        }
-        Self(folder)
-    }
-
-    fn both() -> Self {
-        Self::with(&["gh", "glab"])
-    }
-
-    fn answer(&self, file: &str, content: &str) {
-        self.0.write(file, content);
-    }
-
-    /// The adapter known by `key`.
-    fn forge(&self, key: &str) -> Box<dyn Forge> {
-        cli_forges(Some(self.0.path().as_os_str())).into_iter().find(|f| f.key() == key).unwrap()
-    }
-
-    fn status(&self, key: &str, host: &str) -> ForgeStatus {
-        self.forge(key).status(host).unwrap()
-    }
-
-    /// The calls the CLIs had, one line each.
-    fn calls(&self) -> Vec<String> {
-        let calls = std::fs::read_to_string(self.0.path().join("calls")).unwrap_or_default();
-        calls.lines().map(str::to_owned).collect()
-    }
-}
+use common::clis::Clis;
 
 fn repository(host: &str, slug: &str) -> Repository {
     Repository { host: host.to_owned(), slug: slug.to_owned() }
@@ -257,4 +219,59 @@ fn open_in_browser_is_each_clis_own_command() {
         clis.calls(),
         ["gh issue view 7 --web --repo one.dev/octo/app", "glab issue view 7 --web --repo https://one.dev/octo/app"]
     );
+}
+
+#[test]
+fn signing_in_is_each_clis_own_command_for_the_host() {
+    let clis = Clis::both();
+
+    let lines = ["github", "gitlab"].map(|key| clis.forge(key).sign_in("git.acme.dev"));
+
+    assert_eq!(lines, ["gh auth login --hostname git.acme.dev", "glab auth login --hostname git.acme.dev"]);
+}
+
+#[test]
+fn a_host_the_shell_would_read_as_more_than_a_word_is_quoted() {
+    let line = Clis::both().forge("github").sign_in("a b;c'd");
+
+    assert_eq!(line, r"gh auth login --hostname 'a b;c'\''d'");
+}
+
+#[test]
+fn each_package_manager_installs_the_clis_by_the_names_it_packages_them_under() {
+    let cases = [
+        ("brew", "brew install gh", "brew install glab"),
+        ("apt", "sudo apt install gh", "sudo apt install glab"),
+        ("dnf", "sudo dnf install gh", "sudo dnf install glab"),
+        ("pacman", "sudo pacman -S github-cli", "sudo pacman -S glab"),
+    ];
+    for (manager, gh, glab) in cases {
+        let clis = Clis::managers(&[manager]);
+
+        let installs = ["github", "gitlab"].map(|key| clis.forge(key).install());
+
+        assert_eq!(installs, [Install::Run(gh.to_owned()), Install::Run(glab.to_owned())], "{manager}");
+    }
+}
+
+#[test]
+fn homebrew_comes_first_then_apt_dnf_and_pacman() {
+    let order = ["brew", "apt", "dnf", "pacman"];
+    let expected = ["brew install gh", "sudo apt install gh", "sudo dnf install gh", "sudo pacman -S github-cli"];
+
+    for (first, line) in expected.iter().enumerate() {
+        let install = Clis::managers(&order[first..]).forge("github").install();
+
+        assert_eq!(install, Install::Run((*line).to_owned()));
+    }
+}
+
+#[test]
+fn without_a_package_manager_each_cli_has_its_install_page() {
+    let clis = Clis::managers(&[]);
+
+    let installs = ["github", "gitlab"].map(|key| clis.forge(key).install());
+
+    let page = |url: &str| Install::Page(url.to_owned());
+    assert_eq!(installs, [page("https://cli.github.com"), page("https://gitlab.com/gitlab-org/cli#installation")]);
 }

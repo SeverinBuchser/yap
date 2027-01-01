@@ -5,15 +5,41 @@
 //!   no longer does.
 //! - `{"view": {repo, state, label, status, …}}`, what's shown, whole each time. `status` is
 //!   `loading`, `ready` (with `issues`, `count` and `title`), `missing`, `signed out`, `unknown
-//!   host`, `failed` or `none` (with a `message`, and `detail` where there's more to say).
+//!   host`, `failed` or `none` (with a `message`, and `detail` where there's more to say). Where it
+//!   can be fixed, also `signIn` and `install`, each the buttons as `[{forge, label}]`, and `pages`,
+//!   the install pages of the missing CLIs yap can't install.
 //! - `{"issue": {repo, number, …, openedBy, body, thread}}`, or with an `error`.
 //! - `{"show": number}`, to open an Issue the input named.
 //! - `{"error": …}`, for what else went wrong.
 
 use chrono::{DateTime, Local};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::forge::{Discussion, Forge, Issue, IssueState, LIMIT, Repository};
+
+/// The `status` of a view: whether its Issues are listed, and if not, why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Status {
+    /// The Forge is being asked.
+    Loading,
+    /// The Issues are listed.
+    Ready,
+    /// The Forge's CLI isn't installed.
+    Missing,
+    /// The CLI has no account it can use for the host.
+    #[serde(rename = "signed out")]
+    SignedOut,
+    /// No Forge's CLI knows the host.
+    #[serde(rename = "unknown host")]
+    UnknownHost,
+    /// The CLI ran and failed.
+    Failed,
+    /// The Workspace has no repository on a server.
+    #[serde(rename = "none")]
+    NoRepository,
+}
 
 /// What the button and the filter of `label` say they narrow the list to.
 pub(super) fn narrowed(label: &str) -> String {

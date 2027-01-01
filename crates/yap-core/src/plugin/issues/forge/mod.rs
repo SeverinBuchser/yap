@@ -64,6 +64,15 @@ pub enum ForgeAccess {
     SignedIn,
 }
 
+/// How a Forge's CLI can be installed on this machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Install {
+    /// This command line installs it, with the machine's package manager.
+    Run(String),
+    /// There's no package manager yap knows: its install page says how.
+    Page(String),
+}
+
 /// A repository on a Forge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repository {
@@ -164,6 +173,12 @@ pub trait Forge {
         let (host, slug) = remote(place).ok_or_else(|| ForgeError::NoRemote(place.to_path_buf()))?;
         Ok(Repository { host, slug })
     }
+
+    /// The command line that signs its CLI in to `host`, asking as it goes: one for a Terminal.
+    fn sign_in(&self, host: &str) -> String;
+
+    /// How to install its CLI.
+    fn install(&self) -> Install;
 
     /// The Issues of `repository` that `filter` asks for, the first 100, newest first.
     fn issues(&self, repository: &Repository, filter: &IssueFilter) -> Result<Vec<Issue>, ForgeError>;

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+pub(crate) mod clis;
 pub(crate) mod releases;
 pub(crate) mod session;
 

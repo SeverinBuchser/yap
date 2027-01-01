@@ -9,13 +9,14 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use yap_core::{
-    Discussion, Ending, Forge, ForgeAccess, ForgeError, ForgeStatus, Issue, IssueComment, IssueFilter, IssueState,
-    Reference, Reply, Repository, run_issues_backend,
+    Discussion, Ending, Forge, ForgeAccess, ForgeError, ForgeStatus, Install, Issue, IssueComment, IssueFilter,
+    IssueState, Reference, Reply, Repository, cli_forges, run_issues_backend,
 };
 
 mod common;
 
 use common::Folder;
+use common::clis::Clis;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -53,6 +54,8 @@ struct Script {
     issues: Vec<Issue>,
     /// What `issues` fails with, if it does.
     failure: Option<&'static str>,
+    /// What `install` answers.
+    install: Install,
     calls: Vec<String>,
 }
 
@@ -70,6 +73,7 @@ impl Fake {
             access: ForgeAccess::SignedIn,
             issues: Vec::new(),
             failure: None,
+            install: Install::Run(format!("get {key}")),
             calls: Vec::new(),
         };
         Self { key, script: Arc::new(Mutex::new(script)) }
@@ -106,6 +110,14 @@ impl Forge for Fake {
         let script = self.script.lock().unwrap();
         let claims = script.claims.contains(&host);
         Ok(ForgeStatus { claims, access: script.access.clone(), cli: format!("{}-cli", self.key) })
+    }
+
+    fn sign_in(&self, host: &str) -> String {
+        format!("{} login {host}", self.key)
+    }
+
+    fn install(&self) -> Install {
+        self.script.lock().unwrap().install.clone()
     }
 
     fn issues(&self, repository: &Repository, filter: &IssueFilter) -> Result<Vec<Issue>, ForgeError> {
@@ -264,6 +276,16 @@ impl Backend {
         }
     }
 
+    /// The next Terminal it asks yap for, skipping what the Card hears.
+    fn terminal(&self) -> Value {
+        loop {
+            let mut line = self.lines.recv_timeout(TIMEOUT).expect("the Backend asked for no Terminal");
+            if line["to"] == "terminal" {
+                return line["message"].take();
+            }
+        }
+    }
+
     /// Waits until it has read everything written before: it answers in order, and this asks for
     /// something it answers without a Forge's Issues.
     fn settle(&mut self) {
@@ -372,7 +394,7 @@ fn a_host_the_cli_has_no_account_for_is_signed_out() {
 
     assert_eq!(
         (&view["status"], &view["message"], &view["detail"]),
-        (&json!("signed out"), &json!("Not signed in to one.test"), &json!("not logged in"))
+        (&json!("signed out"), &json!("not signed in to one.test"), &json!("not logged in"))
     );
 }
 
@@ -752,6 +774,151 @@ fn without_pick_nothing_answers_the_command() {
     backend.view();
 
     backend.ask(json!({ "pick": 12 }));
+    backend.ask(json!({ "open": 1 }));
+
+    // `next` fails on a line that isn't for the Card.
+    backend.next("issue");
+}
+
+/// A Backend showing `ONE`'s repository while its CLI's access is `access`, and its view.
+fn with_access(forges: &(Fake, Fake), access: ForgeAccess) -> (Backend, Value, Folder) {
+    forges.0.set(|s| s.access = access);
+    let app = repo(ONE);
+    let backend = Backend::open(forges, &[place(&app, "app", false)]);
+    let view = backend.view();
+    (backend, view, app)
+}
+
+#[test]
+fn a_missing_cli_is_installed_in_a_terminal_it_hears_of() {
+    let forges = fakes();
+    let (mut backend, view, _app) = with_access(&forges, ForgeAccess::Missing(String::new()));
+
+    backend.ask(json!({ "install": "github" }));
+
+    assert_eq!(view["install"], json!([{ "forge": "github", "label": "Install" }]), "{view}");
+    assert_eq!(backend.terminal(), json!({ "run": "get github", "id": "install" }));
+}
+
+#[test]
+fn without_a_package_manager_a_missing_cli_comes_with_its_install_page() {
+    let forges = fakes();
+    forges.0.set(|s| s.install = Install::Page("https://cli.test".to_owned()));
+
+    let (_backend, view, _app) = with_access(&forges, ForgeAccess::Missing(String::new()));
+
+    assert_eq!((&view["pages"], &view["install"]), (&json!(["https://cli.test"]), &Value::Null), "{view}");
+}
+
+#[test]
+fn signed_out_signs_in_to_the_host_in_a_terminal_it_hears_of() {
+    let forges = fakes();
+    let (mut backend, view, _app) = with_access(&forges, ForgeAccess::SignedOut(String::new()));
+
+    backend.ask(json!({ "signIn": "github" }));
+
+    assert_eq!(view["signIn"], json!([{ "forge": "github", "label": "Sign in" }]));
+    assert_eq!(backend.terminal(), json!({ "run": "github login one.test", "id": "sign in" }));
+}
+
+#[test]
+fn an_unknown_host_offers_to_sign_in_with_either_cli() {
+    let forges = fakes();
+    let app = repo("git@git.acme.test:tools/shop.git");
+    let mut backend = Backend::open(&forges, &[place(&app, "app", false)]);
+    let view = backend.view();
+
+    backend.ask(json!({ "signIn": "gitlab" }));
+
+    assert_eq!(
+        view["signIn"],
+        json!([
+            { "forge": "github", "label": "Sign in with github-cli" },
+            { "forge": "gitlab", "label": "Sign in with gitlab-cli" }
+        ])
+    );
+    assert_eq!(backend.terminal()["run"], "gitlab login git.acme.test");
+}
+
+/// A Backend on a host neither CLI knows, with the real adapters on the fake CLIs in `clis`, and its
+/// view. The CLIs and the repository last as long as what's returned.
+fn on_an_unknown_host(clis: Clis) -> (Backend, Value, (Clis, Folder)) {
+    let app = repo("git@git.acme.test:tools/shop.git");
+    let shown = workspace(&[place(&app, "app", false)]);
+    let path = clis.path().as_os_str().to_owned();
+    let backend = Backend::run(move || cli_forges(Some(&path)), Value::Null, shown, json!({}));
+    let view = backend.view();
+    (backend, view, (clis, app))
+}
+
+#[test]
+fn an_unknown_host_offers_to_sign_in_with_the_installed_cli_and_to_install_the_other() {
+    let clis = Clis::with(&["gh"]);
+    clis.program("brew");
+
+    let (mut backend, view, _kept) = on_an_unknown_host(clis);
+    backend.ask(json!({ "install": "gitlab" }));
+
+    assert_eq!(view["status"], "unknown host", "{view}");
+    assert_eq!(view["signIn"], json!([{ "forge": "github", "label": "Sign in with gh" }]));
+    assert_eq!(view["install"], json!([{ "forge": "gitlab", "label": "Install glab" }]));
+    assert_eq!(backend.terminal(), json!({ "run": "brew install glab", "id": "install" }));
+}
+
+#[test]
+fn an_unknown_host_offers_to_install_both_clis_when_neither_is() {
+    let clis = Clis::managers(&["brew"]);
+
+    let (_backend, view, _kept) = on_an_unknown_host(clis);
+
+    assert_eq!(view["signIn"], Value::Null, "{view}");
+    assert_eq!(
+        view["install"],
+        json!([{ "forge": "github", "label": "Install gh" }, { "forge": "gitlab", "label": "Install glab" }])
+    );
+}
+
+#[test]
+fn an_unknown_host_comes_with_the_install_page_of_a_missing_cli_without_a_package_manager() {
+    let (_backend, view, _kept) = on_an_unknown_host(Clis::with(&["gh"]));
+
+    assert_eq!(view["pages"], json!(["https://gitlab.com/gitlab-org/cli#installation"]), "{view}");
+    assert_eq!(view["install"], Value::Null, "{view}");
+}
+
+#[test]
+fn a_terminal_that_ends_asks_the_forges_status_again() {
+    let forges = fakes();
+    let (mut backend, _, _app) = with_access(&forges, ForgeAccess::SignedOut(String::new()));
+    forges.0.set(|s| s.access = ForgeAccess::SignedIn);
+
+    backend.write("terminal", json!({ "id": "sign in", "ended": true }));
+
+    assert_eq!(backend.view()["status"], "ready");
+    assert_eq!(forges.0.calls(), ["status one.test", "status one.test", "issues one.test/octo/app open -"]);
+}
+
+#[test]
+fn a_terminal_closed_before_its_command_ended_asks_nothing() {
+    let forges = fakes();
+    let (mut backend, _, _app) = with_access(&forges, ForgeAccess::SignedOut(String::new()));
+
+    backend.write("terminal", json!({ "id": "sign in", "closed": true }));
+    backend.ask(json!({ "refresh": {} }));
+    backend.view();
+
+    assert_eq!(forges.0.calls(), ["status one.test", "status one.test"]);
+}
+
+#[test]
+fn nothing_is_installed_or_signed_in_to_when_the_card_doesnt_offer_it() {
+    let forges = fakes();
+    let app = repo(ONE);
+    let mut backend = Backend::open(&forges, &[place(&app, "app", false)]);
+    backend.view();
+
+    backend.ask(json!({ "install": "github" }));
+    backend.ask(json!({ "signIn": "github" }));
     backend.ask(json!({ "open": 1 }));
 
     // `next` fails on a line that isn't for the Card.

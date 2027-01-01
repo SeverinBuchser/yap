@@ -5,8 +5,8 @@ use std::process::Command;
 use serde::Deserialize;
 
 use super::{
-    Cli, Discussion, Forge, ForgeError, ForgeStatus, Issue, IssueComment, IssueFilter, IssueState, LIMIT, Repository,
-    account, label_option,
+    Cli, Discussion, Forge, ForgeError, ForgeStatus, Install, Issue, IssueComment, IssueFilter, IssueState, LIMIT,
+    Repository, account, label_option,
 };
 
 /// The `glab` adapter.
@@ -83,6 +83,14 @@ impl Forge for Glab {
     fn status(&self, host: &str) -> Result<ForgeStatus, ForgeError> {
         // Without `--all`, glab reports only on the host of the folder it runs in.
         self.0.status(host, "gitlab.com", &["auth", "status", "--all"], self.name())
+    }
+
+    fn sign_in(&self, host: &str) -> String {
+        self.0.sign_in(host)
+    }
+
+    fn install(&self) -> Install {
+        self.0.install(|_| "glab", "https://gitlab.com/gitlab-org/cli#installation")
     }
 
     fn issues(&self, repository: &Repository, filter: &IssueFilter) -> Result<Vec<Issue>, ForgeError> {

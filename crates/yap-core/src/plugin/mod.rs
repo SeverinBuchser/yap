@@ -11,6 +11,7 @@ mod cards;
 mod docker;
 mod history;
 mod issues;
+mod package_manager;
 mod page;
 mod setting;
 mod store;
@@ -19,8 +20,8 @@ pub use action::{Action, On as ActionOn, When as ActionWhen};
 pub use builtin::Builtins;
 pub use cards::PluginEvent;
 pub use issues::{
-    Discussion, Forge, ForgeAccess, ForgeError, ForgeStatus, Issue, IssueComment, IssueFilter, IssueState, Repository,
-    cli_forges,
+    Discussion, Forge, ForgeAccess, ForgeError, ForgeStatus, Install, Issue, IssueComment, IssueFilter, IssueState,
+    Repository, cli_forges,
 };
 pub use page::Plugin;
 pub use setting::{PluginSetting, PluginSettings, SettingType, why_settings_ignored};

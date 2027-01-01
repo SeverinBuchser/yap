@@ -92,7 +92,8 @@ impl Shell {
         script
     }
 
-    fn quote(self, word: &str) -> String {
+    /// `word` as this shell reads it as one word, left bare when it needs no quotes.
+    pub(crate) fn quote(self, word: &str) -> String {
         let plain = |c: char| c.is_ascii_alphanumeric() || "-_./=:@%+,".contains(c);
         if !word.is_empty() && word.chars().all(plain) {
             return word.to_owned();

@@ -5,9 +5,10 @@ use std::process::Command;
 use serde::Deserialize;
 
 use super::{
-    Cli, Discussion, Forge, ForgeError, ForgeStatus, Issue, IssueComment, IssueFilter, IssueState, LIMIT, Repository,
-    account, label_option,
+    Cli, Discussion, Forge, ForgeError, ForgeStatus, Install, Issue, IssueComment, IssueFilter, IssueState, LIMIT,
+    Repository, account, label_option,
 };
+use crate::plugin::package_manager::PackageManager;
 
 /// The fields of an Issue in a list, as `--json` names them.
 const LISTED: &str = "number,title,state,labels,assignees,comments,url";
@@ -85,6 +86,15 @@ impl Forge for Gh {
 
     fn status(&self, host: &str) -> Result<ForgeStatus, ForgeError> {
         self.0.status(host, "github.com", &["auth", "status"], self.name())
+    }
+
+    fn sign_in(&self, host: &str) -> String {
+        self.0.sign_in(host)
+    }
+
+    fn install(&self) -> Install {
+        let package = |manager| if manager == PackageManager::Pacman { "github-cli" } else { "gh" };
+        self.0.install(package, "https://cli.github.com")
     }
 
     fn issues(&self, repository: &Repository, filter: &IssueFilter) -> Result<Vec<Issue>, ForgeError> {
