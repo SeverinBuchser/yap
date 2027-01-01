@@ -3,8 +3,9 @@
 // yap may call, and `yap.setTitle(text)`, `yap.setHead(items)`, `yap.send(message)`,
 // `yap.respond(response)`, `yap.close()`, `yap.openFile(file)` and `yap.reference(reference)` to
 // reach yap (ADR 0016). Everything goes to
-// yap's page as a message, which yap's page checks. `yap.highlight(text, path)` stays here: it's
-// yap's own highlighter, which the core puts before this script as `yapHighlight`. It also takes away WebRTC,
+// yap's page as a message, which yap's page checks. `yap.highlight(text, path)` and
+// `yap.markdown(text)` stay here: they're yap's own highlighter and Markdown renderer, which the core
+// puts before this script as `yapHighlight` and `yapMarkdown`. It also takes away WebRTC,
 // which the page's policy can't stop, and the frames that would bring it back, hands yap's ⌘
 // shortcuts on, and tells yap when the Plugin's Card is used.
 (() => {
@@ -63,6 +64,13 @@
     }
   };
 
+  /** An image in Markdown: the page can't load it (ADR 0009), so it's a placeholder naming it, by its
+   *  alt text or else its file name. Both come escaped. */
+  const image = (alt, src) => {
+    const file = src.startsWith("data:") ? "" : src.split(/[?#]/)[0].split("/").filter(Boolean).pop();
+    return `<span class="md-image">Image: ${alt || file || "unnamed"}</span>`;
+  };
+
   const api = {
     /** Says what yap may call: `open(input)`, `receive(message)` and, optionally, `find()` and
      *  `head(id, value)`, when you use an item of the Card's top bar. */
@@ -89,6 +97,9 @@
     /** `text` as HTML, its tokens wrapped in `<span class="t-…">` for the language `path`'s
      *  extension names, in the Theme's colours; escaped text for a language yap doesn't know. */
     highlight: (text, path) => yapHighlight.highlight(String(text), yapHighlight.kindOf(String(path ?? ""))),
+    /** `text`, Markdown, as HTML as a Viewer renders it: safe as `innerHTML`, its images placeholders
+     *  and its links without an `href`. */
+    markdown: (text) => yapMarkdown(String(text), null, image),
   };
   Object.defineProperty(window, "yap", { value: Object.freeze(api), configurable: false, writable: false });
 

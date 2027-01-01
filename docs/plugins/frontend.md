@@ -4,7 +4,7 @@ A Plugin's Frontend is made of `index.html` and `plugin.js`. yap builds a web pa
 
 - [The page](#the-page)
 - [`yap.register`](#yapregisterhandlers): what yap calls
-- [Calls](#calls): `setTitle`, `setHead`, `send`, `respond`, `close`, `openFile`, `reference`, `highlight`
+- [Calls](#calls): `setTitle`, `setHead`, `send`, `respond`, `close`, `openFile`, `reference`, `highlight`, `markdown`
 - [The top bar](#the-top-bar)
 - [References](#references)
 - [Colours](#colours)
@@ -59,7 +59,7 @@ Called when you use an item of the Card's top bar that has an `id`. `value` is t
 
 ## Calls
 
-Every call but `highlight` returns nothing and doesn't wait. Everything yap receives is checked, and a value that isn't what yap expects is dropped, cut or ignored.
+Every call but `highlight` and `markdown` returns nothing and doesn't wait. Everything yap receives is checked, and a value that isn't what yap expects is dropped, cut or ignored.
 
 Inputs, messages and responses are JSON. yap sends what you pass through `JSON.parse(JSON.stringify(value))`, so `undefined` becomes `null`, a `Date` a string, and functions disappear.
 
@@ -99,11 +99,27 @@ Adds a Reference to the prompt bar's next Prompt or Reply. It works only in a Ca
 
 ### `yap.highlight(text, path) → string`
 
-The one call that returns something: `text` as HTML, coloured as yap's Viewers colour it. It picks the language from `path`'s extension (`.rs`, `.js`, `.json`, `.md`, …), and wraps each token in `<span class="t-…">`, which yap's styles colour with the Theme's `syntax` colours. For a language yap doesn't know, it returns the text escaped. Set the result as `innerHTML`:
+Returns `text` as HTML, coloured as yap's Viewers colour it. It picks the language from `path`'s extension (`.rs`, `.js`, `.json`, `.md`, …), and wraps each token in `<span class="t-…">`, which yap's styles colour with the Theme's `syntax` colours. For a language yap doesn't know, it returns the text escaped. Set the result as `innerHTML`:
 
 ```js
 pre.innerHTML = yap.highlight(source, "src/main.rs");
 ```
+
+### `yap.markdown(text) → string`
+
+`text`, which is Markdown, as HTML, rendered as a Viewer's rendered mode renders a Markdown file: headings, lists and task lists, tables, fenced code, quotes, rules, links, images, bold, italics and strikethrough. Set the result as `innerHTML`:
+
+```js
+body.innerHTML = yap.markdown("## Steps\n\n- Open the app\n\n![the error](shot.png)");
+```
+
+It's safe to set: everything in `text` is escaped, so HTML in it shows as text, and the result holds no script, handler or style of its own. What differs from a Viewer:
+
+- **Code blocks** are coloured as `yap.highlight` colours them, for the language after the fence.
+- **Images** can't be loaded, so each is `<span class="md-image">Image: …</span>`, naming its alt text, or else its file.
+- **Links** are `<a data-href="…" title="…">`, with no `href`, so they go nowhere. Style them as you like.
+
+yap adds no other styles: style the elements as your Card needs.
 
 ## The top bar
 

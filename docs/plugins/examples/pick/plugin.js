@@ -2,7 +2,12 @@
 //
 //   yap plugin open pick --wait --input '{"question":"Which database?","options":["Postgres","SQLite"]}'
 //
-// prints {"picked":"SQLite","why":"…"} once you choose. Its top bar holds a switch between the
+// prints {"picked":"SQLite","why":"…"} once you choose. A `detail` under the question is Markdown,
+// drawn with `yap.markdown`, such as
+//
+//   "## Needs\n\n- [SQL](https://sqlite.org)\n\n```sh\nbrew install sqlite\n```\n\n![Schema](schema.png)"
+//
+// Its top bar holds a switch between the
 // answers' order as given and sorted, and a Skip button that closes the Card without an answer, so
 // the command prints `Closed: …`. ⌘F focuses the answers. A message `{"filter":"post"}` (from
 // `--messages`, or `yap plugin send pick '{"filter":"post"}'`) shows only the answers containing it.
@@ -37,10 +42,10 @@ function draw() {
 }
 
 yap.register({
-  /** The input the command gave: `{ question, detail?, options: [string] }`, or null from the Search. */
+  /** The input the command gave: `{ question, detail?: Markdown, options: [string] }`, or null from the Search. */
   open(input) {
     byId("question").textContent = input?.question ?? "Nothing to pick";
-    byId("detail").textContent = input?.detail ?? (input ? "" : "Open me with yap plugin open pick --input …");
+    byId("detail").innerHTML = yap.markdown(input ? (input.detail ?? "") : "Open me with `yap plugin open pick --input …`");
     options = (input?.options ?? []).map(String);
     yap.setTitle(input?.question ? `Pick: ${input.question}` : "pick");
     draw();

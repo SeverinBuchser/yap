@@ -1,6 +1,7 @@
 // Syntax highlighting: one combined regex per language, each group a class (`t-k`, `t-s`, …). It is
 // shared: yap's page imports it, and the core puts it into every Plugin's page, behind
-// `yap.highlight` (ADR 0016). So it stands alone: no imports, no DOM, nothing but strings, and every
+// `yap.highlight` (ADR 0016). The Markdown renderer
+// (`markdown.js`) follows it there. So it stands alone: no imports, no DOM, nothing but strings, and every
 // `export` starts a line, which the core takes away.
 
 export const KIND_BY_EXTENSION = {
@@ -16,7 +17,8 @@ export const extension = (path) => (path.includes(".") ? path.split(".").pop().t
 /** What kind of file `path` is, from its extension: "text" when yap has nothing special for it. */
 export const kindOf = (path) => KIND_BY_EXTENSION[extension(path)] || "text";
 
-const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+/** `s` safe to put in HTML, attribute values included. */
+export const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 const STRING = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/;
 const RULES = {

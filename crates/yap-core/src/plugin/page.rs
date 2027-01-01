@@ -15,6 +15,9 @@ const BRIDGE: &str = include_str!("bridge.js");
 /// yap's syntax highlighter, which yap's own page uses too: `yap.highlight` (ADR 0016).
 const HIGHLIGHT: &str = include_str!("../../../../ui/js/highlight.js");
 
+/// yap's Markdown renderer, which a Viewer uses too: `yap.markdown` (ADR 0022).
+const MARKDOWN: &str = include_str!("../../../../ui/js/markdown.js");
+
 /// The colours of what `yap.highlight` marks, as a Viewer shows them, from the Theme's `syntax`
 /// colours that every Plugin's page gets as CSS variables.
 const HIGHLIGHT_STYLE: &str = ".t-k{color:var(--yap-syntax-keyword)}.t-s{color:var(--yap-syntax-string)}\
@@ -22,14 +25,23 @@ const HIGHLIGHT_STYLE: &str = ".t-k{color:var(--yap-syntax-keyword)}.t-s{color:v
 .t-t{color:var(--yap-syntax-type)}.t-a{color:var(--yap-syntax-attribute)}\
 .t-h{color:var(--yap-syntax-heading);font-weight:bold}.t-p{color:var(--yap-syntax-meta)}";
 
-/// yap's script in every Plugin's page: the highlighter, in a scope of its own, then the bridge,
-/// which hands it to the Plugin as `yap.highlight`. It's the first script, so it also takes away
-/// what a policy can't stop.
+/// yap's script in every Plugin's page: the highlighter and the Markdown renderer, each in a scope of
+/// its own, then the bridge, which hands them to the Plugin as `yap.highlight` and `yap.markdown`.
+/// It's the first script, so it also takes away what a policy can't stop.
 static SCRIPT: LazyLock<String> = LazyLock::new(|| {
-    // The highlighter is a module for yap's page; here it's a plain script, so its `export`s go.
-    let highlighter = HIGHLIGHT.replace("\nexport ", "\n");
-    format!("{{\nconst yapHighlight = (() => {{\n{highlighter}\nreturn {{ highlight, kindOf }};\n}})();\n{BRIDGE}}}\n")
+    let (highlighter, renderer) = (plain(HIGHLIGHT), plain(MARKDOWN));
+    format!(
+        "{{\nconst yapHighlight = (() => {{\n{highlighter}\nreturn {{ highlight, kindOf, escapeHtml, KIND_BY_EXTENSION }};\n}})();\n\
+         const yapMarkdown = (({{ highlight, escapeHtml, KIND_BY_EXTENSION }}) => {{\n{renderer}\nreturn markdown;\n}})(yapHighlight);\n\
+         {BRIDGE}}}\n"
+    )
 });
+
+/// `module`, a module of yap's page, as part of a plain script: without its `import`s and `export`s.
+fn plain(module: &str) -> String {
+    let lines = module.lines().filter(|line| !line.starts_with("import "));
+    lines.map(|line| line.strip_prefix("export ").unwrap_or(line)).collect::<Vec<_>>().join("\n")
+}
 
 /// A Plugin: its Frontend, and its Backend if it has one (ADR 0013).
 #[derive(Debug, Clone, PartialEq, Eq)]

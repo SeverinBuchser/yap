@@ -5,7 +5,10 @@
 <style>
   body { margin: 0; padding: 14px; font: 13px system-ui; color: var(--yap-text); background: var(--yap-background); }
   h2 { margin: 0 0 4px; font-size: 14px; }
-  p { margin: 0 0 12px; color: var(--yap-text-muted); }
+  #detail { margin: 0 0 12px; color: var(--yap-text-muted); }
+  #detail a { color: var(--yap-info); text-decoration: underline; }
+  #detail pre { padding: 8px 10px; overflow: auto; border: 1px solid var(--yap-border); border-radius: 6px; }
+  #detail .md-image { font-style: italic; }
   ul { list-style: none; margin: 0; padding: 0; }
   li button {
     display: block; width: 100%; margin: 0 0 6px; padding: 8px 10px; text-align: left;
@@ -19,7 +22,7 @@
 </head>
 <body>
 <h2 id="question">Waiting for a question…</h2>
-<p id="detail"></p>
+<div id="detail"></div>
 <ul id="options"></ul>
 <textarea id="why" placeholder="Why? (optional)"></textarea>
 </body>

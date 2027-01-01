@@ -2,8 +2,9 @@
 // Nothing here runs content from a file: Markdown is escaped, SVG and images go through <img>, and
 // HTML through an iframe that may not run scripts.
 
-import { h, esc, dir } from "./dom.js";
-import { KIND_BY_EXTENSION, extension, kindOf, highlight } from "./highlight.js";
+import { h, dir } from "./dom.js";
+import { extension, kindOf, highlight } from "./highlight.js";
+import { markdown } from "./markdown.js";
 
 const IMAGE_TYPE = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", ico: "image/x-icon", svg: "image/svg+xml" };
 const ICON = { md: "📝", svg: "🖼", image: "🖼", html: "🌐", json: "{}", rust: "🦀", toml: "⚙", js: "📜", py: "🐍", sh: "$", css: "🎨", yaml: "⚙" };
@@ -31,73 +32,6 @@ export function defaultMode(file) {
   const keys = modesFor(file).map(([k]) => k);
   if (keys.includes("visual")) return "visual";
   return keys.includes("diff") ? "diff" : keys[0];
-}
-
-// ---------- Markdown: enough for docs (headings, lists, tables, fences, quotes, links, images) ----------
-function inline(s) {
-  return s.split(/(`[^`]+`)/).map((part) => {
-    if (/^`[^`]+`$/.test(part)) return `<code>${esc(part.slice(1, -1))}</code>`;
-    // `esc` has already turned quotes into entities, so link targets can't leave their attribute.
-    return esc(part)
-      .replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^)]*&quot;)?\)/g, '<img alt="$1" data-src="$2">')
-      .replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;[^)]*&quot;)?\)/g, '<a data-href="$2" title="$2">$1</a>')
-      .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a data-href="$2" title="$2">$2</a>')
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/(^|[^\w*])\*([^*\n]+)\*/g, "$1<em>$2</em>")
-      .replace(/(^|\W)_([^_\n]+)_(?=\W|$)/g, "$1<em>$2</em>")
-      .replace(/~~([^~]+)~~/g, "<del>$1</del>");
-  }).join("");
-}
-
-/** `src` (Markdown) as HTML. Lines in `changed` (1-based) get `class="chg"` on their block. */
-export function markdown(src, changed = null) {
-  const lines = src.split("\n");
-  const out = [];
-  let i = 0;
-  const mark = (from, to) => (changed && [...Array(to - from).keys()].some((k) => changed.has(from + k + 1)) ? ' class="chg"' : "");
-  const isBlock = (l) => /^(#{1,6} |```|>|\s*([-*+]|\d+\.) |\||---\s*$)/.test(l);
-  while (i < lines.length) {
-    const l = lines[i], start = i;
-    if (!l.trim()) { i++; continue; }
-    if (l.startsWith("```")) {
-      const lang = l.slice(3).trim(), body = [];
-      for (i++; i < lines.length && !lines[i].startsWith("```"); i++) body.push(lines[i]);
-      i++;
-      out.push(`<pre${mark(start, i)}><code>${highlight(body.join("\n"), KIND_BY_EXTENSION[lang] || lang)}</code></pre>`);
-      continue;
-    }
-    let m;
-    if ((m = l.match(/^(#{1,6}) (.*)/))) { i++; out.push(`<h${m[1].length}${mark(start, i)}>${inline(m[2])}</h${m[1].length}>`); continue; }
-    if (/^(?:---|\*\*\*|___)\s*$/.test(l)) { i++; out.push("<hr>"); continue; }
-    if (l.startsWith("|") && /^\|?[\s:|-]+$/.test(lines[i + 1] || "")) {
-      const cells = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => inline(c.trim()));
-      const head = cells(l), rows = [];
-      for (i += 2; i < lines.length && lines[i].startsWith("|"); i++) rows.push(cells(lines[i]));
-      out.push(`<table${mark(start, i)}><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</table>`);
-      continue;
-    }
-    if (l.startsWith(">")) {
-      const body = [];
-      for (; i < lines.length && lines[i].startsWith(">"); i++) body.push(lines[i].replace(/^> ?/, ""));
-      out.push(`<blockquote${mark(start, i)}>${markdown(body.join("\n"))}</blockquote>`);
-      continue;
-    }
-    if ((m = l.match(/^\s*([-*+]|\d+\.) /))) {
-      const ordered = /\d/.test(m[1]), items = [];
-      for (; i < lines.length && (/^\s*([-*+]|\d+\.) /.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && items.length)); i++) {
-        if (/^\s*([-*+]|\d+\.) /.test(lines[i])) items.push(lines[i].replace(/^\s*([-*+]|\d+\.) /, ""));
-        else items[items.length - 1] += " " + lines[i].trim();
-      }
-      const tag = ordered ? "ol" : "ul";
-      out.push(`<${tag}${mark(start, i)}>${items.map((it) => `<li>${inline(it.replace(/^\[([ xX])\] /, (_, x) => (x === " " ? "☐ " : "☑ ")))}</li>`).join("")}</${tag}>`);
-      continue;
-    }
-    const para = [];
-    for (; i < lines.length && lines[i].trim() && !isBlock(lines[i]); i++) para.push(lines[i]);
-    if (!para.length) { para.push(lines[i]); i++; }
-    out.push(`<p${mark(start, i)}>${inline(para.join(" "))}</p>`);
-  }
-  return out.join("\n");
 }
 
 /** Where a link or image in the Markdown file at `from` points: `{ path }` for a file, from the

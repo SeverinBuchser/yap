@@ -425,6 +425,18 @@ fn every_plugins_page_has_yaps_highlighter_and_its_colours() {
 }
 
 #[test]
+fn every_plugins_page_has_yaps_markdown_and_runs_it_by_its_hash() {
+    let (plugins, _data) = plugins();
+    plugins.install(&echo(), yes).unwrap();
+
+    let page = plugins.load("echo").unwrap().page();
+
+    assert!(page.contains("function markdown(src") && page.contains("markdown: (text)"), "{page}");
+    let module_line = page.lines().find(|line| line.starts_with("import ") || line.starts_with("export "));
+    assert_eq!(module_line, None, "the renderer is a module in the page");
+}
+
+#[test]
 fn the_binary_carries_the_docker_plugin() {
     let data = Folder::new();
     let plugins = Plugins::new(data.path().join("plugins")).with_builtins(Builtins::Embedded);

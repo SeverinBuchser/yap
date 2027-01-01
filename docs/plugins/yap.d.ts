@@ -139,6 +139,9 @@ declare namespace Yap {
     reference(reference: Reference): void;
     /** `text` as HTML in yap's syntax colours, for the language `path`'s extension names. */
     highlight(text: string, path: string): string;
+    /** `text`, Markdown, as HTML as a Viewer renders it, safe to set as `innerHTML`. Images become
+     *  `<span class="md-image">`, and links are `<a data-href>`, which go nowhere. */
+    markdown(text: string): string;
   }
 }
 

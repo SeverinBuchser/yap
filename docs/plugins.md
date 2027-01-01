@@ -91,7 +91,7 @@ That's a whole Plugin. An Agent such as Claude Code can now ask you questions wi
 - **Answer ⌘F** with a `find()` handler.
 - **Talk while the Card is open.** `yap.send(message)` sends the waiting command a message. A command run with `--messages` prints each message as a line and sends each JSON line of its stdin to your `receive(message)`. `yap plugin send <name> <message>` reaches every Card of the Plugin in the window.
 - **Open files** of the Workspace in a Viewer with `yap.openFile({ root, path })`.
-- **Colour code** as yap's Viewers do with `yap.highlight(text, path)`.
+- **Colour code** as yap's Viewers do with `yap.highlight(text, path)`, and **draw Markdown** as they do with `yap.markdown(text)`.
 - **Take Prompts and Replies.** With `"promptBar": true`, yap puts its prompt bar under the Card. `yap.reference(…)` adds what you select to the next Prompt or Reply. See [References](plugins/frontend.md#references).
 - **Add a button to other Cards.** An [Action](plugins/manifest.md#actions) puts a button on another kind of Card's top bar, for example on every Viewer, that opens your Card on what that Card shows.
 
