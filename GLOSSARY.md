@@ -49,8 +49,8 @@ A file that lists a Workspace's Folders and holds its settings: yap's own (`.yap
 _Avoid_: project file, config, settings file (that's where yap's Settings are)
 
 **Settings**:
-What you choose for yap in every Workspace. A Workspace file can override any of them except whether yap checks for updates.
-_Avoid_: config, preferences, options
+What you choose for yap in every Workspace: yap's own and those a Plugin declares, side by side. A Workspace file can override any of them except whether yap checks for updates and a Plugin's you-only ones.
+_Avoid_: config, preferences, options, plugin config
 
 **Theme**:
 A named set of colours for the window, its Cards and its Terminals, made for light or for dark (its `appearance` in a theme file). Your Settings name one Theme, or one for light and one for dark to follow the system.
@@ -171,7 +171,7 @@ The Prompts waiting for a Terminal while another Program runs there or its Agent
 _Avoid_: backlog, pending
 
 **Reference**:
-Something added to a Prompt or a Reply: lines of a file, text quoted from it, or a commit.
+Something added to a Prompt or a Reply: lines of a file, text quoted from it, a commit, or an Issue.
 _Avoid_: attachment, context, mention
 
 **Target**:
@@ -185,6 +185,16 @@ _Avoid_: answer, response, feedback
 **Peek**:
 A small preview of a file, shown when you hover its path in the terminal, before it becomes a Card.
 _Avoid_: Tooltip, popover, quick look
+
+## Forges
+
+**Forge**:
+Where a repository and its Issues are kept: GitHub or GitLab, at github.com and gitlab.com or on a server of their own.
+_Avoid_: provider, platform, host (that's the server's name), remote (that's git's)
+
+**Issue**:
+One of the issues of a repository on a Forge, as the issues Plugin's Card shows it. It stays on the Forge: yap only reads it.
+_Avoid_: ticket, task, bug
 
 ## App
 
