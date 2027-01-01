@@ -153,6 +153,9 @@ pub trait Forge {
     /// What the setting `issues.forges` calls it.
     fn key(&self) -> &'static str;
 
+    /// Its name, as a Reference's text says it.
+    fn name(&self) -> &'static str;
+
     /// Whether `host` is this Forge's, and whether its CLI is installed and signed in to it.
     fn status(&self, host: &str) -> Result<ForgeStatus, ForgeError>;
 

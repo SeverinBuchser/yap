@@ -76,9 +76,13 @@ impl Forge for Glab {
         "gitlab"
     }
 
+    fn name(&self) -> &'static str {
+        "GitLab"
+    }
+
     fn status(&self, host: &str) -> Result<ForgeStatus, ForgeError> {
         // Without `--all`, glab reports only on the host of the folder it runs in.
-        self.0.status(host, "gitlab.com", &["auth", "status", "--all"], "GitLab")
+        self.0.status(host, "gitlab.com", &["auth", "status", "--all"], self.name())
     }
 
     fn issues(&self, repository: &Repository, filter: &IssueFilter) -> Result<Vec<Issue>, ForgeError> {

@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use yap_core::{
-    Discussion, Forge, ForgeAccess, ForgeError, ForgeStatus, Issue, IssueComment, IssueFilter, IssueState, Repository,
-    run_issues_backend,
+    Discussion, Ending, Forge, ForgeAccess, ForgeError, ForgeStatus, Issue, IssueComment, IssueFilter, IssueState,
+    Reference, Reply, Repository, run_issues_backend,
 };
 
 mod common;
@@ -94,6 +94,13 @@ impl Forge for Fake {
         self.key
     }
 
+    fn name(&self) -> &'static str {
+        match self.key {
+            "github" => "GitHub",
+            _ => "GitLab",
+        }
+    }
+
     fn status(&self, host: &str) -> Result<ForgeStatus, ForgeError> {
         self.asked(format!("status {host}"));
         let script = self.script.lock().unwrap();
@@ -175,26 +182,42 @@ struct Backend {
 }
 
 impl Backend {
-    /// Starts it as yap does for a Card opened with `input`: the input, the Workspace of `places`,
-    /// and the setting `issues.forges`.
+    /// Starts it as yap does for a Card a command opened with `input` and waits on: the input, that
+    /// it waits, the Workspace of `places`, and the setting `issues.forges`.
     fn start(forges: &(Fake, Fake), input: Value, places: &[Value], set: Value) -> Self {
         Self::start_in(forges, input, workspace(places), set)
     }
 
     /// The same, in `workspace`, the `workspace` line's message.
     fn start_in(forges: &(Fake, Fake), input: Value, workspace: Value, set: Value) -> Self {
-        let (read, write) = std::io::pipe().unwrap();
-        let (sink, lines) = mpsc::channel();
         let forges = forges.clone();
-        std::thread::spawn(move || {
-            let forges: Vec<Box<dyn Forge>> = vec![Box::new(forges.0), Box::new(forges.1)];
-            run_issues_backend(BufReader::new(read), Lines { sink, pending: Vec::new() }, forges).unwrap();
-        });
-        let mut backend = Self { input: write, lines };
+        Self::run(move || vec![Box::new(forges.0), Box::new(forges.1)], input, workspace, set)
+    }
+
+    /// The same, reaching Issues through what `forges` makes.
+    fn run(
+        forges: impl FnOnce() -> Vec<Box<dyn Forge>> + Send + 'static,
+        input: Value,
+        workspace: Value,
+        set: Value,
+    ) -> Self {
+        let mut backend = Self::spawn(forges);
         backend.write("input", input);
+        backend.write("waiting", json!(true));
         backend.write("workspace", workspace);
         backend.write("settings", json!({ "forges": set }));
         backend
+    }
+
+    /// Starts it with nothing written to it yet, reaching Issues through what `forges` makes.
+    fn spawn(forges: impl FnOnce() -> Vec<Box<dyn Forge>> + Send + 'static) -> Self {
+        let (read, write) = std::io::pipe().unwrap();
+        let (sink, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            let forges = forges();
+            run_issues_backend(BufReader::new(read), Lines { sink, pending: Vec::new() }, forges).unwrap();
+        });
+        Self { input: write, lines }
     }
 
     fn open(forges: &(Fake, Fake), places: &[Value]) -> Self {
@@ -231,6 +254,16 @@ impl Backend {
         }
     }
 
+    /// The next response it gives the waiting command, skipping what the Card hears.
+    fn response(&self) -> Value {
+        loop {
+            let mut line = self.lines.recv_timeout(TIMEOUT).expect("the Backend didn't respond");
+            if line["to"] == "respond" {
+                return line["message"].take();
+            }
+        }
+    }
+
     /// Waits until it has read everything written before: it answers in order, and this asks for
     /// something it answers without a Forge's Issues.
     fn settle(&mut self) {
@@ -261,7 +294,15 @@ fn the_open_issues_are_sent_ready_to_draw() {
             "issues": [{
                 "number": 12, "numberText": "#12", "title": "Login fails", "state": "open",
                 "labels": [{ "name": "bug", "title": "Only Issues labelled bug" }], "assignee": "jo, mara",
-                "comments": 2, "commentsText": "2 comments", "url": "https://one.test/octo/app/issues/12"
+                "comments": 2, "commentsText": "2 comments", "url": "https://one.test/octo/app/issues/12",
+                "reference": {
+                    "chip": "#12 Login fails",
+                    "say": "GitHub issue #12 in octo/app: \"Login fails\", https://one.test/octo/app/issues/12",
+                    "reply": { "data": {
+                        "forge": "github", "host": "one.test", "repo": "octo/app", "number": 12,
+                        "url": "https://one.test/octo/app/issues/12"
+                    } }
+                }
             }]
         })
     );
@@ -579,4 +620,140 @@ fn open_in_browser_runs_the_forges_command_for_the_repository_shown() {
     backend.settle();
 
     assert!(forges.0.calls().contains(&"browse one.test/octo/app 7".to_owned()), "{:?}", forges.0.calls());
+}
+
+#[test]
+fn an_opened_issues_reference_names_it_without_its_body_or_comments() {
+    let app = repo(TWO);
+    let mut backend = Backend::open(&fakes(), &[place(&app, "app", false)]);
+    backend.view();
+
+    backend.ask(json!({ "open": 7 }));
+    let reference = backend.next("issue")["reference"].take();
+
+    let url = "https://one.test/octo/app/issues/7";
+    assert_eq!(
+        reference,
+        json!({
+            "chip": "#7 Login fails",
+            "say": format!("GitLab issue #7 in acme/tools/api: \"Login fails\", {url}"),
+            "reply": { "data": {
+                "forge": "gitlab", "host": "two.test", "repo": "acme/tools/api", "number": 7, "url": url
+            } }
+        })
+    );
+}
+
+#[test]
+fn a_reply_with_an_issues_reference_carries_its_data() {
+    let forges = fakes();
+    forges.0.set(|s| s.issues = vec![issue(12)]);
+    let app = repo(ONE);
+    let mut view = Backend::open(&forges, &[place(&app, "app", false)]).view();
+    // As yap's page does: the Reply's part of the Reference, with the Plugin's name.
+    let mut added = view["issues"][0]["reference"]["reply"].take();
+    added["plugin"] = "issues".into();
+    let added: Reference = serde_json::from_value(added).unwrap();
+
+    let output = Ending::Replied(Reply::new(None, vec![added])).output();
+
+    let output: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(output["references"][0]["data"]["number"], 12, "{output}");
+    assert_eq!(output["references"][0]["data"]["repo"], "octo/app", "{output}");
+}
+
+#[test]
+fn with_pick_the_card_is_told_an_agent_waits() {
+    let app = repo(ONE);
+
+    let backend = Backend::start(&fakes(), json!({ "pick": true }), &[place(&app, "app", false)], json!({}));
+
+    assert_eq!(backend.next("pick"), true);
+}
+
+#[test]
+fn a_picked_issue_answers_the_waiting_command() {
+    let forges = fakes();
+    forges.0.set(|s| s.issues = vec![issue(12)]);
+    let app = repo(ONE);
+    let input = json!({ "pick": true, "label": "ready-for-agent" });
+    let mut backend = Backend::start(&forges, input, &[place(&app, "app", false)], json!({}));
+    backend.view();
+
+    backend.ask(json!({ "pick": 12 }));
+
+    assert_eq!(
+        backend.response(),
+        json!({
+            "forge": "github", "host": "one.test", "repo": "octo/app", "number": 12, "title": "Login fails",
+            "url": "https://one.test/octo/app/issues/12"
+        })
+    );
+    assert_eq!(forges.0.calls()[1], "issues one.test/octo/app open ready-for-agent");
+}
+
+#[test]
+fn a_card_no_command_waits_on_offers_no_pick_whatever_its_input_says() {
+    let forges = fakes();
+    forges.0.set(|s| s.issues = vec![issue(12)]);
+    let app = repo(ONE);
+    let claimed = forges.clone();
+    let mut backend = Backend::spawn(move || vec![Box::new(claimed.0), Box::new(claimed.1)]);
+
+    // As yap starts it for a Card restored with the Layout.
+    backend.write("input", json!({ "pick": true }));
+    backend.write("waiting", json!(false));
+    backend.write("workspace", workspace(&[place(&app, "app", false)]));
+    backend.write("settings", json!({ "forges": {} }));
+    let mut told = Vec::new();
+    while !told.last().is_some_and(|m: &Value| m["view"]["status"] == "ready") {
+        told.push(backend.lines.recv_timeout(TIMEOUT).expect("no view")["message"].take());
+    }
+    backend.ask(json!({ "pick": 12 }));
+
+    assert!(told.iter().all(|m| m.get("pick").is_none()), "{told:?}");
+    // `next` fails on a line that isn't for the Card, as an answer to the command would be.
+    backend.settle();
+}
+
+#[test]
+fn once_the_command_stops_waiting_the_card_is_told_and_pick_answers_nothing() {
+    let forges = fakes();
+    forges.0.set(|s| s.issues = vec![issue(12)]);
+    let app = repo(ONE);
+    let mut backend = Backend::start(&forges, json!({ "pick": true }), &[place(&app, "app", false)], json!({}));
+    backend.view();
+
+    backend.write("waiting", json!(false));
+    backend.ask(json!({ "pick": 12 }));
+
+    assert_eq!(backend.next("pick"), false);
+    backend.settle();
+}
+
+#[test]
+fn an_opened_issue_can_be_picked_when_the_list_doesnt_have_it() {
+    let app = repo(ONE);
+    let input = json!({ "pick": true, "number": 40 });
+    let mut backend = Backend::start(&fakes(), input, &[place(&app, "app", false)], json!({}));
+    backend.next("issue");
+
+    backend.ask(json!({ "pick": 40 }));
+
+    assert_eq!(backend.response()["number"], 40);
+}
+
+#[test]
+fn without_pick_nothing_answers_the_command() {
+    let forges = fakes();
+    forges.0.set(|s| s.issues = vec![issue(12)]);
+    let app = repo(ONE);
+    let mut backend = Backend::open(&forges, &[place(&app, "app", false)]);
+    backend.view();
+
+    backend.ask(json!({ "pick": 12 }));
+    backend.ask(json!({ "open": 1 }));
+
+    // `next` fails on a line that isn't for the Card.
+    backend.next("issue");
 }

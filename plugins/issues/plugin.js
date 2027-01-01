@@ -2,9 +2,10 @@
 // fills the Card, and an opened Issue takes its place until ‹ or Esc (ADR 0022).
 //
 // Its Backend (`yap backend issues`) owns the Issues: it sends `{ repositories }`, `{ view }`, what's
-// shown, `{ issue }`, an opened one, `{ show }`, one to open, and `{ error }`. This only draws them,
-// and sends back what you did: `{ repo }`, `{ state }`, `{ label }`, `{ open }`, `{ browse }` and
-// `{ refresh: { open } }`. Find narrows the listed Issues here, by title or number.
+// shown, `{ issue }`, an opened one, `{ show }`, one to open, `{ pick }`, whether an Agent waits for
+// one, and `{ error }`. This only draws them, and sends back what you did: `{ repo }`, `{ state }`,
+// `{ label }`, `{ open }`, `{ browse }`, `{ pick }` and `{ refresh: { open } }`. Reference hands an
+// Issue's, as the Backend made it, to yap's prompt bar. Find narrows the listed Issues here, by title or number.
 
 /** The Theme's colours a label can take: its name picks one, the same name always the same. */
 const PALETTE = ["info", "accent", "highlight", "warning", "success", "error"];
@@ -20,10 +21,10 @@ const el = (tag, attrs = {}, ...kids) => {
   return e;
 };
 
-const dom = Object.fromEntries(["find", "query", "list", "detail", "state", "toast"].map((id) => [id, document.getElementById(id)]));
+const dom = Object.fromEntries(["waiting", "find", "query", "list", "detail", "state", "toast"].map((id) => [id, document.getElementById(id)]));
 
 /** What the Card shows. `opened` is the number of the Issue opened, and `issue` what came of it. */
-const S = { repositories: [], view: null, opened: null, issue: null, scroll: 0 };
+const S = { repositories: [], view: null, opened: null, issue: null, scroll: 0, pick: false };
 
 const colour = (name) => `--yap-${PALETTE[[...name].reduce((sum, c) => (sum * 31 + c.codePointAt(0)) >>> 0, 0) % PALETTE.length]}`;
 
@@ -74,6 +75,8 @@ function actions(issue) {
     onclick: (e) => { e.stopPropagation(); onclick(e.currentTarget); },
   }, label);
   return el("div", { class: "acts" },
+    S.pick ? act("Pick", "Give this Issue to the waiting Agent", () => yap.send({ pick: issue.number })) : null,
+    act("Reference", "Add it to the prompt bar", () => yap.reference(issue.reference)),
     act("Open in browser", issue.url, () => yap.send({ browse: issue.number })),
     act("Copy link", issue.url, async (button) => {
       button.textContent = (await copyText(issue.url)) ? "Copied" : "Couldn't copy";
@@ -138,6 +141,7 @@ function paint() {
   yap.setTitle(view?.title ?? "Issues");
   dom.find.hidden = dom.list.hidden = !ready || detail;
   dom.detail.hidden = !detail;
+  dom.waiting.hidden = !S.pick;
   dom.state.hidden = ready || detail;
   if (detail) paintDetail();
   else if (ready) paintList();
@@ -219,6 +223,7 @@ yap.register({
     if (!message || typeof message !== "object") return;
     if (message.repositories) { S.repositories = message.repositories; head(); }
     else if (message.view) viewed(message.view);
+    else if (typeof message.pick === "boolean") { S.pick = message.pick; paint(); }
     else if (message.show != null) {
       S.opened = message.show;
       S.issue = null;

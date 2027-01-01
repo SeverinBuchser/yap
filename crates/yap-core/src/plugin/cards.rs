@@ -113,7 +113,8 @@ impl Cards {
         let _ = self.shared.host.set(host);
     }
 
-    /// Opens a Card of `plugin` in `window`, its Backend's first line being `input`.
+    /// Opens a Card of `plugin` in `window`, its Backend's first lines being `input` and whether a
+    /// command waits on it.
     pub(super) fn open(
         &self,
         window: WindowId,
@@ -126,7 +127,7 @@ impl Cards {
             Some(words) => Beside::Waiting {
                 words: words.to_vec(),
                 folder: plugin.folder().map(PathBuf::from),
-                early: vec![("input", input)],
+                early: vec![("input", input), ("waiting", wait.into())],
             },
             None => Beside::Nothing,
         };
@@ -170,8 +171,8 @@ impl Cards {
             Ok(backend) => {
                 let mut early = early;
                 if let Some(settings) = &card.settings {
-                    // After the `workspace` line, which follows `input` (ADR 0020).
-                    let after = early.iter().position(|(from, _)| *from == "workspace").map_or(1, |at| at + 1);
+                    // After the `workspace` line (ADR 0020), which follows `input` and `waiting`.
+                    let after = early.iter().position(|(from, _)| *from == "workspace").map_or(2, |at| at + 1);
                     early.insert(after.min(early.len()), ("settings", settings.clone()));
                 }
                 for (from, message) in early {
@@ -268,10 +269,12 @@ impl Cards {
     }
 
     /// You replied to the command waiting on Card `id`, in its reply bar: the command hears the
-    /// Reply and ends, and the Card stays open with no command behind it.
+    /// Reply and ends, and the Card stays open with no command behind it, which its Backend hears.
     pub(super) fn replied(&self, id: u64, reply: Reply) -> Result<(), PluginError> {
         let sender =
             self.shared.state().open.get_mut(&id).and_then(|c| c.waiting.take()).ok_or(PluginError::NotWaiting)?;
+        // The Card is open: its command was just taken from it.
+        let _ = self.to_backend(id, "waiting", &false.into());
         sender.send(PluginEvent::Replied(reply)).map_err(|_| PluginError::NotWaiting)
     }
 
@@ -344,7 +347,11 @@ impl Cards {
     /// Card `id` ends without telling its command, which has gone. Gives the window it was in.
     pub(super) fn forget(&self, id: u64) -> Option<WindowId> {
         let mut card = self.shared.state().open.remove(&id)?;
-        card.waiting = None;
+        if card.waiting.take().is_some()
+            && let Beside::Running(backend) = &card.beside
+        {
+            backend.write("waiting", Some(false.into()));
+        }
         let window = card.window;
         self.end(id, card, false);
         Some(window)

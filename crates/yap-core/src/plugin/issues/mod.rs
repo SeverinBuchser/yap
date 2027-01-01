@@ -1,8 +1,10 @@
 //! The Backend of the issues Plugin, a Built-in Plugin (ADR 0022): `yap backend issues`. It owns the
 //! Issues: it reads the Places of its window's Workspace, asks git which repository each belongs to,
-//! and asks the Forge of the one shown for its Issues. Its input, `{repo, state, label, number}`,
-//! all optional, says which repository (`owner/repo`, or a Place's root), Open or Closed, which
-//! label, and an Issue to open. The Card asks `{"repo": id}`, `{"state": "open"|"closed"}`,
+//! and asks the Forge of the one shown for its Issues. Its input, `{repo, state, label, number,
+//! pick}`, all optional, says which repository (`owner/repo`, or a Place's root), Open or Closed,
+//! which label, an Issue to open, and whether an Agent asks you to pick one, which the Card offers only
+//! while a command waits on it (`{"from":"waiting"}`). The Card asks
+//! `{"pick": number}`, `{"repo": id}`, `{"state": "open"|"closed"}`,
 //! `{"label": name|null}`, `{"open": number}`, `{"browse": number}` and `{"refresh": {"open":
 //! number|null}}`, and hears what `card` says. It asks the Forge only when one of these, the
 //! Workspace or `issues.forges` asks for it: never on a timer.
@@ -21,6 +23,7 @@ use std::sync::mpsc::{self, Sender};
 
 use serde_json::{Map, Value, json};
 
+use card::At;
 use repository::Local;
 
 /// What the loop hears.
@@ -31,6 +34,8 @@ enum Event {
     Workspace(Value),
     /// The Plugin's settings, as they apply now.
     Settings(Value),
+    /// Whether a command waits on the Card, now.
+    Waiting(bool),
     /// The Card asked for something.
     Card(Value),
     /// The Card is closing.
@@ -78,14 +83,25 @@ struct Issues<W> {
     filter: IssueFilter,
     /// The view last sent whole.
     view: Value,
+    /// Whether the input asks for you to pick an Issue.
+    asks_pick: bool,
+    /// Whether a command waits on the Card for its answer.
+    waited: bool,
+    /// The Issues listed, and the one opened last, of the repository shown: what you can pick.
+    listed: Vec<forge::Issue>,
+    opened: Option<forge::Issue>,
     /// The Issue the input names, until the Forge is ready to be asked for it.
     pending: Option<u64>,
 }
 
 impl<W: Write> Issues<W> {
-    fn send(&mut self, message: Value) -> std::io::Result<()> {
-        writeln!(self.output, "{}", json!({ "to": "card", "message": message }))?;
+    fn write(&mut self, to: &str, message: Value) -> std::io::Result<()> {
+        writeln!(self.output, "{}", json!({ "to": to, "message": message }))?;
         self.output.flush()
+    }
+
+    fn send(&mut self, message: Value) -> std::io::Result<()> {
+        self.write("card", message)
     }
 
     /// The key `issues.forges` gives `host`.
@@ -171,6 +187,7 @@ impl<W: Write> Issues<W> {
         self.shown = local;
         self.forge = None;
         self.connection = None;
+        self.opened = None;
         self.list()
     }
 
@@ -191,11 +208,15 @@ impl<W: Write> Issues<W> {
         view["message"] = format!("Asking {}…", local.host).into();
         self.send(json!({ "view": view }))?;
         view["message"] = Value::Null;
+        self.listed = Vec::new();
         match self.ask(&local) {
             Ok(issues) => {
                 view["status"] = "ready".into();
                 view["count"] = card::count(&issues, self.filter.state).into();
-                view["issues"] = issues.iter().map(card::issue).collect();
+                if let Some(at) = self.at() {
+                    view["issues"] = issues.iter().map(|i| card::issue(i, at)).collect();
+                }
+                self.listed = issues;
             }
             Err(problem) => {
                 view["status"] = problem.status.into();
@@ -228,12 +249,51 @@ impl<W: Write> Issues<W> {
     /// Asks for Issue `number` of the repository shown, and sends it.
     fn open(&mut self, number: u64) -> std::io::Result<()> {
         let (Some(local), Some(connection)) = (&self.shown, &self.connection) else { return Ok(()) };
-        let mut answer = match self.forges[connection.forge].issue(&connection.repository, number) {
-            Ok((issue, discussion)) => card::opened(&issue, &discussion),
+        let forge = &self.forges[connection.forge];
+        let at = At { forge: forge.as_ref(), repository: &connection.repository };
+        let mut answer = match forge.issue(&connection.repository, number) {
+            Ok((issue, discussion)) => {
+                let answer = card::opened(&issue, &discussion, at);
+                self.opened = Some(issue);
+                answer
+            }
             Err(e) => json!({ "number": number, "error": e.to_string() }),
         };
         answer["repo"] = local.id().into();
         self.send(json!({ "issue": answer }))
+    }
+
+    /// Where the Issues of the repository shown are, once its Forge is ready.
+    fn at(&self) -> Option<At<'_>> {
+        let connection = self.connection.as_ref()?;
+        Some(At { forge: self.forges[connection.forge].as_ref(), repository: &connection.repository })
+    }
+
+    /// Whether you can pick an Issue: the input asks for it, and the command still waits.
+    fn picking(&self) -> bool {
+        self.asks_pick && self.waited
+    }
+
+    /// Takes whether a command waits on the Card, and tells the Card when that starts or ends its
+    /// Pick.
+    fn set_waited(&mut self, waited: bool) -> std::io::Result<()> {
+        let before = self.picking();
+        self.waited = waited;
+        let now = self.picking();
+        if now == before {
+            return Ok(());
+        }
+        self.send(json!({ "pick": now }))
+    }
+
+    /// Answers the waiting command with Issue `number`, which closes the Card.
+    fn pick(&mut self, number: u64) -> std::io::Result<()> {
+        if !self.picking() {
+            return Ok(());
+        }
+        let known = self.listed.iter().chain(&self.opened).find(|i| i.number == number);
+        let Some(answer) = known.zip(self.at()).map(|(issue, at)| card::picked(issue, at)) else { return Ok(()) };
+        self.write("respond", answer)
     }
 
     /// Opens Issue `number` of the repository shown in the browser, as its Forge's CLI does.
@@ -305,6 +365,10 @@ impl<W: Write> Issues<W> {
             }
         }
         self.pending = input.get("number").and_then(Value::as_u64);
+        self.asks_pick = input.get("pick").and_then(Value::as_bool) == Some(true);
+        if self.picking() {
+            self.send(json!({ "pick": true }))?;
+        }
         self.show(local)
     }
 
@@ -326,6 +390,8 @@ impl<W: Write> Issues<W> {
             self.open(number)
         } else if let Some(number) = message.get("browse").and_then(Value::as_u64) {
             self.browse(number)
+        } else if let Some(number) = message.get("pick").and_then(Value::as_u64) {
+            self.pick(number)
         } else if let Some(refresh) = message.get("refresh") {
             self.read_repositories(workspace)?;
             self.show(self.current(workspace))?;
@@ -364,6 +430,10 @@ pub(super) fn run(
         connection: None,
         filter: IssueFilter { state: IssueState::Open, label: None },
         view: Value::Null,
+        asks_pick: false,
+        waited: false,
+        listed: Vec::new(),
+        opened: None,
         pending: None,
     };
     let (mut opened_with, mut workspace) = (Value::Null, Value::Null);
@@ -382,6 +452,7 @@ pub(super) fn run(
                 set = true;
                 issues.set(values["forges"].as_object().cloned().unwrap_or_default())?;
             }
+            Event::Waiting(waited) => issues.set_waited(waited)?,
             Event::Card(message) if started => issues.hear(&message, &workspace)?,
             Event::Card(_) => {}
         }
@@ -403,6 +474,7 @@ fn read(input: impl BufRead, events: &Sender<Event>) {
             Some("input") => Event::Input(message),
             Some("workspace") => Event::Workspace(message),
             Some("settings") => Event::Settings(message),
+            Some("waiting") => Event::Waiting(message == true),
             Some("card") => Event::Card(message),
             Some("closed") => break,
             _ => continue,

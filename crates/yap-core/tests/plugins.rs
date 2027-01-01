@@ -454,7 +454,7 @@ fn the_binary_carries_the_issues_plugin_and_its_setting() {
 
     let issues = plugins.load("issues").unwrap();
 
-    assert!(issues.is_builtin());
+    assert!(issues.is_builtin() && issues.has_prompt_bar());
     assert_eq!(issues.backend(), Some(&["yap".to_owned(), "backend".to_owned(), "issues".to_owned()][..]));
     assert_eq!(issues.settings()[0].key, "forges");
     assert_eq!(

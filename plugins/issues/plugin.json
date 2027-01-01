@@ -2,6 +2,7 @@
   "name": "issues",
   "interface": 1,
   "backend": ["yap", "backend", "issues"],
+  "promptBar": true,
   "settings": {
     "forges": {
       "type": { "map": { "enum": ["github", "gitlab"] } },

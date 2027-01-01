@@ -21,6 +21,7 @@ Each line is `{"from": <where>, "message": <JSON>}`:
 | `from` | When | `message` |
 |---|---|---|
 | `input` | First, always | The input the Card was opened with: `--input`, an Action's input, or `null` from the Search |
+| `waiting` | Right after `input`, and again when the command stops waiting | `true` while a command waits on the Card (`--wait`), `false` when none does |
 | `workspace` | Next, and again whenever it changes | [The Workspace](#the-workspace-line) of the Card's window |
 | `settings` | After `workspace`, and again whenever a value changes. Only for a Plugin that declares settings | [The settings](#the-settings-line) |
 | `card` | The Frontend called `yap.send(message)` | `message` |
@@ -59,6 +60,14 @@ read:   {"from":"terminal","message":{"id":"login","ended":true}}
 
 It comes only to the Backend that opened the Terminal, only while its Card is open. A `terminal` line that is a plain string hears nothing.
 
+### The `waiting` line
+
+```json
+{"from":"waiting","message":true}
+```
+
+`true` when a command waits on the Card, and `false` when none does, as for a Card opened from the Search or restored with the Layout. It comes as `false` again when the command stops waiting: a Reply answered it, or the command went away, which closes the Card. So offer to answer only while it's `true`.
+
 ### The `workspace` line
 
 ```json
@@ -84,7 +93,7 @@ Every [setting](manifest.md#settings) the Plugin declares, by its key, as it app
 ## Its life
 
 1. **Start.** yap starts the Backend once the Card's page has loaded, in the Plugin's installed folder, with your rights and yap's environment. A program named by a path (`./backend.sh`) is in that folder. A program named by a word (`node`) is looked up on `PATH`. `yap` is yap's own binary. An app started from the Dock or a launcher gets a short `PATH`, so yap adds `/opt/homebrew/bin`, `/usr/local/bin`, `~/.docker/bin` and `/Applications/Docker.app/Contents/Resources/bin`. A program found only through your shell's startup files, such as an `nvm` Node, isn't found: name it by its full path, or install it where yap looks.
-2. **Run.** It reads `input`, then `workspace`, then `settings` if the Plugin declares any, then the rest as they happen. What reached the Card before the Backend started waits for it.
+2. **Run.** It reads `input`, then `waiting`, then `workspace`, then `settings` if the Plugin declares any, then the rest as they happen. What reached the Card before the Backend started waits for it.
 3. **End by itself.** Exiting with 0 closes the Card. Failing, with another exit code or a signal, leaves the Card open, showing how it ended, the last 4000 bytes of its stderr, and a Close button. A Backend that can't start fails the same way.
 4. **Be stopped.** When the Card closes, the Backend reads `{"from":"closed"}`, then its stdin ends. Exit then. One that hasn't exited a second later gets SIGTERM, and a second after that is killed. What it writes until then still reaches the waiting command, so a Backend can write a last `respond`. When yap quits, it gets SIGTERM at once.
 
@@ -165,6 +174,7 @@ A Backend is a program that reads lines, so test it without yap. Feed it what ya
 ```sh
 printf '%s\n' \
   '{"from":"input","message":null}' \
+  '{"from":"waiting","message":false}' \
   '{"from":"workspace","message":{"root":"/tmp/app","places":[{"root":"/tmp/app","name":"app","badges":[],"git":false,"worktree":false}]}}' \
   '{"from":"card","message":"refresh"}' \
   '{"from":"closed"}' | node backend.mjs

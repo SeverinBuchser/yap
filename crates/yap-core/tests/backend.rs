@@ -12,7 +12,7 @@ use std::time::Duration;
 use common::Folder;
 use common::session::{Home, Running, wait_for, wait_until};
 use serde_json::{Value, json};
-use yap_core::{PluginError, PluginEvent, PluginHost, Plugins, Program, SendTo, ShellIntegration, WindowId};
+use yap_core::{PluginError, PluginEvent, PluginHost, Plugins, Program, Reply, SendTo, ShellIntegration, WindowId};
 
 /// What the window heard from the Cards' Backends.
 #[derive(Debug, Clone, PartialEq)]
@@ -159,7 +159,7 @@ fn a_backend_that_gave_an_id_hears_when_its_terminals_command_ends() {
 
     relay.open_terminal_in(id, "heard terminal", &terminal);
 
-    assert_eq!(relay.received(3)[2], json!({ "from": "terminal", "message": { "id": "login", "ended": true } }));
+    assert_eq!(relay.received(4)[3], json!({ "from": "terminal", "message": { "id": "login", "ended": true } }));
 }
 
 #[test]
@@ -172,7 +172,7 @@ fn a_backend_that_gave_an_id_hears_when_its_terminal_closes_mid_command() {
 
     drop(terminal);
 
-    assert_eq!(relay.received(3)[2], json!({ "from": "terminal", "message": { "id": "login", "closed": true } }));
+    assert_eq!(relay.received(4)[3], json!({ "from": "terminal", "message": { "id": "login", "closed": true } }));
 }
 
 #[test]
@@ -181,12 +181,12 @@ fn a_backend_hears_of_its_terminal_only_once() {
     let (id, _) = relay.open(Value::Null, false);
     let terminal = zsh(&home);
     relay.open_terminal_in(id, "heard terminal", &terminal);
-    relay.received(3);
+    relay.received(4);
 
     drop(terminal);
     relay.plugins.send(id, json!("after")).unwrap();
 
-    assert_eq!(relay.received(4)[3], json!({ "from": "card", "message": "after" }));
+    assert_eq!(relay.received(5)[4], json!({ "from": "card", "message": "after" }));
 }
 
 #[test]
@@ -199,7 +199,7 @@ fn a_terminal_without_shell_integration_tells_its_backend_nothing() {
     drop(terminal);
     relay.plugins.send(id, json!("after")).unwrap();
 
-    assert_eq!(relay.received(3)[2], json!({ "from": "card", "message": "after" }));
+    assert_eq!(relay.received(4)[3], json!({ "from": "card", "message": "after" }));
 }
 
 fn next(events: &Receiver<PluginEvent>) -> PluginEvent {
@@ -212,8 +212,41 @@ fn the_backend_reads_the_cards_input_first_and_what_it_writes_reaches_the_fronte
 
     let (id, _) = relay.open(json!({ "rows": 3 }), false);
 
-    assert_eq!(relay.received(1), [json!({ "from": "input", "message": { "rows": 3 } })]);
+    assert_eq!(relay.received(2)[0], json!({ "from": "input", "message": { "rows": 3 } }));
     relay.heard(Heard::Frontend(id, json!({ "from": "input", "message": { "rows": 3 } })));
+}
+
+#[test]
+fn right_after_its_input_the_backend_reads_whether_a_command_waits_on_its_card() {
+    for wait in [true, false] {
+        let relay = Relay::new();
+
+        relay.open(Value::Null, wait);
+
+        assert_eq!(relay.received(2)[1], json!({ "from": "waiting", "message": wait }), "wait: {wait}");
+    }
+}
+
+#[test]
+fn a_reply_tells_the_backend_that_no_command_waits_any_more() {
+    let relay = Relay::new();
+    let (id, events) = relay.open(Value::Null, true);
+
+    relay.plugins.replied(id, Reply::new(Some("the second".to_owned()), Vec::new())).unwrap();
+
+    assert_eq!(relay.received(3)[2], json!({ "from": "waiting", "message": false }));
+    assert!(matches!(next(&events.unwrap()), PluginEvent::Replied(_)));
+}
+
+#[test]
+fn a_command_that_went_away_no_longer_waits_before_the_backend_is_told_to_close() {
+    let relay = Relay::new();
+    let (id, _) = relay.open(Value::Null, true);
+    relay.received(2);
+
+    relay.plugins.forget(id);
+
+    assert_eq!(relay.received(4)[2..], [json!({ "from": "waiting", "message": false }), json!({ "from": "closed" })]);
 }
 
 #[test]
@@ -226,7 +259,7 @@ fn the_backend_starts_only_once_the_frontend_has_loaded_and_gets_what_came_befor
 
     relay.plugins.card_ready(id);
 
-    assert_eq!(relay.received(2)[1], json!({ "from": "card", "message": "early" }));
+    assert_eq!(relay.received(3)[2], json!({ "from": "card", "message": "early" }));
 }
 
 #[test]
@@ -236,7 +269,7 @@ fn what_the_frontend_sends_goes_to_the_backend_not_to_the_command() {
 
     relay.plugins.send(id, json!({ "start": ["abc"] })).unwrap();
 
-    assert_eq!(relay.received(2)[1], json!({ "from": "card", "message": { "start": ["abc"] } }));
+    assert_eq!(relay.received(3)[2], json!({ "from": "card", "message": { "start": ["abc"] } }));
     assert!(events.unwrap().try_recv().is_err(), "the command heard the Frontend");
 }
 
@@ -248,7 +281,7 @@ fn the_command_line_talks_to_the_backend_and_hears_what_it_says_to_the_command()
     let for_frontend = relay.plugins.command_message(id, json!("say")).unwrap();
 
     assert_eq!(for_frontend, None);
-    assert_eq!(relay.received(2)[1], json!({ "from": "command", "message": "say" }));
+    assert_eq!(relay.received(3)[2], json!({ "from": "command", "message": "say" }));
     assert_eq!(next(&events.unwrap()), PluginEvent::Message(json!("said")));
 }
 
@@ -270,7 +303,7 @@ fn an_actions_input_goes_to_the_backend_of_the_card_it_reuses() {
     let for_frontend = relay.plugins.action(id, json!({ "path": "src/auth.rs" })).unwrap();
 
     assert_eq!(for_frontend, None);
-    assert_eq!(relay.received(2)[1], json!({ "from": "action", "message": { "path": "src/auth.rs" } }));
+    assert_eq!(relay.received(3)[2], json!({ "from": "action", "message": { "path": "src/auth.rs" } }));
 }
 
 #[test]
@@ -385,11 +418,11 @@ fn a_backend_that_cant_start_says_why_in_its_card() {
 fn closing_the_card_tells_the_backend_and_stops_it() {
     let relay = Relay::new();
     let (id, events) = relay.open(Value::Null, true);
-    relay.received(1);
+    relay.received(2);
 
     relay.plugins.close(id).unwrap();
 
-    assert_eq!(relay.received(2)[1], json!({ "from": "closed" }));
+    assert_eq!(relay.received(3)[2], json!({ "from": "closed" }));
     wait_until(|| relay.backend_gone(), "the Backend still runs");
     assert_eq!(next(&events.unwrap()), PluginEvent::Closed);
 }
@@ -399,7 +432,7 @@ fn a_backend_that_ignores_sigterm_is_killed() {
     let relay = Relay::new();
     let (id, _) = relay.open(Value::Null, false);
     relay.plugins.send(id, json!("stubborn")).unwrap();
-    relay.received(2);
+    relay.received(3);
 
     relay.plugins.close(id).unwrap();
 
@@ -410,12 +443,12 @@ fn a_backend_that_ignores_sigterm_is_killed() {
 fn the_frontends_response_goes_to_the_backend_and_the_card_ends() {
     let relay = Relay::new();
     let (id, events) = relay.open(Value::Null, true);
-    relay.received(1);
+    relay.received(2);
 
     relay.plugins.respond(id, json!({ "picked": 2 })).unwrap();
 
     assert_eq!(
-        relay.received(3)[1..],
+        relay.received(4)[2..],
         [json!({ "from": "respond", "message": { "picked": 2 } }), json!({ "from": "closed" })]
     );
     assert_eq!(next(&events.unwrap()), PluginEvent::Closed);
@@ -437,7 +470,7 @@ fn a_response_before_the_frontend_has_loaded_still_goes_to_the_backend() {
 
     relay.plugins.respond(id, json!({ "picked": 2 })).unwrap();
 
-    assert_eq!(relay.received(3)[1], json!({ "from": "respond", "message": { "picked": 2 } }));
+    assert_eq!(relay.received(4)[2], json!({ "from": "respond", "message": { "picked": 2 } }));
     assert_eq!(next(&events.unwrap()), PluginEvent::Closed);
 }
 
@@ -492,10 +525,11 @@ fn the_backend_hears_its_windows_workspace_after_its_input_and_again_only_when_i
     relay.plugins.tell_workspace(WindowId(2), id, &workspace);
     relay.plugins.send(id, json!("after")).unwrap();
 
-    let received = relay.received(3);
+    let received = relay.received(4);
     assert_eq!(received[0]["from"], "input");
-    assert_eq!(received[1]["from"], "workspace");
-    let place = &received[1]["message"]["places"][0];
+    assert_eq!(received[1]["from"], "waiting");
+    assert_eq!(received[2]["from"], "workspace");
+    let place = &received[2]["message"]["places"][0];
     assert_eq!((place["root"].as_str(), &place["git"]), (folder.path().canonicalize().unwrap().to_str(), &json!(true)));
-    assert_eq!(received[2], json!({ "from": "card", "message": "after" }));
+    assert_eq!(received[3], json!({ "from": "card", "message": "after" }));
 }

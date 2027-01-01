@@ -109,6 +109,7 @@ yap starts the program in the Plugin's folder once the Card's page has loaded, a
 
 ```
 read:   {"from":"input","message":null}
+read:   {"from":"waiting","message":false}
 read:   {"from":"workspace","message":{"root":"/src/app","places":[{"root":"/src/app","name":"app",…}]}}
 write:  {"to":"card","message":{"places":[…]}}            → the Frontend's receive(message)
 read:   {"from":"card","message":{"run":{"root":"/src/app","script":"dev"}}}   ← the Frontend's send(message)
@@ -128,7 +129,7 @@ Installing a Plugin with a Backend shows its command and asks first, because it 
 - **Watch the Backend.** When a Backend fails, its Card shows how it ended and the end of its stderr, so log to stderr. A line on stdout that isn't one yap knows goes to yap's own stderr, and the Backend carries on. Test a Backend without yap by typing lines to it:
 
   ```sh
-  cd scripts && printf '%s\n' '{"from":"input","message":null}' \
+  cd scripts && printf '%s\n' '{"from":"input","message":null}' '{"from":"waiting","message":false}' \
     '{"from":"workspace","message":{"root":".","places":[{"root":".","name":"app"}]}}' | node backend.mjs
   ```
 
@@ -146,11 +147,12 @@ yap ships some Plugins inside itself ([ADR 0014](adr/0014-built-in-plugins-ship-
   - `commit` is a commit to select: a hash, a branch or `HEAD`.
 
   It has a prompt bar, and Reference adds a commit to it. Its Action on a Viewer of a file in git shows that file's History, in the History that's open if there is one. `yap plugin send history '{"show":{…}}'`, with the same fields, shows something else in the open History. It looks for new commits and Changes every 4 seconds, and reads git only in the Workspace's checkouts.
-- **issues**: the Issues of one repository of the Workspace at a time, on its Forge, GitHub or GitLab ([ADR 0022](adr/0022-the-issues-plugin-reads-through-gh-and-glab.md)), read through `gh` or `glab`, which you install and sign in to yourself. The list shows each open or closed Issue's number, title, labels, assignee and comment count; clicking a label narrows the list to it. An opened Issue shows who opened it and when, its body and its comments, and ‹ or Esc goes back. ⌘F is the Card's Find, which narrows the list by title or number. Each Issue can be opened in the browser or have its link copied. Its input is `{"repo":…,"state":…,"label":…,"number":…}`, each optional:
+- **issues**: the Issues of one repository of the Workspace at a time, on its Forge, GitHub or GitLab ([ADR 0022](adr/0022-the-issues-plugin-reads-through-gh-and-glab.md)), read through `gh` or `glab`, which you install and sign in to yourself. The list shows each open or closed Issue's number, title, labels, assignee and comment count; clicking a label narrows the list to it. An opened Issue shows who opened it and when, its body and its comments, and ‹ or Esc goes back. ⌘F is the Card's Find, which narrows the list by title or number. Each Issue can be added to a Prompt or Reply as a Reference, which names it without its body or comments, opened in the browser, or have its link copied. Its input is `{"repo":…,"state":…,"label":…,"number":…,"pick":…}`, each optional:
   - `repo` is `owner/repo`, or the root of a Place. Without it, the Card shows the Workspace root's repository, or else the first.
   - `state` is `open` (the default) or `closed`.
   - `label` is a label to narrow the list to.
   - `number` is an Issue to open, as soon as the Forge is ready.
+  - `pick` says a command waits: each Issue gets a Pick button, and the command prints the picked one as `{"forge","host","repo","number","title","url"}`.
 
   The repository is the one its git remote names (`origin`, else the first). It asks the Forge when its Card opens, when you change the repository, Open or Closed or the label, when you use Refresh, when the Workspace loses the repository shown, and when `issues.forges` changes what the shown host is, never on a timer. It lists 100 Issues at most. Its Card says so when the CLI isn't installed or isn't signed in, or neither CLI knows the host. Its one setting is [`issues.forges`](settings.md#issuesforges).
 

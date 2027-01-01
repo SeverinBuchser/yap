@@ -79,8 +79,12 @@ impl Forge for Gh {
         "github"
     }
 
+    fn name(&self) -> &'static str {
+        "GitHub"
+    }
+
     fn status(&self, host: &str) -> Result<ForgeStatus, ForgeError> {
-        self.0.status(host, "github.com", &["auth", "status"], "GitHub")
+        self.0.status(host, "github.com", &["auth", "status"], self.name())
     }
 
     fn issues(&self, repository: &Repository, filter: &IssueFilter) -> Result<Vec<Issue>, ForgeError> {

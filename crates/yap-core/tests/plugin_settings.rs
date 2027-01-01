@@ -336,7 +336,7 @@ fn a_card_hears_its_plugins_settings_as_they_apply_in_its_window() {
     // The Workspace file over yours over the defaults; not its bad `limit`, nor its say on `token`.
     let resolved = json!({ "forges": { "b": "gitlab" }, "limit": 10, "token": "mine" });
     assert_eq!(frontend, Some(resolved.clone()));
-    assert_eq!(received(&window, 3)[2], json!({ "from": "settings", "message": resolved }));
+    assert_eq!(received(&window, 4)[3], json!({ "from": "settings", "message": resolved }));
 }
 
 #[test]
@@ -349,10 +349,10 @@ fn a_backend_reads_its_settings_after_the_workspace_line_and_again_when_one_chan
 
     let after = json!({ "forges": {}, "limit": 5, "token": "" });
     assert_eq!(changed, [(id, after.clone())]);
-    let lines = received(&window, 4);
+    let lines = received(&window, 5);
     let froms: Vec<&str> = lines.iter().map(|line| line["from"].as_str().unwrap()).collect();
-    assert_eq!(froms, ["input", "workspace", "settings", "settings"]);
-    assert_eq!(lines[3]["message"], after);
+    assert_eq!(froms, ["input", "waiting", "workspace", "settings", "settings"]);
+    assert_eq!(lines[4]["message"], after);
 }
 
 #[test]

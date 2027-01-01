@@ -1,6 +1,8 @@
 //! What the Backend sends its Card, each Issue ready to draw, with every text about it written:
 //!
 //! - `{"repositories": [{id, name}]}`, the repositories to pick from.
+//! - `{"pick": true}`, when an Agent waits for you to pick an Issue, and `{"pick": false}` once it
+//!   no longer does.
 //! - `{"view": {repo, state, label, status, …}}`, what's shown, whole each time. `status` is
 //!   `loading`, `ready` (with `issues`, `count` and `title`), `missing`, `signed out`, `unknown
 //!   host`, `failed` or `none` (with a `message`, and `detail` where there's more to say).
@@ -11,7 +13,7 @@
 use chrono::{DateTime, Local};
 use serde_json::{Value, json};
 
-use super::forge::{Discussion, Issue, IssueState, LIMIT};
+use super::forge::{Discussion, Forge, Issue, IssueState, LIMIT, Repository};
 
 /// What the button and the filter of `label` say they narrow the list to.
 pub(super) fn narrowed(label: &str) -> String {
@@ -33,8 +35,45 @@ fn comments(count: usize) -> Option<String> {
     }
 }
 
+/// Where an Issue is: its Forge, and its repository there.
+#[derive(Clone, Copy)]
+pub(super) struct At<'a> {
+    pub(super) forge: &'a dyn Forge,
+    pub(super) repository: &'a Repository,
+}
+
+/// What names `issue`, without what's said in it.
+fn named(issue: &Issue, at: At) -> Value {
+    json!({
+        "forge": at.forge.key(),
+        "host": at.repository.host,
+        "repo": at.repository.slug,
+        "number": issue.number,
+        "url": issue.url,
+    })
+}
+
+/// The Reference to `issue`, as `yap.reference` takes it. It names the Issue and never carries its
+/// body or comments, which strangers may have written (ADR 0022).
+fn reference(issue: &Issue, at: At) -> Value {
+    let (forge, slug) = (at.forge.name(), &at.repository.slug);
+    let (number, title, url) = (issue.number, &issue.title, &issue.url);
+    json!({
+        "chip": format!("#{number} {title}"),
+        "say": format!("{forge} issue #{number} in {slug}: \"{title}\", {url}"),
+        "reply": { "data": named(issue, at) },
+    })
+}
+
+/// What answers the Agent waiting for you to pick `issue`.
+pub(super) fn picked(issue: &Issue, at: At) -> Value {
+    let mut picked = named(issue, at);
+    picked["title"] = json!(issue.title);
+    picked
+}
+
 /// `issue` as the Card lists it.
-pub(super) fn issue(issue: &Issue) -> Value {
+pub(super) fn issue(issue: &Issue, at: At) -> Value {
     let labels: Vec<Value> = issue.labels.iter().map(|name| json!({ "name": name, "title": narrowed(name) })).collect();
     json!({
         "number": issue.number,
@@ -46,12 +85,13 @@ pub(super) fn issue(issue: &Issue) -> Value {
         "comments": issue.comments,
         "commentsText": comments(issue.comments),
         "url": issue.url,
+        "reference": reference(issue, at),
     })
 }
 
 /// `issue` opened: as it's listed, with who opened it and when, its body and its comments.
-pub(super) fn opened(listed: &Issue, discussion: &Discussion) -> Value {
-    let mut opened = issue(listed);
+pub(super) fn opened(listed: &Issue, discussion: &Discussion, at: At) -> Value {
+    let mut opened = issue(listed, at);
     let thread: Vec<Value> = discussion
         .comments
         .iter()
