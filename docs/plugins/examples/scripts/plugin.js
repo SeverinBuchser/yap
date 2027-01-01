@@ -1,9 +1,10 @@
-// The Frontend of the scripts example: the npm scripts of the Workspace's Places, each with a Run
+// The Frontend of the scripts example: the package.json scripts of the Workspace's Places, each with a Run
 // button. Its Backend (backend.mjs) reads them, and runs one in a new Terminal when the Frontend
 // sends `{ run: { root, script } }`. A Workspace of several Places gets a menu in the top bar.
 
 let places = [];
 let shown = null; // the root of the Place shown
+let runner = "npm"; // the `runner` setting
 
 function draw() {
   const place = places.find((p) => p.root === shown) ?? places[0];
@@ -12,7 +13,7 @@ function draw() {
   document.getElementById("rows").replaceChildren(...(place?.scripts ?? []).map((script) => {
     const row = document.createElement("tr");
     const cell = (text, cls) => Object.assign(document.createElement("td"), { textContent: text, className: cls ?? "" });
-    const run = Object.assign(document.createElement("button"), { textContent: "Run", title: `npm run ${script.name}` });
+    const run = Object.assign(document.createElement("button"), { textContent: "Run", title: `${runner} run ${script.name}` });
     run.onclick = () => yap.send({ run: { root: place.root, script: script.name } });
     const act = cell("", "act");
     act.append(run);
@@ -30,6 +31,11 @@ function draw() {
 yap.register({
   open() {
     yap.setTitle("Scripts");
+  },
+  /** The Plugin's settings, before `open` and again when you change one. */
+  settings(values) {
+    runner = String(values.runner);
+    draw();
   },
   /** With a Backend, everything the Frontend receives is from it: here, `{ places }`. */
   receive(message) {

@@ -11,12 +11,14 @@ mod cards;
 mod docker;
 mod history;
 mod page;
+mod setting;
 mod store;
 
 pub use action::{Action, On as ActionOn, When as ActionWhen};
 pub use builtin::Builtins;
 pub use cards::PluginEvent;
 pub use page::Plugin;
+pub use setting::{PluginSetting, PluginSettings, SettingType, why_settings_ignored};
 pub use store::{Installed, Listed};
 
 use std::path::{Path, PathBuf};
@@ -25,6 +27,7 @@ use std::sync::mpsc::Receiver;
 
 use cards::Cards;
 
+use crate::open_workspace::OpenWorkspace;
 use crate::reply::Reply;
 use crate::windows::WindowId;
 use crate::workspace::Workspace;
@@ -74,6 +77,10 @@ pub enum PluginError {
     /// A Built-in Plugin's Backend can't write to its Card.
     #[error("the Backend of the Built-in Plugin {name} can't write: {source}")]
     BackendWrite { name: String, source: std::io::Error },
+    /// A top-level key of the settings file or a Workspace file has that name, where the Plugin's
+    /// settings would go (ADR 0020).
+    #[error("a Plugin can't be named {0}: the settings or Workspace file uses that key")]
+    SettingKey(String),
     /// A Built-in Plugin has that name: it can't be installed over or removed.
     #[error("{0} is a Built-in Plugin of yap's: it can't be installed over or uninstalled")]
     BuiltIn(String),
@@ -152,6 +159,24 @@ impl Plugins {
     /// The same, with the Built-in Plugins of `builtins`, which no installed Plugin can shadow.
     pub fn with_builtins(self, builtins: Builtins) -> Self {
         Self { builtins, ..self }
+    }
+
+    /// The settings each Plugin that can be opened declares (ADR 0020), by the Plugin's name. Not
+    /// those of a Plugin whose name is a top-level key of yap's own: yap's wins.
+    pub fn settings(&self) -> Vec<PluginSettings> {
+        self.list()
+            .into_iter()
+            .filter(|listed| !listed.settings_ignored)
+            .filter_map(|listed| self.load(&listed.name).ok())
+            .filter(|plugin| !plugin.settings().is_empty())
+            .map(|plugin| PluginSettings { plugin: plugin.name.clone(), settings: plugin.settings().to_vec() })
+            .collect()
+    }
+
+    /// The names of the Plugins whose settings are left out of `settings`, because a top-level key of
+    /// yap's own took their name (ADR 0020).
+    pub fn ignored_settings(&self) -> Vec<String> {
+        self.list().into_iter().filter(|listed| listed.settings_ignored).map(|listed| listed.name).collect()
     }
 
     /// The Plugins in the `plugins` folder of yap's data folder `data` (see `data_folder`).
@@ -248,6 +273,26 @@ impl Plugins {
     /// changed (ADR 0016). A Card without a Backend, or of another window, hears nothing.
     pub fn tell_workspace(&self, window: WindowId, id: u64, workspace: &Workspace) {
         self.cards.tell_workspace(window, id, workspace_line(workspace));
+    }
+
+    /// Tells Card `id`, of `window`, its Plugin's settings as they apply in `open`, the window's
+    /// Workspace (ADR 0020), when they differ from what it last heard: its Backend reads them after
+    /// its `workspace` line, and they're given back for its Frontend's `settings`. `None` for a
+    /// Plugin that declares none.
+    pub fn tell_settings(&self, window: WindowId, id: u64, open: &OpenWorkspace) -> Option<serde_json::Value> {
+        let name = self.cards.plugin_of(id)?;
+        let plugin = self.load(&name).ok()?;
+        if plugin.settings().is_empty() {
+            return None;
+        }
+        self.cards.tell_settings(window, id, open.resolve_plugin_settings(&name, plugin.settings()))
+    }
+
+    /// The same for every Card in `window`, as the settings or the Workspace file changed: the Cards
+    /// whose values did, with them.
+    pub fn tell_all_settings(&self, window: WindowId, open: &OpenWorkspace) -> Vec<(u64, serde_json::Value)> {
+        let ids = self.cards.in_window(window);
+        ids.into_iter().filter_map(|id| Some((id, self.tell_settings(window, id, open)?))).collect()
     }
 
     /// You replied in Card `id`'s reply bar to the command waiting on it (ADR 0016): the command

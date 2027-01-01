@@ -4,8 +4,10 @@
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+use serde_json::{Map, Value};
 
-use super::{Action, INTERFACE, Plugin, PluginError, Plugins, action};
+use super::{Action, INTERFACE, Plugin, PluginError, Plugins, action, setting};
+use crate::settings::FILE_KEYS;
 
 /// The files a Plugin is made of; the page is built from the last two. A Plugin without a Backend
 /// is these three files, and nothing else of its folder is installed. One with a Backend is the
@@ -34,6 +36,9 @@ struct Manifest {
     /// The buttons it adds to other kinds of Card (ADR 0017).
     #[serde(default)]
     actions: Vec<Action>,
+    /// The settings it declares (ADR 0020).
+    #[serde(default)]
+    settings: Map<String, Value>,
 }
 
 /// What `install` did.
@@ -56,6 +61,9 @@ pub struct Listed {
     pub backend: Option<String>,
     /// The buttons it adds to other kinds of Card (ADR 0017).
     pub actions: Vec<Action>,
+    /// Whether it declares settings that yap ignores, as a top-level key of yap's own has its name
+    /// (ADR 0020).
+    pub settings_ignored: bool,
 }
 
 /// Whether `name` is one a Plugin can have: lower-case letters, digits, `-` and `_`, starting with a
@@ -96,7 +104,10 @@ pub(super) fn parse_plugin(
     }
     action::check(&manifest.actions)
         .map_err(|message| PluginError::Manifest { path: manifest_path.to_path_buf(), message })?;
+    let settings = setting::parse(&manifest.settings)
+        .map_err(|e| PluginError::Manifest { path: manifest_path.to_path_buf(), message: e.to_string() })?;
     Ok(Plugin::new(manifest.name, index_html, plugin_js, manifest.backend)
+        .with_settings(settings)
         .with_prompt_bar(manifest.prompt_bar)
         .with_actions(manifest.actions))
 }
@@ -157,6 +168,9 @@ impl Plugins {
         if self.builtins.has(&plugin.name) {
             return Err(PluginError::BuiltIn(plugin.name));
         }
+        if FILE_KEYS.contains(&plugin.name.as_str()) {
+            return Err(PluginError::SettingKey(plugin.name));
+        }
         let target = self.folder_of(&plugin.name);
         if let Some(backend) = plugin.backend() {
             let before = read_plugin(&target).ok();
@@ -183,6 +197,9 @@ impl Plugins {
         }
         if !plugin.actions().is_empty() {
             manifest["actions"] = serde_json::to_value(plugin.actions()).unwrap_or_default();
+        }
+        if !plugin.settings().is_empty() {
+            manifest["settings"] = setting::manifest(plugin.settings());
         }
         write(&staging.path().join(MANIFEST), &manifest.to_string())?;
         write(&staging.path().join(INDEX), plugin.index_html())?;
@@ -228,6 +245,8 @@ impl Plugins {
                     builtin: self.builtins.has(&name),
                     backend: loaded.as_ref().ok().and_then(Plugin::backend).map(|b| b.join(" ")),
                     actions: loaded.as_ref().map(|p| p.actions().to_vec()).unwrap_or_default(),
+                    settings_ignored: FILE_KEYS.contains(&name.as_str())
+                        && loaded.as_ref().is_ok_and(|p| !p.settings().is_empty()),
                     problem: loaded.err().map(|e| e.to_string()),
                     name,
                 }

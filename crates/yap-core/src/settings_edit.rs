@@ -9,6 +9,7 @@ use regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Number, Value};
 
+use crate::plugin::{PluginSetting, PluginSettings, SettingType};
 use crate::settings::{Layer, Settings};
 use crate::theme::Theme;
 
@@ -52,7 +53,7 @@ pub enum SettingsError {
     #[error("{0} isn't a Setting")]
     Unknown(String),
     /// Only your settings file sets it.
-    #[error("{0} is for the whole app, so only your settings file sets it")]
+    #[error("only your settings file sets {0}, not a Workspace file")]
     YouOnly(String),
     /// A value the Setting can't take.
     #[error("{0}")]
@@ -68,9 +69,15 @@ pub enum SettingsError {
 /// One Setting, as the Card lists it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SettingInfo {
-    /// Its key in the file: `font.size`.
+    /// Its key in the file: `font.size`, or for a Plugin's its name and key, `issues.forges`.
     pub key: String,
-    /// What it sets, from `docs/settings.md`, with `code` in backticks.
+    /// What the Card calls a Plugin's setting; the Card has its own names for yap's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The values a Plugin's setting takes (ADR 0020); the Card knows what yap's take.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<SettingType>,
+    /// What it sets, from `docs/settings.md` or the Plugin's declaration, with `code` in backticks.
     pub description: String,
     /// What it is when no file sets it.
     pub default: Value,
@@ -121,18 +128,49 @@ pub struct SettingsView {
     pub default_light: String,
     /// The dark Theme `theme` names when it names none for dark.
     pub default_dark: String,
+    /// What the Card says above the Settings: why a Plugin's aren't among them.
+    pub notes: Vec<String>,
 }
 
-/// The Settings as the Card lists them.
-pub(crate) fn infos() -> Vec<SettingInfo> {
-    KEYS.iter()
-        .map(|key| SettingInfo {
-            key: (*key).to_owned(),
-            description: description(key),
-            default: default_value(key),
-            you_only: *key == YOU_ONLY,
-        })
-        .collect()
+/// The Settings as the Card lists them: yap's own, then those the Plugins `declared`.
+pub(crate) fn infos(declared: &[PluginSettings]) -> Vec<SettingInfo> {
+    let yaps = KEYS.iter().map(|key| SettingInfo {
+        key: (*key).to_owned(),
+        title: None,
+        kind: None,
+        description: description(key),
+        default: default_value(key),
+        you_only: *key == YOU_ONLY,
+    });
+    let plugins = plugin_keys(declared).map(|(key, setting)| SettingInfo {
+        key,
+        title: Some(setting.title.clone()),
+        kind: Some(setting.kind.clone()),
+        description: setting.description.clone(),
+        default: setting.default.clone(),
+        you_only: setting.you_only,
+    });
+    yaps.chain(plugins).collect()
+}
+
+/// Each setting of the Plugins `declared`, with its key as the Card knows it: `issues.forges`.
+fn plugin_keys(declared: &[PluginSettings]) -> impl Iterator<Item = (String, &PluginSetting)> {
+    declared.iter().flat_map(|of| of.settings.iter().map(move |s| (format!("{}.{}", of.plugin, s.key), s)))
+}
+
+/// The Plugin's setting the Card knows as `key`, if one is declared.
+pub(crate) fn plugin_setting<'a>(declared: &'a [PluginSettings], key: &str) -> Option<&'a PluginSetting> {
+    plugin_keys(declared).find(|(name, _)| name == key).map(|(_, setting)| setting)
+}
+
+/// What's wrong with `value` as the Plugin's setting `key`, which it doesn't fit.
+pub(crate) fn misfit(key: &str, setting: &PluginSetting, value: &Value) -> String {
+    format!("{key} should be {}, not {value}", setting.kind.what())
+}
+
+/// What the Setting `key`, yap's own or a Plugin's, is when nothing sets it.
+pub(crate) fn default_of(declared: &[PluginSettings], key: &str) -> Value {
+    plugin_setting(declared, key).map_or_else(|| default_value(key), |setting| setting.default.clone())
 }
 
 /// What the Setting `key` is when nothing sets it.
@@ -225,17 +263,25 @@ pub(crate) fn set_in(map: &mut Map<String, Value>, prefix: &str, key: &str, valu
     }
 }
 
-/// Removes every Setting a Workspace file can set from `map`, written with `prefix`.
-pub(crate) fn clear_workspace(map: &mut Map<String, Value>, prefix: &str) {
+/// Removes every Setting a Workspace file can set from `map`, written with `prefix`, and the
+/// settings of the Plugins `declared`. Other keys stay, a Plugin's that isn't installed among them.
+pub(crate) fn clear_workspace(map: &mut Map<String, Value>, prefix: &str, declared: &[PluginSettings]) {
     for key in workspace_top_keys() {
         map.shift_remove(&format!("{prefix}{key}"));
+    }
+    for (key, _) in plugin_keys(declared) {
+        let top = format!("{prefix}{}", key.split('.').next().unwrap_or(&key));
+        // What isn't an object holds no settings, only a bad value of all of them.
+        if map.get(&top).is_some_and(|value| !value.is_object()) {
+            map.shift_remove(&top);
+        }
+        set_in(map, prefix, &key, None);
     }
 }
 
 /// The Settings in `map`, whose keys start with `prefix`, as a settings file holds them.
 pub(crate) fn unprefixed(map: &Map<String, Value>, prefix: &str) -> Map<String, Value> {
-    let keys = workspace_top_keys().chain([YOU_ONLY]);
-    keys.filter_map(|key| Some((key.to_owned(), map.get(&format!("{prefix}{key}"))?.clone()))).collect()
+    map.iter().filter_map(|(key, value)| Some((key.strip_prefix(prefix)?.to_owned(), value.clone()))).collect()
 }
 
 /// What's wrong with the Settings in `raw`, as a file holds them, per key.
@@ -260,8 +306,26 @@ pub(crate) fn check(key: &str, value: &Value) -> Result<(), String> {
 
 /// Each Setting in the file whose Settings are `raw` (see `unprefixed`). What the file doesn't say
 /// well is `below(key)`: the scope under it. `you` says whether it's your settings file.
-pub(crate) fn states(raw: &Map<String, Value>, you: bool, below: impl Fn(&str) -> Value) -> Vec<SettingState> {
+pub(crate) fn states(
+    raw: &Map<String, Value>,
+    you: bool,
+    declared: &[PluginSettings],
+    below: impl Fn(&str) -> Value,
+) -> Vec<SettingState> {
     let found = problems(raw, you);
+    let plugins = plugin_keys(declared).filter(|(_, setting)| you || !setting.you_only).map(|(key, setting)| {
+        let name = key.split('.').next().unwrap_or(&key);
+        let value = get_in(raw, &key).cloned();
+        let problem = match raw.get(name) {
+            Some(object) if !object.is_object() => Some(format!("{name} should be an object, not {object}")),
+            _ => value.as_ref().filter(|v| !setting.kind.fits(v)).map(|v| misfit(&key, setting, v)),
+        };
+        let shown = match (&value, &problem) {
+            (Some(value), None) => value.clone(),
+            _ => below(&key),
+        };
+        SettingState { key, value, shown, problem, overridden: false }
+    });
     KEYS.iter()
         .filter(|key| you || **key != YOU_ONLY)
         .map(|key| {
@@ -277,10 +341,18 @@ pub(crate) fn states(raw: &Map<String, Value>, you: bool, below: impl Fn(&str) -
             };
             SettingState { key: (*key).to_owned(), value, shown, problem, overridden: false }
         })
+        .chain(plugins)
         .collect()
 }
 
 /// A scope that can't be read: no Setting is set in it.
-pub(crate) fn unreadable(file: Option<String>, error: String, you: bool, below: impl Fn(&str) -> Value) -> ScopeView {
-    ScopeView { file, error: Some(error), values: states(&Map::new(), you, below), theme_in_use: String::new() }
+pub(crate) fn unreadable(
+    file: Option<String>,
+    error: String,
+    you: bool,
+    declared: &[PluginSettings],
+    below: impl Fn(&str) -> Value,
+) -> ScopeView {
+    let values = states(&Map::new(), you, declared, below);
+    ScopeView { file, error: Some(error), values, theme_in_use: String::new() }
 }

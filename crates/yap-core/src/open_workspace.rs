@@ -10,6 +10,7 @@ use std::time::Duration;
 mod settings_card;
 
 use crate::place::PlaceError;
+use crate::plugin::Plugins;
 use crate::settings::{self, Layer, Settings};
 use crate::theme::{self, Appearance, Theme, UserThemes};
 use crate::watch::FileWatch;
@@ -51,6 +52,8 @@ pub struct OpenWorkspace {
     watch: Option<FileWatch>,
     /// Opened only to show a file (#24): there are no Folders, and nothing to save or remember.
     empty: bool,
+    /// Where the Plugins' declared settings come from, once the app has said (`use_plugins`).
+    plugins: Mutex<Option<Arc<Plugins>>>,
 }
 
 struct State {
@@ -120,6 +123,7 @@ impl OpenWorkspace {
             listener: Mutex::default(),
             watch: start_watch(changes),
             empty,
+            plugins: Mutex::default(),
         });
         if let Some(file) = &open.settings_file {
             open.watch(file);

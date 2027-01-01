@@ -613,6 +613,42 @@ fn plugins_are_installed_listed_updated_and_uninstalled() {
     assert!(stderr(&unknown).contains("no Plugin echo is installed"), "{}", stderr(&unknown));
 }
 
+/// A Plugin `name` declaring one setting, written into `folder`.
+fn write_plugin_with_a_setting(folder: &Path, name: &str) {
+    let manifest = format!(
+        r#"{{"name":"{name}","interface":1,"settings":{{"on":{{"type":"boolean","default":true,"title":"T","description":"D"}}}}}}"#
+    );
+    std::fs::create_dir_all(folder).unwrap();
+    std::fs::write(folder.join("plugin.json"), manifest).unwrap();
+    std::fs::write(folder.join("index.html"), "<p></p>").unwrap();
+    std::fs::write(folder.join("plugin.js"), "1").unwrap();
+}
+
+#[test]
+fn a_plugin_named_as_one_of_yaps_settings_is_refused_saying_so() {
+    let running = start();
+    let source = Repo::new();
+    write_plugin_with_a_setting(&source.0, "theme");
+
+    let output = running.plugin_command(&["plugin", "install", source.0.to_str().unwrap()]).output().unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("a Plugin can't be named theme"), "{}", stderr(&output));
+}
+
+#[test]
+fn list_says_which_plugins_settings_are_ignored() {
+    let running = start();
+    // Installed before yap had a Setting of that name.
+    let data = data_folder(true, |key| data_env(&running.app.data.0, key)).unwrap();
+    write_plugin_with_a_setting(&data.join("plugins/zoom"), "zoom");
+
+    let listed = running.plugin_command(&["plugin", "list"]).output().unwrap();
+
+    let said = "zoom  (its Settings are ignored: zoom is a Setting of yap's)\n";
+    assert!(stdout(&listed).contains(said), "{}", stdout(&listed));
+}
+
 #[test]
 fn a_plugin_for_another_interface_is_refused_saying_so() {
     let running = start();

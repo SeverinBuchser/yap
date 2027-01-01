@@ -131,8 +131,8 @@ export const notify = (title, body) => invoke("notify", { title, body }).catch((
  *  `{ kind: "workspace" }` when the Workspace or the Settings changed, `{ kind: "update", state, version,
  *  message }` as self-update moves along, `{ kind: "confirm_restart", text }` when a restart would stop work, and the Cards the CLI asks for: `{ kind: "file", root, path, wait }`
  *  or `{ kind: "terminal", run }`, `wait` being `{ id, terminal, message }` or null; and a Plugin's
- *  Card: `{ kind: "plugin", id, name, page, input, comes_back, prompt_bar, wait }`, then
- *  `{ kind: "plugin_message", id, message }` from its command or Backend, `{ kind: "plugin_close", id }` when
+ *  Card: `{ kind: "plugin", id, name, page, input, comes_back, prompt_bar, wait, settings }`, then
+ *  `{ kind: "plugin_message", id, message }` from its command or Backend, `{ kind: "plugin_settings", id, values }` when its settings change, `{ kind: "plugin_close", id }` when
  *  its command has gone or its Backend ended it, and `{ kind: "plugin_failed", id, why }` when its Backend failed. */
 export function listenRemote(onRequest) {
   const requests = new Channel();

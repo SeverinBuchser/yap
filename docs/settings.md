@@ -22,7 +22,22 @@ The file only needs what you want to change:
 
 It's JSON, with comments and trailing commas allowed. yap ignores keys it doesn't know. It also ignores a bad value, and says so in the window. If the whole file isn't valid JSON, yap keeps the Settings it had.
 
-A [Workspace file](workspace-file.md) can override any of them but `checkForUpdates`, key by key: one that sets only `font.size` keeps your `font.family`. Updates are for the whole app, so only your Settings file sets `checkForUpdates`; a Workspace file that sets it is ignored.
+## Plugins' settings
+
+A Plugin can declare [settings of its own](plugins/manifest.md#settings). They're in the same files, at the top level under the Plugin's name, and in the same Settings Card:
+
+```jsonc
+{
+  "theme": "Aura Dark",
+  "scripts": { "runner": "pnpm" }
+}
+```
+
+A Workspace file overrides them as it does yap's own, except those a Plugin keeps for your settings file. A setting whose Plugin isn't installed isn't shown, and its key stays in the file. A Built-in Plugin's settings are documented here; other Plugins document theirs.
+
+## Overriding in a Workspace
+
+A [Workspace file](workspace-file.md) can override any of yap's Settings but `checkForUpdates`, key by key: one that sets only `font.size` keeps your `font.family`. Updates are for the whole app, so only your Settings file sets `checkForUpdates`; a Workspace file that sets it is ignored.
 
 ## The Settings Card
 

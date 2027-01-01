@@ -1,5 +1,5 @@
 // yap's script in a Plugin's page (ADR 0009). It runs first, in the sandboxed iframe, and makes the
-// interface: a Plugin's `plugin.js` calls `yap.register({ open, receive, find, head })` to say what
+// interface: a Plugin's `plugin.js` calls `yap.register({ open, receive, find, head, settings })` to say what
 // yap may call, and `yap.setTitle(text)`, `yap.setHead(items)`, `yap.send(message)`,
 // `yap.respond(response)`, `yap.close()`, `yap.openFile(file)` and `yap.reference(reference)` to
 // reach yap (ADR 0016). Everything goes to
@@ -56,6 +56,7 @@
   const deliver = (message) => {
     try {
       if (message.type === "open") handlers.open?.(message.input);
+      else if (message.type === "settings") handlers.settings?.(message.values);
       else if (message.type === "receive") handlers.receive?.(message.message);
       else if (message.type === "find") handlers.find?.();
       else if (message.type === "head") handlers.head?.(message.id, message.value ?? null);
@@ -72,8 +73,9 @@
   };
 
   const api = {
-    /** Says what yap may call: `open(input)`, `receive(message)` and, optionally, `find()` and
-     *  `head(id, value)`, when you use an item of the Card's top bar. */
+    /** Says what yap may call: `open(input)`, `receive(message)` and, optionally, `find()`,
+     *  `head(id, value)`, when you use an item of the Card's top bar, and `settings(values)`, with
+     *  the Plugin's settings, before `open` and when they change. */
     register(object) {
       if (handlers) throw new Error("yap: the Plugin registered twice");
       handlers = object ?? {};

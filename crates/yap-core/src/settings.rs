@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::jsonc;
 use crate::theme::{self, ThemeSetting};
@@ -58,10 +58,18 @@ pub(crate) struct Layer {
     theme: Option<ThemeSetting>,
     /// Set by your settings file only (`parse`): a Workspace file's Layer never holds it.
     check_for_updates: Option<bool>,
+    /// What it holds under the other top-level keys: Plugins' settings, by the Plugin's name (ADR
+    /// 0020). Not checked here, as only a Plugin's declaration says what its settings take.
+    pub(crate) plugins: Map<String, Value>,
 }
 
 /// The keys of a Layer in the file it's read from.
 pub(crate) const KEYS: &[&str] = &["font", "zoom", "defaultAgent", "theme"];
+
+/// Every top-level key of your settings file or a Workspace file that is yap's own. A Plugin's
+/// settings go at the top level under its name, so no Plugin can be named one of these (ADR 0020).
+pub(crate) const FILE_KEYS: &[&str] =
+    &["font", "zoom", "defaultAgent", "theme", "checkForUpdates", "folders", "environment", "ignore"];
 
 impl Layer {
     /// What `get` finds under each key. A bad value sets nothing, and `problems` says so.
@@ -105,6 +113,7 @@ impl Layer {
             default_agent: text("defaultAgent", get("defaultAgent"), "a command name, without flags", command),
             theme: theme::read_setting(get("theme"), problems),
             check_for_updates: None,
+            plugins: Map::new(),
         }
     }
 
@@ -129,6 +138,13 @@ impl Layer {
     }
 }
 
+/// The values among `all`, a file's yap settings by key, that could be a Plugin's settings: those
+/// under a key that isn't yap's own.
+pub(crate) fn plugin_objects<'a>(all: impl IntoIterator<Item = (&'a str, &'a Value)>) -> Map<String, Value> {
+    let could = |key: &str| !FILE_KEYS.contains(&key) && !key.contains('.');
+    all.into_iter().filter(|(key, _)| could(key)).map(|(key, value)| (key.to_owned(), value.clone())).collect()
+}
+
 /// What a settings file's `text` sets, and the bad values in it; or why it can't be read at all.
 pub(crate) fn parse(text: &str) -> Result<(Layer, Vec<String>), String> {
     let object = jsonc::parse_object(text)?;
@@ -141,6 +157,7 @@ pub(crate) fn parse(text: &str) -> Result<(Layer, Vec<String>), String> {
         }
         on
     });
+    layer.plugins = plugin_objects(object.iter().map(|(key, value)| (key.as_str(), value)));
     Ok((layer, problems))
 }
 

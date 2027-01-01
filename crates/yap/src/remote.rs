@@ -12,7 +12,7 @@ use tauri::ipc::Channel;
 
 use yap_core::server::{App, PluginCard, Show, Wait};
 use yap_core::update::Version;
-use yap_core::{PluginHost, Plugins, Reference, Reply, ReplyWait, Waits, WindowId, Windows};
+use yap_core::{OpenWorkspace, PluginHost, Plugins, Reference, Reply, ReplyWait, Waits, WindowId, Windows};
 
 use crate::terminals::Sessions;
 use crate::update::UpdateInfo;
@@ -37,6 +37,12 @@ pub(crate) enum Request {
     },
     /// A Plugin's Card, with the page to load into its sandboxed iframe and what its `open` gets.
     Plugin(PluginCardInfo),
+    /// The settings of the Plugin of Card `id` changed (ADR 0020): its Frontend's `settings` hears
+    /// them.
+    PluginSettings {
+        id: u64,
+        values: serde_json::Value,
+    },
     /// A message for the Frontend of the Plugin's Card `id`: from the command that opened it, or
     /// from its Backend.
     PluginMessage {
@@ -101,6 +107,8 @@ pub(crate) struct PluginCardInfo {
     opener: Option<Opener>,
     /// Whether a command waits on it (`--wait`).
     waited: bool,
+    /// Its Plugin's settings, which its `settings` gets before `open`; none when it declares none.
+    settings: Option<serde_json::Value>,
 }
 
 impl From<PluginCard> for PluginCardInfo {
@@ -115,6 +123,8 @@ impl From<PluginCard> for PluginCardInfo {
             wait: card.wait.map(WaitInfo::from),
             opener: card.opener.map(Opener::Terminal),
             waited: card.waited,
+            // Filled in by whoever knows the Card's window.
+            settings: None,
         }
     }
 }
@@ -208,6 +218,19 @@ impl Remote {
         self.send(id, Request::Workspace);
     }
 
+    /// Tells the Plugins' Cards of window `id` their settings, where they changed in `open`, its
+    /// Workspace (ADR 0020): their Backends, and their pages.
+    pub(crate) fn settings_changed(&self, id: WindowId, open: &OpenWorkspace) {
+        for (card, values) in self.plugins.tell_all_settings(id, open) {
+            self.send(id, Request::PluginSettings { id: card, values });
+        }
+    }
+
+    /// Has the Settings Card of `open` show the installed Plugins' settings.
+    pub(crate) fn use_plugins(&self, open: &OpenWorkspace) {
+        open.use_plugins(Arc::clone(&self.plugins));
+    }
+
     /// Tells every page where self-update stands.
     pub(crate) fn update(&self, info: UpdateInfo) {
         for id in self.windows.ids() {
@@ -271,7 +294,8 @@ impl App for Remote {
     }
 
     fn open_plugin(&self, window: WindowId, card: PluginCard) {
-        self.send(window, Request::Plugin(card.into()));
+        let settings = self.windows.get(window).and_then(|open| self.plugins.tell_settings(window, card.id, &open));
+        self.send(window, Request::Plugin(PluginCardInfo { settings, ..card.into() }));
     }
 
     fn plugin_message(&self, id: u64, message: serde_json::Value) {
@@ -379,8 +403,12 @@ pub(crate) fn plugin_close(plugins: State<'_, Arc<Plugins>>, id: u64) {
 /// The Frontend of the Plugin's Card `id` has loaded: its Backend, if it has one, starts, hearing
 /// the window's Workspace after its input (ADR 0016).
 #[tauri::command]
-pub(crate) fn plugin_ready(window: Win, plugins: State<'_, Arc<Plugins>>, id: u64) {
+pub(crate) fn plugin_ready(window: Win, plugins: State<'_, Arc<Plugins>>, remote: State<'_, Arc<Remote>>, id: u64) {
     plugins.tell_workspace(window.id, id, &window.workspace());
+    // Only when they changed since the Card opened, which told the page what they were.
+    if let Some(values) = plugins.tell_settings(window.id, id, &window.open) {
+        remote.send(window.id, Request::PluginSettings { id, values });
+    }
     plugins.card_ready(id);
 }
 
@@ -441,5 +469,6 @@ pub(crate) fn open_plugin_card(
         opener: None,
         waited: false,
     };
-    Ok(card.into())
+    let settings = plugins.tell_settings(window.id, id, &window.open);
+    Ok(PluginCardInfo { settings, ..card.into() })
 }

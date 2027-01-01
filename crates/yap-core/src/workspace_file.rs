@@ -163,7 +163,18 @@ impl Contents {
                 raw.insert((*key).to_owned(), value.clone());
             }
         }
-        let settings = Layer::read(|key| raw.get(key), &mut problems);
+        let mut settings = Layer::read(|key| raw.get(key), &mut problems);
+        settings.plugins = match format {
+            Format::Yap => settings::plugin_objects(object.iter().map(|(key, value)| (key.as_str(), value))),
+            Format::Code => settings::plugin_objects(
+                object
+                    .get(CODE_SETTINGS)
+                    .and_then(Value::as_object)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(key, value)| Some((key.strip_prefix(CODE_PREFIX)?, value))),
+            ),
+        };
         let ignore = read_ignore(raw.get("ignore"), &mut problems);
         let (variables, env_file) = read_environment(raw.get("environment"), &dir, &mut problems);
         Ok(Self { folders, ignore, settings, variables, env_file, problems, raw })
@@ -228,9 +239,8 @@ impl Contents {
                     Some(Value::Object(settings)) => settings,
                     _ => Map::new(),
                 };
-                for key in ["environment", "ignore"].iter().chain(settings::KEYS) {
-                    settings.shift_remove(&format!("{CODE_PREFIX}{key}"));
-                }
+                // yap's own and Plugins' settings are replaced; a deeper `yap.a.b` isn't one of them.
+                settings.retain(|key, _| key.strip_prefix(CODE_PREFIX).is_none_or(|rest| rest.contains('.')));
                 settings.extend(yaps.into_iter().map(|(key, value)| (format!("{CODE_PREFIX}{key}"), value)));
                 if !settings.is_empty() {
                     object.insert(CODE_SETTINGS.to_owned(), Value::Object(settings));
@@ -259,6 +269,7 @@ impl Contents {
         if !environment.is_empty() {
             yaps.insert("environment".to_owned(), Value::Object(environment));
         }
+        yaps.extend(self.settings.plugins.clone());
         yaps
     }
 }

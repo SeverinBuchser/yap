@@ -314,6 +314,7 @@ async function showRemote(request) {
   if (request.kind === "confirm_restart") { confirmRestart(request.text); return; }
   // What the command that opened a Plugin's Card says, or that it has gone (and so the Card closes).
   if (request.kind === "plugin_message") { pluginReceive(request.id, request.message); return; }
+  if (request.kind === "plugin_settings") { pluginCard(request.id)?.settings(request.values); return; }
   if (request.kind === "plugin_close") {
     const card = pluginCard(request.id);
     if (card && nodeOfCard(card)) { card.ended = true; closeCard(nodeOfCard(card)); }

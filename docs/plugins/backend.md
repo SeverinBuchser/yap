@@ -22,6 +22,7 @@ Each line is `{"from": <where>, "message": <JSON>}`:
 |---|---|---|
 | `input` | First, always | The input the Card was opened with: `--input`, an Action's input, or `null` from the Search |
 | `workspace` | Next, and again whenever it changes | [The Workspace](#the-workspace-line) of the Card's window |
+| `settings` | After `workspace`, and again whenever a value changes. Only for a Plugin that declares settings | [The settings](#the-settings-line) |
 | `card` | The Frontend called `yap.send(message)` | `message` |
 | `respond` | The Frontend called `yap.respond(response)`. The Card closes, and `closed` follows | `response` |
 | `command` | A JSON line on the stdin of `yap plugin open … --wait --messages`, or `yap plugin send` | The message |
@@ -55,10 +56,18 @@ yap logs a line it can't read to its own stderr, and the Backend carries on.
 
 `root` is the Workspace root. Each Place has its root, its name, its Badges, whether it's in git, and whether it's a Worktree. A Place's `root` is what [`yap.openFile`](frontend.md#yapopenfile-root-path-) and [`yap.reference`](frontend.md#references) take. yap sends the line once before anything from the Card, and again only when the Workspace changes.
 
+### The `settings` line
+
+Every [setting](manifest.md#settings) the Plugin declares, by its key, as it applies in the Card's window: the Workspace file over your settings file over the default.
+
+```json
+{"from":"settings","message":{"forges":{"git.acme.dev":"gitlab"}}}
+```
+
 ## Its life
 
 1. **Start.** yap starts the Backend once the Card's page has loaded, in the Plugin's installed folder, with your rights and yap's environment. A program named by a path (`./backend.sh`) is in that folder. A program named by a word (`node`) is looked up on `PATH`. `yap` is yap's own binary. An app started from the Dock or a launcher gets a short `PATH`, so yap adds `/opt/homebrew/bin`, `/usr/local/bin`, `~/.docker/bin` and `/Applications/Docker.app/Contents/Resources/bin`. A program found only through your shell's startup files, such as an `nvm` Node, isn't found: name it by its full path, or install it where yap looks.
-2. **Run.** It reads `input`, then `workspace`, then the rest as they happen. What reached the Card before the Backend started waits for it.
+2. **Run.** It reads `input`, then `workspace`, then `settings` if the Plugin declares any, then the rest as they happen. What reached the Card before the Backend started waits for it.
 3. **End by itself.** Exiting with 0 closes the Card. Failing, with another exit code or a signal, leaves the Card open, showing how it ended, the last 4000 bytes of its stderr, and a Close button. A Backend that can't start fails the same way.
 4. **Be stopped.** When the Card closes, the Backend reads `{"from":"closed"}`, then its stdin ends. Exit then. One that hasn't exited a second later gets SIGTERM, and a second after that is killed. What it writes until then still reaches the waiting command, so a Backend can write a last `respond`. When yap quits, it gets SIGTERM at once.
 

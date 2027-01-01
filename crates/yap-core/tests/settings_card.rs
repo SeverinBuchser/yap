@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use yap_core::{Appearance, OpenWorkspace, ScopeView, SettingsError, SettingsScope, installed_fonts};
+use yap_core::{Appearance, OpenWorkspace, Plugins, ScopeView, SettingsError, SettingsScope, installed_fonts};
 
 mod common;
 
@@ -495,4 +495,21 @@ fn the_view_says_which_theme_is_in_use_and_the_defaults_so_the_page_decides_noth
 
     assert_eq!((light.you.theme_in_use.as_str(), dark.you.theme_in_use.as_str()), ("Aura Light", "Aura Dark"));
     assert_eq!((light.default_light.as_str(), light.default_dark.as_str()), ("Aura Light", "Aura Dark"));
+}
+
+#[test]
+fn it_says_which_plugins_settings_it_ignores_because_a_setting_took_their_name() {
+    let home = Folder::new();
+    let setting = json!({ "type": "string", "default": "", "title": "T", "description": "D" });
+    let manifest = json!({ "name": "zoom", "interface": 1, "settings": { "key": setting } });
+    home.write("plugins/zoom/plugin.json", &manifest.to_string());
+    home.write("plugins/zoom/index.html", "");
+    home.write("plugins/zoom/plugin.js", "");
+    let open = open(&home, "{}", None);
+    open.use_plugins(Arc::new(Plugins::new(home.path().join("plugins"))));
+
+    let view = open.settings_view();
+
+    assert_eq!(view.notes, ["The Settings of the Plugin zoom are ignored: zoom is a Setting of yap's."]);
+    assert!(view.settings.iter().all(|s| s.key != "zoom.key"));
 }

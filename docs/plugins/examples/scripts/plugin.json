@@ -1,5 +1,13 @@
 {
   "name": "scripts",
   "interface": 1,
-  "backend": ["node", "backend.mjs"]
+  "backend": ["node", "backend.mjs"],
+  "settings": {
+    "runner": {
+      "type": { "enum": ["npm", "pnpm", "yarn", "bun"] },
+      "default": "npm",
+      "title": "Script runner",
+      "description": "What the scripts example runs a `package.json` script with."
+    }
+  }
 }

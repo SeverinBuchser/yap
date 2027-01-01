@@ -64,7 +64,7 @@ If the command ends first, its Card closes. Exit 1 means yap quit or couldn't be
 
 ## Plugins
 
-A Plugin draws one kind of Card. Some are built into yap, such as the History; the user installs others. `yap plugin list` shows them all, one per line, with each one's Backend (a program yap runs beside its Card, with the user's rights) and why one can't be opened.
+A Plugin draws one kind of Card. Some are built into yap, such as the History; the user installs others. `yap plugin list` shows them all, one per line, with each one's Backend (a program yap runs beside its Card, with the user's rights), why one can't be opened, and whether its Settings are ignored (a later yap took its name for a Setting of its own). A Plugin's Settings are in the user's settings file under its name, and in the Settings Card.
 
 `yap plugin open <name>` opens the Plugin's Card. Its input is the JSON in `<file>`, or the JSON given with `--input`, or `null` without either; what a Plugin takes is the Plugin's own. Without `--wait` the command returns once the Card is open. With `--wait` it holds until the Card ends and prints how:
 
@@ -82,7 +82,7 @@ echo '{"filter":"post"}' | yap plugin open pick question.json --wait --messages
 
 `yap plugin send <name or Card id> <message>` sends a message to every Card of that Plugin open in the window, or to the one Card with that id (a name made only of digits is an id). The message is parsed as JSON, and anything else is sent as a string, so `yap plugin send scripts refresh` sends `"refresh"`. It fails when no such Card is open.
 
-`yap plugin install <folder>` copies the Plugin in that folder into yap's own folder, or updates the installed one of that name, and prints `installed the Plugin <name>` or `updated the Plugin <name>`. A Plugin with a Backend runs a program with the user's rights, so install asks on the terminal first, and fails where nobody answers, as in your shell; `--yes` skips the question. Install only when the user asks, and pass `--yes` only when they said to. `yap plugin uninstall <name>` removes one; a Built-in Plugin can't be removed. Neither needs a running yap.
+`yap plugin install <folder>` copies the Plugin in that folder into yap's own folder, or updates the installed one of that name, and prints `installed the Plugin <name>` or `updated the Plugin <name>`. A Plugin named as a top-level key of yap's settings or Workspace files (such as `theme` or `folders`) is refused. A Plugin with a Backend runs a program with the user's rights, so install asks on the terminal first, and fails where nobody answers, as in your shell; `--yes` skips the question. Install only when the user asks, and pass `--yes` only when they said to. `yap plugin uninstall <name>` removes one; a Built-in Plugin can't be removed. Neither needs a running yap.
 
 ## Terminals
 

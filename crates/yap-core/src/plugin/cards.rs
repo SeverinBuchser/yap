@@ -49,6 +49,8 @@ struct Card {
     beside: Beside,
     /// The Workspace its Backend last heard of, so it hears again only when it changed.
     workspace: Option<serde_json::Value>,
+    /// Its Plugin's settings as it last heard them (ADR 0020).
+    settings: Option<serde_json::Value>,
 }
 
 /// A Card that has ended while its Backend is still stopping: what the Backend writes until it
@@ -130,7 +132,7 @@ impl Cards {
             }
             false => (None, None),
         };
-        let card = Card { window, plugin: plugin.name.clone(), waiting, beside, workspace: None };
+        let card = Card { window, plugin: plugin.name.clone(), waiting, beside, workspace: None, settings: None };
         self.shared.state().open.insert(id, card);
         (id, receiver)
     }
@@ -152,6 +154,12 @@ impl Cards {
             Backend::start(&program, move |line| heard(&shared, id, line), move |exit| exited(&again, id, exit));
         match started {
             Ok(backend) => {
+                let mut early = early;
+                if let Some(settings) = &card.settings {
+                    // After the `workspace` line, which follows `input` (ADR 0020).
+                    let after = early.iter().position(|(from, _)| *from == "workspace").map_or(1, |at| at + 1);
+                    early.insert(after.min(early.len()), ("settings", settings.clone()));
+                }
                 for (from, message) in early {
                     backend.write(from, Some(message));
                 }
@@ -197,6 +205,40 @@ impl Cards {
         }
         // The Card is open: it was just found.
         let _ = self.to_backend(id, "workspace", &workspace);
+    }
+
+    /// Tells Card `id` its Plugin's settings, `values`, when they differ from what it last heard: its
+    /// Backend, if it runs, as `{"from":"settings"}`, and one that hasn't started reads them as it
+    /// does. Gives them back then, for the Card's Frontend. A Card of another window hears nothing.
+    pub(super) fn tell_settings(
+        &self,
+        window: WindowId,
+        id: u64,
+        values: serde_json::Value,
+    ) -> Option<serde_json::Value> {
+        let mut state = self.shared.state();
+        let card = state.open.get_mut(&id).filter(|c| c.window == window)?;
+        if card.settings.as_ref() == Some(&values) {
+            return None;
+        }
+        card.settings = Some(values.clone());
+        if let Beside::Running(backend) = &card.beside {
+            backend.write("settings", Some(values.clone()));
+        }
+        Some(values)
+    }
+
+    /// The name of the Plugin of Card `id`, while it's open.
+    pub(super) fn plugin_of(&self, id: u64) -> Option<String> {
+        self.shared.state().open.get(&id).map(|c| c.plugin.clone())
+    }
+
+    /// The Cards open in `window`, in the order they opened.
+    pub(super) fn in_window(&self, window: WindowId) -> Vec<u64> {
+        let state = self.shared.state();
+        let mut ids: Vec<u64> = state.open.iter().filter(|(_, c)| c.window == window).map(|(id, _)| *id).collect();
+        ids.sort_unstable();
+        ids
     }
 
     /// You replied to the command waiting on Card `id`, in its reply bar: the command hears the

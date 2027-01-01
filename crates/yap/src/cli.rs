@@ -12,7 +12,9 @@ use anyhow::Context;
 
 use yap_core::client::{self, ClientError, PluginEnd, PluginSignal};
 use yap_core::update::{Releases, Updater};
-use yap_core::{Builtins, CLOSED, OpenWorkspace, PluginError, Plugins, data_folder, is_workspace_file, server};
+use yap_core::{
+    Builtins, CLOSED, OpenWorkspace, PluginError, Plugins, data_folder, is_workspace_file, server, why_settings_ignored,
+};
 
 /// The skill `agent-help` prints: the one yap's Claude Code plugin gives Claude inside yap (ADR 0006).
 const AGENT_HELP: &str = include_str!("../../../claude-plugin/skills/yap/SKILL.md");
@@ -309,6 +311,9 @@ fn manage_plugins(command: &str, args: &[String]) -> Result<(), ManageError> {
                 }
                 if let Some(backend) = &plugin.backend {
                     marks.push(format!("Backend: {backend}"));
+                }
+                if plugin.settings_ignored {
+                    marks.push(format!("its Settings are ignored: {}", why_settings_ignored(&plugin.name)));
                 }
                 if let Some(problem) = &plugin.problem {
                     marks.push(format!("can't be opened: {problem}"));

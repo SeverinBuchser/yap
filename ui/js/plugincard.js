@@ -118,7 +118,7 @@ export class PluginCard {
 
   /** The core made the Card: its page loads into a sandboxed iframe over the Card's hole, with the
    *  prompt bar under it when the Plugin has one. */
-  load({ id, page, comes_back, prompt_bar }) {
+  load({ id, page, comes_back, prompt_bar, settings }) {
     Object.assign(this, { id, comesBack: !!comes_back, hasBar: !!prompt_bar });
     // Closed while it was opening: the core's Card goes too.
     if (this.disposed) { pluginClose(id).catch(() => {}); return; }
@@ -129,6 +129,8 @@ export class PluginCard {
     if (ANCHORS) {
       this.frame.style.cssText = `top: anchor(${this.anchor} top, ${OFFSCREEN}); left: anchor(${this.anchor} left, ${OFFSCREEN}); width: anchor-size(${this.anchor} width, 0px); height: anchor-size(${this.anchor} height, 0px);`;
     }
+    // Before `open`, which is waiting already.
+    if (settings) this.queue.unshift({ type: "settings", values: settings });
     this.frame.srcdoc = page;
     document.getElementById("plugins").append(this.frame);
     byId.set(id, this);
@@ -236,6 +238,9 @@ export class PluginCard {
     if (this.comesBack) pluginAction(this.id, input).catch((e) => console.error("yap:", e));
     else this.post({ type: "open", input });
   }
+
+  /** The Plugin's settings changed (ADR 0020). */
+  settings(values) { this.post({ type: "settings", values }); }
 
   /** The command that opened the Card, or its Backend, sent `message`. */
   receive(message) { this.post({ type: "receive", message }); }

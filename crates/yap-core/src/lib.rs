@@ -45,7 +45,7 @@ pub use outside::{OutsideError, check_outside, read_outside};
 pub use place::{Change, Place, PlaceError, PlaceFile};
 pub use plugin::{
     Action, ActionOn, ActionWhen, Builtins, INTERFACE, Installed, Listed, Plugin, PluginError, PluginEvent, PluginHost,
-    Plugins, SendTo, run_builtin_backend,
+    PluginSetting, PluginSettings, Plugins, SendTo, SettingType, run_builtin_backend, why_settings_ignored,
 };
 pub use problem_log::ProblemLog;
 pub use reply::{CLOSED, Ending, Reference, Reply, WaitError, Waits};

@@ -11,6 +11,9 @@ import { createInterface } from "node:readline";
 /** The Workspace's Places, as yap's `workspace` line gives them. */
 let places = [];
 
+/** What runs a script: the `runner` setting, which yap's `settings` line gives. */
+let runner = "npm";
+
 /** Writes one line to yap. */
 const say = (to, message) => process.stdout.write(JSON.stringify({ to, message }) + "\n");
 
@@ -41,7 +44,7 @@ function list() {
 /** Runs `script` of the Place at `root` in a new Terminal, if the Place has it. */
 function run({ root, script }) {
   if (!places.some((place) => place.root === root) || !(script in scriptsIn(root))) return;
-  say("terminal", `cd ${quote(root)} && npm run ${quote(script)}`);
+  say("terminal", `cd ${quote(root)} && ${runner} run ${quote(script)}`);
   // Heard only when `yap plugin open scripts --wait --messages` waits on the Card.
   say("command", { ran: script, root });
 }
@@ -51,6 +54,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (from === "workspace") {
     places = message.places;
     list();
+  } else if (from === "settings") {
+    ({ runner } = message);
   } else if ((from === "card" || from === "command") && message === "refresh") {
     list();
   } else if (from === "card" && message?.run) {

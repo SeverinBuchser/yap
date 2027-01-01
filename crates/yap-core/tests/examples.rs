@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use common::Folder;
 use common::session::wait_for;
 use serde_json::{Value, json};
-use yap_core::{PluginHost, Plugins, WindowId, Workspace};
+use yap_core::{OpenWorkspace, PluginHost, Plugins, SettingsScope, WindowId, Workspace};
 
 const WINDOW: WindowId = WindowId(1);
 
@@ -49,8 +49,8 @@ struct Scripts {
     id: u64,
     /// The folder's root, as the Backend hears it.
     root: String,
-    _data: Folder,
-    _folder: Folder,
+    data: Folder,
+    folder: Folder,
 }
 
 impl Scripts {
@@ -67,7 +67,7 @@ impl Scripts {
         let (id, _) = plugins.open_card(WINDOW, false, &plugin, json!(null));
         plugins.tell_workspace(WINDOW, id, &workspace);
         plugins.card_ready(id);
-        Self { plugins, host, id, root, _data: data, _folder: folder }
+        Self { plugins, host, id, root, data, folder }
     }
 
     /// What the Backend sent the Frontend first, once it has.
@@ -129,4 +129,20 @@ fn the_scripts_example_runs_the_script_its_card_asks_for_in_a_new_terminal() {
     scripts.plugins.send(scripts.id, json!({ "run": { "root": scripts.root, "script": "dev" } })).unwrap();
 
     assert_eq!(scripts.first_terminal(), format!("cd '{}' && npm run 'dev'", scripts.root));
+}
+
+#[test]
+fn the_scripts_example_runs_scripts_with_the_runner_you_set() {
+    let scripts = Scripts::open();
+    scripts.first_to_frontend();
+    let settings = scripts.data.path().join("settings.json");
+    let open = OpenWorkspace::open(scripts.folder.path(), Some(settings)).unwrap();
+    let plugins = Arc::new(Plugins::new(scripts.data.path().join("plugins")));
+    open.use_plugins(plugins);
+
+    open.change_setting(SettingsScope::You, "scripts.runner", Some(json!("pnpm"))).unwrap();
+    scripts.plugins.tell_settings(WINDOW, scripts.id, &open);
+    scripts.plugins.send(scripts.id, json!({ "run": { "root": scripts.root, "script": "dev" } })).unwrap();
+
+    assert_eq!(scripts.first_terminal(), format!("cd '{}' && pnpm run 'dev'", scripts.root));
 }

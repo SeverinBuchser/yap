@@ -4,7 +4,7 @@ A Plugin draws one kind of Card in yap's window. An Agent, a script or you open 
 
 | Reference | What's in it |
 |---|---|
-| [`plugin.json`](plugins/manifest.md) | The manifest: name, interface, Backend, prompt bar, Actions |
+| [`plugin.json`](plugins/manifest.md) | The manifest: name, interface, Backend, prompt bar, Actions, settings |
 | [The Frontend](plugins/frontend.md) | `yap.register`, `yap.setHead`, `yap.respond` and the rest of the `yap` object; the page's rules, colours and keys |
 | [The Backend](plugins/backend.md) | The JSON lines a Backend reads and writes, its life, and its environment |
 | [Commands](plugins/commands.md) | `yap plugin install`, `list`, `open`, `send` and `uninstall`, and what they print |

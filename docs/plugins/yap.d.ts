@@ -15,6 +15,11 @@ declare namespace Yap {
 
   /** What yap may call. Every handler is optional. */
   interface Handlers {
+    /**
+     * The Plugin's settings, as `plugin.json` declares them, by key, as they apply in the window:
+     * called before `open`, and again whenever one changes. Not called when it declares none.
+     */
+    settings?(values: Record<string, unknown>): void;
     /** Draw the Card for `input`: the JSON the command or Action gave, or `null` from the Search.
      *  Without a Backend, an Action that reuses the Card calls it again. */
     open?(input: Incoming): void;

@@ -229,6 +229,7 @@ pub(crate) fn follow(open: &Arc<yap_core::OpenWorkspace>, app: &AppHandle, remot
     let (app, remote, following) = (app.clone(), Arc::clone(remote), Arc::downgrade(open));
     let before = std::sync::Mutex::new(open.settings().zoom);
     let native = std::sync::Mutex::new(windows::Native::of(open));
+    remote.use_plugins(open);
     open.listen(move |notices| {
         for notice in notices {
             remote.notice(id, notice);
@@ -248,6 +249,7 @@ pub(crate) fn follow(open: &Arc<yap_core::OpenWorkspace>, app: &AppHandle, remot
             windows::apply_native_theme(&app, id);
         }
         remote.workspace_changed(id);
+        remote.settings_changed(id, &open);
     });
 }
 

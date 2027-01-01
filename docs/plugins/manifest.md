@@ -8,17 +8,19 @@ Every Plugin's folder holds a `plugin.json`, next to its `index.html` and `plugi
   "interface": 1,
   "backend": ["node", "backend.mjs"],
   "promptBar": false,
-  "actions": []
+  "actions": [],
+  "settings": {}
 }
 ```
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `name` | string | yes | The Plugin's name, and its folder's in yap's own folder. Use lower-case letters, digits, `-` and `_`, start with a letter or digit, and keep it to 64 characters. It can't be only digits, because those name a Card (`yap plugin send 42`). It can't be a Built-in Plugin's name (`docker`, `history`). |
+| `name` | string | yes | The Plugin's name, and its folder's in yap's own folder. Use lower-case letters, digits, `-` and `_`, start with a letter or digit, and keep it to 64 characters. It can't be only digits, because those name a Card (`yap plugin send 42`). It can't be a Built-in Plugin's name (`docker`, `history`), or a top-level key of the settings or Workspace file (`font`, `zoom`, `defaultAgent`, `theme`, `checkForUpdates`, `folders`, `environment`, `ignore`). |
 | `interface` | number | yes | The version of [the interface](frontend.md) the Plugin is written for. yap offers `1` and refuses any other number. |
 | `backend` | array of strings | no | The program its [Backend](backend.md) runs, then its arguments. A program named by a path (`./backend.sh`) is in the Plugin's folder. A program named by a word (`node`) is looked up on `PATH`, and `yap` is yap's own binary. An empty array, or an empty program, is refused. |
 | `promptBar` | boolean | no | `true` puts yap's prompt bar under the Card ([References](frontend.md#references)). Defaults to `false`. |
 | `actions` | array | no | Buttons the Plugin adds to other kinds of Card, 8 at most ([Actions](#actions)). |
+| `settings` | object | no | What you can set for the Plugin, by key ([Settings](#settings)). |
 
 yap ignores other fields at the top level.
 
@@ -68,3 +70,36 @@ In `title`, and in every string anywhere in `input`, yap fills in the **slots** 
 A slot the kind of Card doesn't have, a `when` or `on` yap doesn't know, an `icon` that isn't a name, or more than 8 Actions make a Plugin one that can't be opened.
 
 Actions show only on Cards' top bars, not in the Search or ⌘P. On a narrow Card, two or more Actions fold into one button that fans them out, as the split button does.
+
+## Settings
+
+A setting is something you choose once and keep in every Workspace. yap stores it, checks it and draws its control in the Settings Card, beside yap's own Settings; the Plugin only reads it ([ADR 0020](../adr/0020-plugins-have-settings-beside-yaps-own.md)).
+
+```json
+"settings": {
+  "forges": {
+    "type": { "map": { "enum": ["github", "gitlab"] } },
+    "default": {},
+    "title": "Forges",
+    "description": "Whether a host is GitHub or GitLab, when gh and glab don't say."
+  }
+}
+```
+
+The key is the setting's name, of letters, digits, `-` and `_`.
+
+| Field | Required | What it is |
+|---|---|---|
+| `type` | yes | `"boolean"`, `"number"`, `"string"`, `{ "enum": ["a", "b"] }` (one of these strings), or `{ "map": <one of those> }`: a map from any string to values of that type. |
+| `default` | yes | The value while no file sets one. It must be of the type. |
+| `title` | yes | What the Settings Card calls it. |
+| `description` | yes | What the Settings Card says it does. `code` in backticks shows as code. |
+| `scope` | no | `"you"`: only your settings file can set it, not a Workspace file. |
+
+A type yap doesn't know, a default that doesn't fit its type, an enum with no values or another field makes the Plugin one that can't be opened.
+
+Settings are stored at the top level of your [settings file](../settings.md) under the Plugin's name, as `"issues": { "forges": { "git.acme.dev": "gitlab" } }`. A [Workspace file](../workspace-file.md) overrides them setting by setting (under `yap.issues` in a `.code-workspace`), and a map is one setting, so it replaces yours whole. A value that doesn't fit its type is ignored, and the Settings Card says what's wrong.
+
+A [Backend](backend.md#the-settings-line) and a [Frontend](frontend.md#settingsvalues) hear the values as they apply. [`examples/scripts`](examples/scripts) declares one.
+
+A later yap can add a Setting whose key is an installed Plugin's name. yap's wins: the Plugin hears its defaults, the Settings Card leaves its settings out, and both the Settings Card and `yap plugin list` say so.

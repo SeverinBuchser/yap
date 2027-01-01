@@ -31,16 +31,29 @@ yap.register({
   receive(message) {},   // a message from the command, or from the Backend
   find() {},             // optional: ⌘F in the Card
   head(id, value) {},    // optional: an item of the top bar was used
+  settings(values) {},   // optional: the Plugin's settings
 });
 ```
 
 Every handler is optional. An exception thrown in one is logged to the page's console as `yap: the Plugin failed: …`, and the Card carries on.
 
+### `settings(values)`
+
+The [settings](manifest.md#settings) the Plugin declares, every one by its key, as they apply in the window: the Workspace file over your settings file over the defaults. yap calls it before `open`, and again whenever one of them changes. A Plugin that declares none isn't called. A Plugin hears only its own.
+
+```js
+let forges = {};
+yap.register({
+  settings(values) { forges = values.forges; },
+  open(input) {},
+});
+```
+
 ### `open(input)`
 
 yap calls it with the Card's input: the JSON that `yap plugin open --input` or `<file>` gave, or an Action's `input`. A Card opened from the Search or ⌘P gets `null`, so handle `null`.
 
-`open` comes first, once the page has loaded. A Plugin without a Backend gets `open` again when an Action with `"reuse": true` reuses its open Card, so draw from scratch each time. A Card that comes back with the Layout, which only a Plugin with a Backend does, gets the input it was first opened with.
+`open` comes first, after `settings`, once the page has loaded. A Plugin without a Backend gets `open` again when an Action with `"reuse": true` reuses its open Card, so draw from scratch each time. A Card that comes back with the Layout, which only a Plugin with a Backend does, gets the input it was first opened with.
 
 ### `receive(message)`
 

@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 
 use sha2::{Digest, Sha256};
 
-use super::Action;
+use super::{Action, PluginSetting};
 
 /// The interface the Plugin calls, the messages from yap, and the ⌘ shortcuts handed back to yap.
 const BRIDGE: &str = include_str!("bridge.js");
@@ -59,6 +59,8 @@ pub struct Plugin {
     prompt_bar: bool,
     /// The buttons it adds to other kinds of Card (ADR 0017).
     actions: Vec<Action>,
+    /// The settings it declares (ADR 0020).
+    settings: Vec<PluginSetting>,
 }
 
 impl Plugin {
@@ -72,6 +74,7 @@ impl Plugin {
             builtin: false,
             prompt_bar: false,
             actions: Vec::new(),
+            settings: Vec::new(),
         }
     }
 
@@ -81,6 +84,15 @@ impl Plugin {
 
     pub(super) fn with_actions(self, actions: Vec<Action>) -> Self {
         Self { actions, ..self }
+    }
+
+    pub(super) fn with_settings(self, settings: Vec<PluginSetting>) -> Self {
+        Self { settings, ..self }
+    }
+
+    /// The settings it declares, which you set in the Settings Card (ADR 0020).
+    pub fn settings(&self) -> &[PluginSetting] {
+        &self.settings
     }
 
     /// The buttons it adds to the top bar of other kinds of Card (ADR 0017).

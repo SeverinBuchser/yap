@@ -170,7 +170,7 @@ yap ships **Built-in Plugins**, which need no install and can't be uninstalled. 
 
 A Plugin is three files: `plugin.json`, `index.html` and `plugin.js`. Write your first one with [the guide to Plugins](docs/plugins.md), then look things up in the references:
 
-- [`plugin.json`](docs/plugins/manifest.md): the name, the interface, the Backend, the prompt bar and Actions.
+- [`plugin.json`](docs/plugins/manifest.md): the name, the interface, the Backend, the prompt bar, Actions and settings.
 - [The Frontend](docs/plugins/frontend.md): the `yap` object a Plugin's page calls, its top bar, References, colours and keys. [`yap.d.ts`](docs/plugins/yap.d.ts) declares it for your editor.
 - [The Backend](docs/plugins/backend.md): the JSON lines a Backend reads and writes, and its life.
 - [Commands](docs/plugins/commands.md): `yap plugin install`, `open`, `send` and the rest, and what they print.

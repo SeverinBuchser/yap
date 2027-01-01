@@ -1,5 +1,5 @@
-// The Settings Card (⌘,): every Setting with a control of its own, in two scopes, You and This
-// Workspace (a Workspace file). It renders what the core says (`settingsView`) and sends each
+// The Settings Card (⌘,): every Setting, yap's own and those the installed Plugins declare (ADR
+// 0020), with a control of its own, in two scopes, You and This Workspace (a Workspace file). It renders what the core says (`settingsView`) and sends each
 // change straight back (`changeSetting`): the core checks the value and rewrites the file, so
 // nothing here decides what a value may be.
 
@@ -21,6 +21,9 @@ const LABELS = {
   theme: "Theme",
   checkForUpdates: "Updates",
 };
+
+/** What the Card calls a Setting: a Plugin's has its own title. */
+const labelOf = (info) => info.title ?? LABELS[info.key];
 
 /** The scopes, by the name the core gives them. */
 const SCOPES = [["you", "You"], ["workspace", "This Workspace"]];
@@ -49,6 +52,7 @@ export class SettingsCard {
     this.scopes = h("div", { class: "seg" });
     this.where = h("div", { class: "swhere" });
     this.banner = h("div", { class: "sbanner", hidden: true });
+    this.notes = h("div", { class: "snotes" });
     this.list = h("div", { class: "slist" });
     this.none = h("div", { class: "none", hidden: true }, "No Setting matches");
     this.foot = h("div", { class: "sfoot" });
@@ -58,7 +62,7 @@ export class SettingsCard {
       h("button", { class: "chip", title: "Close (Esc)", onclick: () => closeCard(nodeOfCard(this)) }, "✕"));
     const top = h("div", { class: "stop" }, h("label", { class: "qrow" }, this.filter), this.scopes);
     this.el = h("div", { class: "card settings" }, this.head,
-      h("div", { class: "sview" }, top, this.where, this.banner, h("div", { class: "sscroll" }, this.list, this.none, this.foot), this.datalist));
+      h("div", { class: "sview" }, top, this.where, this.banner, h("div", { class: "sscroll" }, this.notes, this.list, this.none, this.foot), this.datalist));
     this.load();
     fontList().then((names) => this.datalist.replaceChildren(...names.map((name) => h("option", { value: name }))));
     this.timer = setInterval(() => { if (this.el.isConnected && document.hasFocus()) this.load(); }, POLL_MS);
@@ -135,12 +139,14 @@ export class SettingsCard {
     this.where.replaceChildren(scope.file ?? "", " ", this.editLink());
     this.banner.hidden = !scope.error && !this.failed;
     this.banner.replaceChildren(...(this.failed ? [this.failed] : scope.error ? [`${scope.file ?? "The file"}: ${scope.error}. yap doesn't change it until it's valid JSON. `, this.editLink()] : []));
-    if (!this.rows.size) {
-      for (const info of view.settings) {
-        const row = settingRow(this, info);
-        this.rows.set(info.key, row);
-        this.list.append(row.el);
-      }
+    this.notes.replaceChildren(...view.notes.map((note) => h("div", { class: "snote" }, note)));
+    this.notes.hidden = !view.notes.length;
+    // Built again only when the Settings themselves change: a Plugin came, went or was updated.
+    const declared = JSON.stringify(view.settings);
+    if (declared !== this.declared) {
+      this.declared = declared;
+      this.rows = new Map(view.settings.map((info) => [info.key, settingRow(this, info)]));
+      this.list.replaceChildren(...[...this.rows.values()].map((row) => row.el));
     }
     for (const info of view.settings) {
       const state = scope.values.find((s) => s.key === info.key);
@@ -171,7 +177,7 @@ export class SettingsCard {
     for (const info of this.view?.settings ?? []) {
       const row = this.rows.get(info.key);
       if (!row) continue;
-      const text = `${LABELS[info.key]} ${info.key} ${info.description}`.toLowerCase();
+      const text = `${labelOf(info)} ${info.key} ${info.description}`.toLowerCase();
       const visible = !(this.scope === "workspace" && info.you_only) && words.every((w) => text.includes(w));
       row.el.hidden = !visible;
       if (visible) shown++;
@@ -207,9 +213,9 @@ function settingRow(card, info) {
   const note = h("div", { class: "snote" });
   const problem = h("div", { class: "sprob" });
   const reset = h("button", { class: "chip reset", title: "Reset to the default", onclick: () => card.change(key, null) }, "Reset");
-  const control = CONTROLS[key](card, info);
+  const control = info.type ? typedControl(card, info) : CONTROLS[key](card, info);
   const el = h("div", { class: "srow", "data-key": key },
-    h("div", { class: "shead" }, h("b", {}, LABELS[key]), h("code", { class: "skey" }, key), problem),
+    h("div", { class: "shead" }, h("b", {}, labelOf(info)), h("code", { class: "skey" }, key), problem),
     h("div", { class: "sdesc" }, withCode(info.description)),
     h("div", { class: "sctl" }, control.el, reset),
     note);
@@ -239,7 +245,7 @@ function settingRow(card, info) {
 
 /** A text field for a Setting: it sends what you typed when you leave it or press Enter. Emptied, the Setting resets. */
 function textControl(card, info, { list = false } = {}) {
-  const input = h("input", { class: "stext", spellcheck: "false", autocorrect: "off", autocapitalize: "off", "aria-label": LABELS[info.key] });
+  const input = h("input", { class: "stext", spellcheck: "false", autocorrect: "off", autocapitalize: "off", "aria-label": labelOf(info) });
   if (list) input.setAttribute("list", card.datalist.id);
   input.addEventListener("change", () => card.change(info.key, input.value.trim() === "" ? null : input.value.trim()));
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") input.blur(); });
@@ -256,14 +262,14 @@ function textControl(card, info, { list = false } = {}) {
 
 /** A number field: what isn't a number is refused, and the field shows the Setting again. */
 function numberControl(card, info, { min, max, step, unit = "" }) {
-  const input = h("input", { class: "snum", type: "number", min, max, step, "aria-label": LABELS[info.key] });
+  const input = h("input", { class: "snum", type: "number", min, max, step, "aria-label": labelOf(info) });
   let current = "";
   input.addEventListener("change", () => {
     const text = input.value.trim();
     // Not a number (a number field says "" for what it can't read): the Setting stays, and only Reset removes it.
     if (text === "" || !Number.isFinite(Number(text))) {
       input.value = current;
-      card.rows.get(info.key)?.failed(`${LABELS[info.key]} takes a number`);
+      card.rows.get(info.key)?.failed(`${labelOf(info)} takes a number`);
       return;
     }
     card.change(info.key, Number(text));
@@ -281,7 +287,7 @@ function numberControl(card, info, { min, max, step, unit = "" }) {
 
 /** An on-off switch. */
 function switchControl(card, info) {
-  const button = h("button", { class: "switch", role: "switch", type: "button", "aria-label": LABELS[info.key] }, h("span", { class: "knob" }));
+  const button = h("button", { class: "switch", role: "switch", type: "button", "aria-label": labelOf(info) }, h("span", { class: "knob" }));
   const label = h("span", { class: "swlabel" });
   let on = true;
   button.addEventListener("click", () => card.change(info.key, !on));
@@ -346,6 +352,118 @@ function themeTile(theme, on, writable, onPick) {
     h("div", { class: "pdots" }, dots, h("i", { class: "acc", style: `background:${c("accent")}` })));
   return h("button", { class: "tile" + (on ? " on" : ""), type: "button", disabled: !writable, "aria-pressed": String(on), title: `${theme.name}: made for ${theme.appearance}`, onclick: onPick },
     preview, h("span", { class: "tname" }, theme.name, h("span", { class: "tapp" }, theme.appearance)));
+}
+
+// ---------- the controls of a Plugin's settings, by their declared type ----------
+
+/** The type's name: `boolean`, `number`, `string`, `enum` or `map`. */
+const typeName = (type) => (typeof type === "string" ? type : Object.keys(type)[0]);
+
+/** A value of `type` that a new row of a map starts with. */
+const blank = (type) => ({ boolean: false, number: 0, string: "" })[type] ?? type.enum[0];
+
+/** A menu of the values of an enum. */
+function choice(values, label, onPick) {
+  const select = h("select", { class: "stext", "aria-label": label }, values.map((value) => h("option", { value }, value)));
+  select.addEventListener("change", () => onPick(select.value));
+  return select;
+}
+
+/** The control of a Plugin's setting. */
+function typedControl(card, info) {
+  switch (typeName(info.type)) {
+    case "boolean": return switchControl(card, info);
+    case "number": return numberControl(card, info, { step: "any" });
+    case "string": return textControl(card, info);
+    case "map": return mapControl(card, info);
+    default: {
+      const select = choice(info.type.enum, labelOf(info), (value) => card.change(info.key, value));
+      return {
+        el: select,
+        update(shown, writable) {
+          select.disabled = !writable;
+          select.value = shown;
+        },
+      };
+    }
+  }
+}
+
+/** The field of one value in a map, showing `value`; it calls `onChange` with what you make of it. */
+function mapValue(type, value, writable, label, onChange) {
+  if (typeName(type) === "enum" || type === "boolean") {
+    const values = type === "boolean" ? ["true", "false"] : type.enum;
+    const select = choice(values, label, (picked) => onChange(type === "boolean" ? picked === "true" : picked));
+    select.value = String(value);
+    select.disabled = !writable;
+    return select;
+  }
+  const input = h("input", { class: "stext", type: type === "number" ? "number" : "text", step: "any", value: String(value), disabled: !writable, spellcheck: "false", autocorrect: "off", autocapitalize: "off", "aria-label": label });
+  input.addEventListener("change", () => {
+    if (type !== "number") onChange(input.value);
+    else if (input.value.trim() !== "" && Number.isFinite(Number(input.value))) onChange(Number(input.value));
+    else input.value = String(value);
+  });
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") input.blur(); });
+  return input;
+}
+
+/** A map: a row for each key and its value, which you can add to and remove from. The whole map is one
+ *  Setting, so each edit sends all of it. */
+function mapControl(card, info) {
+  const of = info.type.map, label = labelOf(info);
+  const el = h("div", { class: "smap" });
+  let map = {}, writable = false, adding = false, drawn = "";
+  const send = (entries) => card.change(info.key, Object.fromEntries(entries));
+  const draw = () => {
+    // The field you were in keeps the cursor across the redraw.
+    const at = [...el.querySelectorAll("input, select, button")].indexOf(document.activeElement);
+    const rows = Object.entries(map).map(([key, value]) => {
+      const name = h("input", { class: "stext smapkey", value: key, disabled: !writable, spellcheck: "false", autocorrect: "off", autocapitalize: "off", "aria-label": `${label}: key` });
+      name.addEventListener("change", () => rename(key, name.value.trim()));
+      name.addEventListener("keydown", (e) => { if (e.key === "Enter") name.blur(); });
+      const field = mapValue(of, value, writable, `${label}: value of ${key}`, (next) => send(Object.entries({ ...map, [key]: next })));
+      const remove = h("button", { class: "chip", type: "button", title: `Remove ${key}`, disabled: !writable, onclick: () => send(Object.entries(map).filter(([k]) => k !== key)) }, "✕");
+      return h("div", { class: "smaprow" }, name, field, remove);
+    });
+    if (adding) {
+      const name = h("input", { class: "stext smapkey", placeholder: "Key", spellcheck: "false", autocorrect: "off", autocapitalize: "off", "aria-label": `${label}: new key` });
+      name.addEventListener("change", () => add(name.value.trim()));
+      name.addEventListener("keydown", (e) => { if (e.key === "Enter") name.blur(); });
+      const cancel = h("button", { class: "chip", type: "button", title: "Don't add it", onclick: () => { adding = false; draw(); } }, "✕");
+      rows.push(h("div", { class: "smaprow" }, name, cancel));
+    }
+    const more = h("button", { class: "chip", type: "button", disabled: !writable || adding, onclick: () => { adding = true; draw(); el.querySelector(".smaprow:last-of-type input")?.focus(); } }, "Add");
+    el.replaceChildren(...rows, more);
+    if (at >= 0) el.querySelectorAll("input, select, button")[at]?.focus();
+  };
+  const taken = (key) => {
+    if (!Object.hasOwn(map, key)) return false;
+    card.rows.get(info.key)?.failed(`${label} has ${key} already`);
+    return true;
+  };
+  const add = (key) => {
+    if (!key || taken(key)) return;
+    adding = false;
+    send([...Object.entries(map), [key, blank(of)]]);
+  };
+  /** Gives the row of `from` the key `to`, in place. */
+  const rename = (from, to) => {
+    if (!to || to === from || taken(to)) return;
+    send(Object.entries(map).map(([k, v]) => [k === from ? to : k, v]));
+  };
+  return {
+    el,
+    update(shown, now) {
+      map = shown && typeof shown === "object" ? shown : {};
+      writable = now;
+      const next = JSON.stringify([map, writable]);
+      // What you're typing isn't replaced under you.
+      if (next === drawn) return;
+      drawn = next;
+      draw();
+    },
+  };
 }
 
 const CONTROLS = {
