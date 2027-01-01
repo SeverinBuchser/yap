@@ -152,10 +152,28 @@ yap.reference({
 |---|---|
 | `chip` | Required. The chip the prompt bar shows, up to 80 characters. |
 | `say` | Required. The text a Prompt carries for it, up to 2000 characters. |
-| `reply` | What a Reply carries for it: an object with any of `commit`, `path`, `lines` and `quote`, each a string. Other keys are dropped. |
+| `reply` | What a Reply carries for it: an object with any of `commit`, `path`, `lines` and `quote`, each a string, and `data`, [the Plugin's own](#a-plugins-own-data). Other keys are dropped. |
 | `file` | `{ root, path }`, a file of the Workspace the Reference is about. With it, `{path}` in `say` becomes the file's path as the Agent can open it, and the Reply's `path` is that path. A `root` that isn't a Place, or a `path` with `..`, drops the Reference. |
 
 A Reply ends the waiting command, which prints `{"kind":"reply","text":…,"references":[…]}`, or `{"kind":"done"}`, as `yap open --wait` prints it. The Card stays open. Without a prompt bar, `reference` does nothing.
+
+### A Plugin's own data
+
+`reply.data` is any JSON, for what yap has no kind for. yap passes it on unread, and the waiting command gets it in the Reply's `references` with the Plugin's name, which yap adds:
+
+```js
+yap.reference({
+  chip: "#12 Login fails",
+  say: 'GitHub issue #12 in owner/repo: "Login fails"',
+  reply: { data: { repo: "owner/repo", number: 12 } },
+});
+```
+
+```json
+{"kind":"reply","text":"this one","references":[{"plugin":"issues","data":{"repo":"owner/repo","number":12}}]}
+```
+
+`commit`, `path`, `lines` and `quote` may sit beside `data`. A Prompt carries only `say`.
 
 ## Colours
 
@@ -185,4 +203,5 @@ Clicking in the page, or moving keyboard focus into it, makes the Card the one u
 | One input, message or response | About 1 MB of JSON, as the command line sends it |
 | Items in the top bar | 30, with 100 options each |
 | A Reference's chip | 80 characters |
+| A Reference's `data` | About 1 MB of JSON, as a message; a larger one drops the Reference |
 | Network, storage, frames, WebRTC | None (see [What a Plugin can't do](../plugins.md#what-a-plugin-cant-do)) |

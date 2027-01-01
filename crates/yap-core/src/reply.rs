@@ -8,11 +8,14 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use serde::{Deserialize, Serialize};
 
+use crate::server::MAX_BODY;
+
 /// What `yap … --wait` prints when you closed the Card without replying, after `Closed: `.
 pub const CLOSED: &str = "the user closed the Card without replying";
 
-/// Something you added to a Prompt or a Reply: lines of a file, a quote from it, or a commit.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Something you added to a Prompt or a Reply: lines of a file, a quote from it, a commit, or what
+/// a Plugin says in its own `data`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reference {
     /// The file, as a path the Agent can open; or, with `commit`, the checkout it's in, unless that's
     /// the Workspace root's.
@@ -27,6 +30,20 @@ pub struct Reference {
     /// A commit, by its hash, or `uncommitted` for the uncommitted Changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
+    /// The Plugin that added it, by name, when it carries `data`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<String>,
+    /// The Plugin's own JSON, which yap passes on unread (ADR 0022).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
+}
+
+impl Reference {
+    /// Whether its `data` is no larger than a message may be: as many bytes of JSON as the command
+    /// line's endpoint reads.
+    fn fits(&self) -> bool {
+        self.data.as_ref().is_none_or(|data| data.to_string().len() as u64 <= MAX_BODY)
+    }
 }
 
 /// What you send back to an Agent waiting on a Card (`GLOSSARY.md`, Reply).
@@ -41,8 +58,9 @@ pub enum Reply {
 
 impl Reply {
     /// The Reply a reply bar sends: Done without text or references, else the text, trimmed, with
-    /// the references.
-    pub fn new(text: Option<String>, references: Vec<Reference>) -> Self {
+    /// the references. A Reference whose `data` is larger than a message is dropped.
+    pub fn new(text: Option<String>, mut references: Vec<Reference>) -> Self {
+        references.retain(Reference::fits);
         let text = text.map(|t| t.trim().to_owned()).unwrap_or_default();
         if text.is_empty() && references.is_empty() { Self::Done } else { Self::Reply { text, references } }
     }

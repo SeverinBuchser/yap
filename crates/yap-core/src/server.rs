@@ -29,8 +29,9 @@ pub const PORT: u16 = 4787;
 /// second at this rate, without making any noise.
 const KEEPALIVE: Duration = Duration::from_millis(500);
 
-/// The largest body read: far above any real request, so a bad client can't fill the memory.
-const MAX_BODY: u64 = 1_000_000;
+/// The largest body read: far above any real request, so a bad client can't fill the memory. Also
+/// the most JSON a Reference's `data` may be (`Reply::new`).
+pub(crate) const MAX_BODY: u64 = 1_000_000;
 
 /// A Card the CLI asks the app to show, checked against the Workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]

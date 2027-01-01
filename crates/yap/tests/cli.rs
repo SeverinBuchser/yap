@@ -313,7 +313,7 @@ fn open_with_wait_blocks_until_you_reply_and_prints_the_reply() {
     assert_eq!((wait.terminal, wait.message.as_str()), (Some(2), "Is this login flow what you want?"));
 
     let references =
-        vec![Reference { path: Some("src/auth.rs".into()), lines: Some("12-18".into()), quote: None, commit: None }];
+        vec![Reference { path: Some("src/auth.rs".into()), lines: Some("12-18".into()), ..Reference::default() }];
     running
         .waits
         .reply(wait.id, Reply::Reply { text: "retry belongs here, not in the caller".into(), references })

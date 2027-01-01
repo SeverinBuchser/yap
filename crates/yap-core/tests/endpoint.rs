@@ -529,7 +529,7 @@ fn a_wait_ends_with_your_reply_as_json() {
     assert_eq!((wait.terminal, wait.message.as_str()), (Some(3), "Is this login flow what you want?"));
 
     let references =
-        vec![Reference { path: Some("src/auth.rs".into()), lines: Some("12-18".into()), quote: None, commit: None }];
+        vec![Reference { path: Some("src/auth.rs".into()), lines: Some("12-18".into()), ..Reference::default() }];
     endpoint
         .waits
         .reply(wait.id, Reply::Reply { text: "retry belongs here, not in the caller".into(), references })
@@ -749,7 +749,7 @@ fn a_waiting_command_on_a_card_with_a_prompt_bar_prints_your_reply_and_the_card_
     assert!(card.prompt_bar);
     assert_eq!(wait.message, "Good?");
 
-    let references = vec![Reference { path: None, lines: None, quote: Some("the note".into()), commit: None }];
+    let references = vec![Reference { quote: Some("the note".into()), ..Reference::default() }];
     endpoint.waits.reply(wait.id, Reply::Reply { text: "yes".into(), references }).unwrap();
 
     let reply = serde_json::json!({ "kind": "reply", "text": "yes", "references": [{ "quote": "the note" }] });

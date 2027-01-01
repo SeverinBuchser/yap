@@ -22,7 +22,7 @@ export const barHooks = { target: () => null, terminals: () => [], terminalById:
 /** References waiting to go with the next Prompt or Reply: `{ chip, file, say, ref, at }`. `file` is
  *  the `{ root, path }` it's about, if any. Given its path as the Agent can open it, `say(path)` is
  *  what a Prompt says, and `ref(path)` what a Reply carries (`{ path, lines }`, `{ path, quote }`,
- *  `{ commit }`). `at` is when it was added: a Reply carries those added while its Agent waits. */
+ *  `{ commit }`, `{ plugin, data }`). `at` is when it was added: a Reply carries those added while its Agent waits. */
 const references = [];
 /** Every prompt bar, with its Card. */
 const bars = new Set();

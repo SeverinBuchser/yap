@@ -57,7 +57,7 @@ Run it as a background command with no timeout: it blocks until the user replies
 | Output | Meaning |
 |--------|---------|
 | `{"kind":"done"}` | The user is done with it and has nothing to add: go on. |
-| `{"kind":"reply","text":"…","references":[…]}` | The user's Reply. Each reference names a `path` with `lines` (`"12-18"`) or a `quote`, or a `commit` (`uncommitted` for the uncommitted Changes; with a `path` when it's in another checkout): act on the text where they point. |
+| `{"kind":"reply","text":"…","references":[…]}` | The user's Reply. Each reference names a `path` with `lines` (`"12-18"`) or a `quote`, or a `commit` (`uncommitted` for the uncommitted Changes; with a `path` when it's in another checkout): act on the text where they point. A reference may also carry `plugin` and `data`: a Plugin's own JSON about what the user pointed at. |
 | `Closed: …` | The user closed the Card without replying: ask them in the chat before showing it again. |
 
 If the command ends first, its Card closes. Exit 1 means yap quit or couldn't be reached.

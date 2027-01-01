@@ -30,6 +30,8 @@ const MAX_TITLE = 200;
 /** The longest a Reference's chip may be, in characters, and the longest of what else it says. */
 const MAX_CHIP = 80;
 const MAX_SAID = 2000;
+/** The most JSON a Reference's `data` may be, as a message: the core checks it again (`Reply::new`). */
+const MAX_DATA = 1_000_000;
 
 /** The icon and name of yap's Built-in Plugins that have their own; the rest show the Plugin's icon and name. */
 const BUILT_IN = { history: { icon: HISTORY, name: "History" } };
@@ -298,11 +300,18 @@ export class PluginCard {
   /** `yap.reference({ chip, say, reply, file })`, in a Card with a prompt bar: adds a Reference to
    *  the next Prompt or Reply. `file`, a `{ root, path }` of the Workspace, is what it's about: its
    *  path as the Agent can open it takes the place of `{path}` in what a Prompt says, and is the
-   *  Reply's `path`. */
+   *  Reply's `path`. `reply.data`, the Plugin's own JSON, goes into the Reply unread, with the
+   *  Plugin's name. */
   reference(r) {
     if (!this.hasBar || typeof r?.chip !== "string" || typeof r.say !== "string") return;
     const reply = {};
     for (const key of ["commit", "path", "lines", "quote"]) if (typeof r.reply?.[key] === "string") reply[key] = r.reply[key].slice(0, MAX_SAID);
+    const data = r.reply?.data;
+    if (data != null) {
+      // Too large for the core to pass on: no chip for something a Reply would leave out.
+      if (JSON.stringify(data).length > MAX_DATA) return;
+      Object.assign(reply, { plugin: this.name, data });
+    }
     let file = null;
     if (r.file) {
       const { root, path } = r.file;

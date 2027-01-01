@@ -106,7 +106,15 @@ declare namespace Yap {
     /** What a Prompt says for it. With `file`, `{path}` becomes the file's path. */
     say: string;
     /** What a Reply carries for it. */
-    reply?: { commit?: string; path?: string; lines?: string; quote?: string };
+    reply?: {
+      commit?: string;
+      path?: string;
+      lines?: string;
+      quote?: string;
+      /** The Plugin's own JSON, which yap passes on unread: the Reply's Reference carries it with
+       *  the Plugin's name. Up to about 1 MB, or the Reference is dropped. */
+      data?: Json;
+    };
     /** The file it's about. */
     file?: File;
   }
