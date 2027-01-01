@@ -26,13 +26,15 @@ A Card showing the Docker containers on the machine, or the ones the Project's `
 - Open its logs, or a shell inside it (`docker exec`), as a Terminal.
 - Open questions: talk to the Docker socket directly or shell out to the `docker` CLI? Limit it to the Project's compose services, or show everything? What about Podman and OrbStack?
 
-## GitHub Issues Plugin
+## Writing to Issues
 
-A Plugin whose Card shows the GitHub issues of the Project's repository.
+The issues Card (ADR 0021) only reads. It could comment on an Issue, label it, assign it and close it, through `gh` and `glab` as it reads.
 
-- Each issue with its number, title, labels and assignee; filter by label or state, and open one to read its body and comments.
-- An Agent could open the Card on an issue with `yap plugin open`, and with `--wait` get your pick back, such as the issue to work on next.
-- Open questions: shell out to `gh`, which already holds the login, or call the API itself? Write as well as read: comment, label, close? Pull requests too, and GitLab for repositories hosted there?
+- Open questions: is a form in the Card worth it, when the Agent beside it already writes with the CLI? How does the Card make sure which repository it writes to?
+
+## Pull requests in the issues Card
+
+Merge requests and pull requests beside Issues, as a switch in the issues Card's top bar: their state, checks and reviews, and a Reference for an Agent to work on one.
 
 ## Claude Code's IDE connection
 
