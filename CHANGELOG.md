@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.7.0](https://github.com/SeverinBuchser/yap/compare/v0.6.0...v0.7.0) (2027-01-01)
+
+
+### Features
+
+* a Backend hears when its Terminal's command ends ([01734b3](https://github.com/SeverinBuchser/yap/commit/01734b3773159ecaae2c546b10cf6229173797fe)), refs [#51](https://github.com/SeverinBuchser/yap/issues/51)
+* a Reference carries the Plugin's own data ([f62e399](https://github.com/SeverinBuchser/yap/commit/f62e39991d0dbe921d940a76efd634297ffcb825)), refs [#53](https://github.com/SeverinBuchser/yap/issues/53)
+* Commands in ⌘P, and reloading the Workspace's environment ([#44](https://github.com/SeverinBuchser/yap/issues/44)) ([34aa181](https://github.com/SeverinBuchser/yap/commit/34aa18161d67fadb0fbd7a5ac905fe47910912fc))
+* Plugin settings, beside yap's own ([180a74e](https://github.com/SeverinBuchser/yap/commit/180a74e11abceece7247c6b630167f9d4cba0ae8)), refs [#50](https://github.com/SeverinBuchser/yap/issues/50)
+* the issues Card installs gh or glab and signs in, in a Terminal ([f683ad5](https://github.com/SeverinBuchser/yap/commit/f683ad549dda655d00cc8f0b23d72a4ccfbc2973)), refs [#56](https://github.com/SeverinBuchser/yap/issues/56)
+* the issues Card makes References and answers an Agent with a Pick ([fb8f6c2](https://github.com/SeverinBuchser/yap/commit/fb8f6c22609e0d9b58b84e51f6e959b770ab066a)), refs [#55](https://github.com/SeverinBuchser/yap/issues/55)
+* the issues Card, browse one repository's Issues ([e7576f3](https://github.com/SeverinBuchser/yap/commit/e7576f340764d9b4a7ca277f5d3dc8601c832ed3)), refs [#54](https://github.com/SeverinBuchser/yap/issues/54)
+* the yap skill teaches Agents every yap command ([3c8232b](https://github.com/SeverinBuchser/yap/commit/3c8232bdb008b47738b7b0c2fac4b8a1f467bcd8))
+* yap logs a Plugin's page that isn't over its Card ([d02d252](https://github.com/SeverinBuchser/yap/commit/d02d252c1bbaa4bb5d1541b28e28b09040010ec4)), refs [#46](https://github.com/SeverinBuchser/yap/issues/46)
+* yap.markdown in the Plugin interface ([a2e2774](https://github.com/SeverinBuchser/yap/commit/a2e2774c28a6f091810ce28447622dee539c88b9)), refs [#52](https://github.com/SeverinBuchser/yap/issues/52)
+
+
+### Bug Fixes
+
+* a Prompt at bash 5.2's prompt reaches the Agent whole ([0e9bcb2](https://github.com/SeverinBuchser/yap/commit/0e9bcb2ebda64eff630abc48f33f3bf802d5690d))
+* a Prompt at fish 4's prompt starts the Agent ([64617bc](https://github.com/SeverinBuchser/yap/commit/64617bc3e764da9fdea3888eb281af83932c3073)), refs [#45](https://github.com/SeverinBuchser/yap/issues/45)
+* copy all you mark in Claude Code, open web links, and give Focus on the first click ([0755443](https://github.com/SeverinBuchser/yap/commit/0755443f71ab8d27041f4d7334f64cae0709bc01))
+* programs in yap can ask for the microphone and the rest macOS protects ([5d8af20](https://github.com/SeverinBuchser/yap/commit/5d8af200ca5f8d0c7d39c2906f40ebe1ac0974e8)), refs [#47](https://github.com/SeverinBuchser/yap/issues/47)
+* the yap status row survives /clear, and /yap hints its argument ([715167c](https://github.com/SeverinBuchser/yap/commit/715167c96fd9d22aec3cefaab731edba5b854150))
+
 ## [0.6.0](https://github.com/SeverinBuchser/yap/compare/v0.5.1...v0.6.0) (2026-12-12)
 
 
